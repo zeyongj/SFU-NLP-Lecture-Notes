@@ -1,0 +1,490 @@
+\chapter{Matrices}
+\label{mp:02}
+
+\begin{intuition}
+In a neural network almost every step of computation is ``multiply a vector by a matrix''. A word enters the model as a $d$-dimensional vector (a word vector, see Chapter 1 of this booklet); a Transformer multiplies it by the matrices $W_Q$, $W_K$, $W_V$ to get queries, keys and values; the attention scores form an $n\times n$ table; the output layer multiplies by one more matrix to turn a vector into scores over the whole vocabulary. So once you can read matrices, you can read how data flows through a model.
+
+Here is the smallest example. Suppose a sentiment classifier represents a sentence as a 3-dimensional vector $\bm x$ and must give a score to each of the three classes ``negative, neutral, positive''. Put the weight vector of each class in one row of a $3\times3$ matrix $W$; then the three scores are the three entries of $W\bm x$: a single matrix product computes three dot products at once. This chapter starts from ``a matrix is a table'' and goes all the way to the low-rank factorization (LoRA), tensor shapes and causal masks used in the Advanced parts.
+\end{intuition}
+
+\section{Where the notes use this}
+
+The table lists which chapters of the main book use which items of this chapter (``Chapter N'' means the beginner part, ``Chapter N, Advanced'' means that chapter's Advanced part).
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.32\textwidth}X}
+\toprule
+Item of this chapter & Use in the main book\\
+\midrule
+Matrix times vector, linear layers & Chapter 1 (section on matrices); Chapter 5, Advanced (backpropagation, $W_2^\top\bm\delta_2$); Chapter 8, Advanced (the RNN's $W_h\bm h_{t-1}$)\\
+Matrix multiplication and its cost $O(mnk)$ & Chapter 10, Advanced (FLOPs of a Transformer block, $24nd^2+4n^2d$); Chapter 13, Advanced (extra compute of LoRA); Chapter 22, Advanced (CLIP similarity matrix, $O(N^2d)$); Chapter 24, Advanced (linear attention lowers the cost through associativity)\\
+Transpose & Chapter 1; Chapter 5, Advanced ($X^\top\Delta_1$); Chapter 10, Advanced code (\texttt{transpose(-2,-1)}); Chapter 14, Advanced ($R_m^\top R_n$); Chapter 22, Advanced (transposing the similarity matrix)\\
+Inverse & Chapter 8, Advanced ($Q\Lambda Q^{-1}$); Chapter 19, Advanced ($(I-U)^{-1}$); Chapter 24, Advanced ($A^{-1}(e^{A\Delta}-I)$, bilinear discretization)\\
+Diagonal matrices, element-wise product $\odot$ & Chapter 1, Advanced ($\operatorname{diag}(\bm p)-\bm p\bm p^\top$); Chapter 8, Advanced (LSTM gates); Chapter 14, Advanced (RMSNorm); Chapter 22, Advanced (low-rank bilinear fusion); Chapter 24, Advanced ($(\Phi_Q\Phi_K^\top)\odot M$)\\
+Outer product & Chapter 5, Advanced (gradient $=\bm\delta\bm h^\top$); Chapter 8, Advanced; Chapter 14, Advanced ($\bm x\bm x^\top$ in the RMSNorm Jacobian); Chapter 22, Advanced ($\bm a_r\bm b_r^\top$); Chapter 24, Advanced ($S_i=S_{i-1}+\phi(\bm k_i)\bm v_i^\top$)\\
+Block matrices & Chapter 10, Advanced (concatenating heads); Chapter 13, Advanced (exercise on merging two LoRAs); Chapter 14, Advanced (block-diagonal rotation $R_m$)\\
+Trace & Chapter 13, Advanced (Frobenius norm); Chapter 16, Advanced (trace of the covariance matrix = total variance)\\
+Rank, low-rank factorization & Chapter 6 and Chapter 6, Advanced (low-rank approximation of PPMI); Chapter 13 and Chapter 13, Advanced (LoRA); Chapter 14, Advanced (low-rank compression in MLA); Chapter 22, Advanced (low-rank bilinear pooling); Chapter 24 (Linformer and other low-rank methods)\\
+Tensors and shapes & Chapter 5, Advanced (mini-batches); Chapter 10, Advanced code (shape changes in multi-head attention); Chapter 22, Advanced ($B\times B$ logits)\\
+Mask matrices & Chapter 10 and Chapter 10, Advanced (causal mask, padding mask); Chapter 11, Advanced code; Chapter 24, Advanced (lower-triangular mask $M$)\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{A matrix is a table of numbers}
+
+A \textbf{matrix} is a table of numbers arranged in a rectangle. $A\in\R^{m\times n}$ means that $A$ has $m$ rows and $n$ columns and real entries; the entry in row $i$, column $j$ is written $A_{ij}$ (often also $a_{ij}$). $m\times n$ is called the \textbf{shape} of the matrix. For example
+\[
+A=\begin{pmatrix}1&2&0\\0&1&3\end{pmatrix}\in\R^{2\times3},\qquad A_{12}=2,\quad A_{23}=3 .
+\]
+Vectors are special matrices: in this book a vector $\bm x\in\R^n$ is a \textbf{column vector}, that is, an $n\times1$ matrix; a $1\times n$ matrix is a row vector. We often write $\bm a_j$ for column $j$ of $A$, and $\bm a_i^\top$ (read ``$\bm a_i$ transpose'', see below) for row $i$.
+
+Tables are everywhere in NLP: the word--document count matrix (rows are words, columns are documents), the co-occurrence matrix (Chapter 6), the embedding matrix $E\in\R^{|V|\times d}$ that stacks one word vector per row, and the attention weight matrix (Chapter 10).
+
+\section{Matrix times vector: two views}
+
+Let $A\in\R^{m\times n}$ and $\bm x\in\R^n$. The product $A\bm x\in\R^m$ is defined by
+\begin{equation}
+(A\bm x)_i=\sum_{j=1}^{n}A_{ij}x_j,\qquad i=1,\dots,m.
+\label{eq:mp-02-matvec}
+\end{equation}
+Mind the shapes: the number of columns of $A$ must equal the length of $\bm x$, and the length of the result is the number of rows of $A$.
+
+\paragraph{View 1: row times column (dot products).} Entry $i$ is the dot product of ``row $i$ of $A$'' with $\bm x$. So $W\bm x$ computes $m$ dot products at once, exactly as in the sentiment classifier above.
+
+\paragraph{View 2: combination of columns.} Regrouping \eqref{eq:mp-02-matvec} by columns,
+\begin{equation}
+A\bm x=x_1\bm a_1+x_2\bm a_2+\cdots+x_n\bm a_n ,
+\label{eq:mp-02-colview}
+\end{equation}
+so the entries of $\bm x$ say ``how much of each column to take''. For instance, the transposed embedding matrix $E^\top$ times a one-hot vector $\bm e_w$ (1 in entry $w$, 0 elsewhere) gives the word vector of word $w$: it picks out a single column.
+
+\begin{example}
+Take the $A$ above and $\bm x=(2,1,1)^\top$.
+\[
+\text{Rows: } A\bm x=\begin{pmatrix}1\cdot2+2\cdot1+0\cdot1\\0\cdot2+1\cdot1+3\cdot1\end{pmatrix}=\begin{pmatrix}4\\4\end{pmatrix};\qquad
+\text{columns: } 2\begin{pmatrix}1\\0\end{pmatrix}+1\begin{pmatrix}2\\1\end{pmatrix}+1\begin{pmatrix}0\\3\end{pmatrix}=\begin{pmatrix}4\\4\end{pmatrix}.
+\]
+Both give the same result; only the order of the additions differs.
+\end{example}
+
+\paragraph{A matrix is a linear map.} From \eqref{eq:mp-02-matvec} we immediately get two properties: for any vectors $\bm x,\bm y$ and any real number $c$,
+\[
+A(\bm x+\bm y)=A\bm x+A\bm y,\qquad A(c\bm x)=c\,A\bm x .
+\]
+A function with these two properties is called a \textbf{linear map}. Conversely, every linear map $f$ from $\R^n$ to $\R^m$ is a matrix: since $\bm x=\sum_jx_j\bm e_j$ ($\bm e_j$ is the $j$-th standard basis vector), $f(\bm x)=\sum_jx_jf(\bm e_j)$, which is exactly the column view \eqref{eq:mp-02-colview} with column $j$ equal to $f(\bm e_j)$. \textbf{In one sentence: column $j$ of a matrix is where the $j$-th basis vector is sent.} Chapter 3 of this booklet uses this sentence to write down the rotation matrix directly.
+
+The ``linear layer'' of a neural network is $\bm y=W\bm x+\bm b$; strictly speaking, with the bias $\bm b$ it is an affine map, but by custom it is still called a linear layer.
+
+\section{Matrix times matrix}
+
+\subsection{Definition and the shape rule}
+
+Let $A\in\R^{m\times k}$ and $B\in\R^{k\times n}$. The product $AB\in\R^{m\times n}$ is defined by
+\begin{equation}
+(AB)_{ij}=\sum_{l=1}^{k}A_{il}B_{lj}.
+\label{eq:mp-02-matmul}
+\end{equation}
+The shape rule is ``$(m\times k)(k\times n)=m\times n$'': the inner $k$ must match and is ``cancelled''.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.55]
+  \draw[fill=blue!10] (0,0) rectangle (2,3); \node at (1,1.5) {$A$};
+  \node[below] at (1,0) {$m\times k$};
+  \node at (2.7,1.5) {$\times$};
+  \draw[fill=green!10] (3.4,0.5) rectangle (7.4,2.5); \node at (5.4,1.5) {$B$};
+  \node[below] at (5.4,0.5) {$k\times n$};
+  \node at (8.1,1.5) {$=$};
+  \draw[fill=orange!15] (8.8,0) rectangle (12.8,3); \node at (10.8,1.5) {$AB$};
+  \node[below] at (10.8,0) {$m\times n$};
+\end{tikzpicture}
+\end{center}
+
+There are four equivalent views of matrix multiplication, and the rest of the booklet uses each of them:
+\begin{enumerate}
+  \item \textbf{Row times column}: $(AB)_{ij}$ is the dot product of row $i$ of $A$ with column $j$ of $B$. Entry $(i,j)$ of the attention scores $QK^\top$ is $\bm q_i\cdot\bm k_j$.
+  \item \textbf{By columns}: column $j$ of $AB$ $=A\times$(column $j$ of $B$). That is, $A$ acts on each column of $B$ separately.
+  \item \textbf{By rows}: row $i$ of $AB$ $=$ (row $i$ of $A$)$\times B$. In code, $XW$ with ``one word per row'' multiplies every row by $W$.
+  \item \textbf{Sum of outer products}: $AB=\sum_{l=1}^{k}\bm a_l\,\bm b_l^\top$, where $\bm a_l$ is column $l$ of $A$ and $\bm b_l^\top$ is row $l$ of $B$ (outer products: Section~\ref{sec:mp-02-outer}).
+\end{enumerate}
+
+\begin{example}
+$A=\begin{pmatrix}1&2&0\\0&1&3\end{pmatrix}$, $B=\begin{pmatrix}1&0\\2&1\\0&1\end{pmatrix}$. Row times column:
+\[
+AB=\begin{pmatrix}1+4+0&0+2+0\\0+2+0&0+1+3\end{pmatrix}=\begin{pmatrix}5&2\\2&4\end{pmatrix}\in\R^{2\times2}.
+\]
+Check with the sum of outer products: $\binom10(1\ 0)+\binom21(2\ 1)+\binom03(0\ 1)=\begin{pmatrix}1&0\\0&0\end{pmatrix}+\begin{pmatrix}4&2\\2&1\end{pmatrix}+\begin{pmatrix}0&0\\0&3\end{pmatrix}=\begin{pmatrix}5&2\\2&4\end{pmatrix}$.
+
+In the other order, $BA=\begin{pmatrix}1&2&0\\2&5&3\\0&1&3\end{pmatrix}\in\R^{3\times3}$: not even the shape is the same.
+\end{example}
+
+\subsection{Rules of computation}
+
+\begin{mathbox}
+\begin{itemize}
+  \item \textbf{Not commutative in general}: $AB\neq BA$ (in the example even the shapes differ; even for square matrices the two are usually different).
+  \item \textbf{Associative}: $(AB)C=A(BC)$. Reason: matrices are linear maps, and a matrix product is the composition of maps ``first $C$, then $B$, then $A$''; composition of functions is always associative. You can also expand directly: entry $(i,j)$ of both sides equals $\sum_{l,p}A_{il}B_{lp}C_{pj}$.
+  \item \textbf{Distributive}: $A(B+C)=AB+AC$ and $(A+B)C=AC+BC$.
+  \item Scalars can be moved freely: $A(cB)=c(AB)$.
+\end{itemize}
+\end{mathbox}
+
+Associativity looks bland, but it is the key behind merging LoRA (Chapter 13, Advanced: $W_0\bm x+sBA\bm x=(W_0+sBA)\bm x$) and behind linear attention (Chapter 24, Advanced).
+
+\subsection{Cost: $O(mnk)$}
+
+By \eqref{eq:mp-02-matmul}, $AB$ has $mn$ entries and each needs $k$ multiplications and additions, so the total is about $mnk$ multiply-adds. By convention one multiply-add counts as 2 floating-point operations (FLOPs), so multiplying $(m\times k)(k\times n)$ costs about $2mnk$ FLOPs, written $O(mnk)$. Matrix times vector is the special case $n=1$: $O(mk)$.
+
+\begin{keyidea}
+Because of associativity, the same product can be computed in different orders: \textbf{the result is the same, but the cost can differ by orders of magnitude}. Always first compute the step that makes the intermediate result small.
+\end{keyidea}
+
+\begin{example}
+\textbf{Two ways to compute LoRA.} $B\in\R^{d\times r}$, $A\in\R^{r\times k}$ with $d=k=4096$, $r=8$, and an input $\bm x\in\R^{k}$.
+\begin{itemize}
+  \item First form $BA$ (a $4096\times4096$ matrix), then multiply by $\bm x$: $drk+dk=134{,}217{,}728+16{,}777{,}216$ multiply-adds.
+  \item First form $A\bm x$ (only 8-dimensional), then multiply by $B$: $rk+dr=32{,}768+32{,}768=65{,}536$ multiply-adds.
+\end{itemize}
+During training LoRA uses the second order; at inference $BA$ is simply added into $W_0$ once, after which there is no extra cost.
+
+\textbf{Linear attention.} Let there be $n=4096$ tokens, with $d=64$-dimensional queries, keys and values, $Q,K,V\in\R^{n\times d}$. $(QK^\top)V$ first builds an $n\times n$ matrix, about $2n^2d=2{,}147{,}483{,}648$ multiply-adds; $Q(K^\top V)$ first builds a small $d\times d$ matrix, about $2nd^2=33{,}554{,}432$ multiply-adds, $n/d=64$ times fewer. (In standard attention a row-wise softmax sits in the middle, so the order cannot be changed; the linear attention of Chapter 24, Advanced removes the softmax and uses a factorizable kernel precisely so that associativity can be exploited.)
+\end{example}
+
+\section{Transpose}
+
+The \textbf{transpose} of $A\in\R^{m\times n}$ is $A^\top\in\R^{n\times m}$, obtained by swapping rows and columns: $(A^\top)_{ij}=A_{ji}$. A transposed column vector is a row vector, so the dot product of two vectors can be written as a matrix product, $\bm x\cdot\bm y=\bm x^\top\bm y$.
+
+\begin{mathbox}
+\textbf{The transpose of a product reverses the order}: $(AB)^\top=B^\top A^\top$.
+
+Proof: $\big((AB)^\top\big)_{ij}=(AB)_{ji}=\sum_lA_{jl}B_{li}=\sum_l(B^\top)_{il}(A^\top)_{lj}=(B^\top A^\top)_{ij}$.
+
+Consequences: $(ABC)^\top=C^\top B^\top A^\top$; $(A^\top)^\top=A$; $(A+B)^\top=A^\top+B^\top$.
+\end{mathbox}
+
+A square matrix with $A^\top=A$ is called a \textbf{symmetric matrix}. A common source: for any matrix $X$, $X^\top X$ is symmetric, because $(X^\top X)^\top=X^\top(X^\top)^\top=X^\top X$. Covariance matrices, Hessian matrices and the softmax Jacobian $\operatorname{diag}(\bm p)-\bm p\bm p^\top$ are all symmetric; Chapter 3 of this booklet shows that symmetric matrices have especially nice properties.
+
+\paragraph{NLP connection: the transpose in backpropagation.} The forward pass is $\bm z=W\bm h$; when backpropagation sends the error signal back, it multiplies by $W^\top$: $\partial L/\partial\bm h=W^\top\bm\delta$ (Chapter 5, Advanced). The intuition: in the forward pass $h_j$ influences every $z_i$ through column $j$ of $W$, so in the backward pass we collect $\bm\delta$ by a dot product with that column, and ``collecting by columns'' is ``by rows'' of $W^\top$.
+
+\section{Identity, diagonal and inverse matrices}
+
+\subsection{Identity and diagonal matrices}
+
+The $n\times n$ \textbf{identity matrix} $I$ has 1s on the diagonal and 0s elsewhere. It satisfies $I\bm x=\bm x$ and $AI=IA=A$, so it plays the role of the number 1.
+
+A \textbf{diagonal matrix} can be nonzero only on its diagonal. We write $\operatorname{diag}(\bm v)$ for the matrix with the vector $\bm v$ on the diagonal. Multiplying it by a vector is element-wise multiplication:
+\[
+\operatorname{diag}(\bm v)\,\bm x=\bm v\odot\bm x,\qquad
+\begin{pmatrix}v_1&0\\0&v_2\end{pmatrix}\begin{pmatrix}x_1\\x_2\end{pmatrix}=\begin{pmatrix}v_1x_1\\v_2x_2\end{pmatrix}.
+\]
+Multiplying diagonal matrices multiplies the diagonal entries, so $\operatorname{diag}(\bm v)^t=\operatorname{diag}(v_1^t,\dots,v_n^t)$. In Chapter 8, Advanced both $\operatorname{diag}(1-\bm h_j\odot\bm h_j)$ and the LSTM's $\operatorname{diag}(\bm f_t)$ are of this kind.
+
+\subsection{The inverse}
+
+For a square matrix $A\in\R^{n\times n}$, if there is a $B$ with $AB=BA=I$, then $A$ is \textbf{invertible} and $B=A^{-1}$ is its \textbf{inverse}. It ``undoes'' $A$: if $\bm y=A\bm x$, then $\bm x=A^{-1}\bm y$.
+
+\begin{mathbox}
+\textbf{The $2\times2$ inverse}: if $ad-bc\neq0$,
+\[
+\begin{pmatrix}a&b\\c&d\end{pmatrix}^{-1}=\frac{1}{ad-bc}\begin{pmatrix}d&-b\\-c&a\end{pmatrix}.
+\]
+$ad-bc$ is called the \textbf{determinant}, written $\det A$; when it is 0 the matrix is not invertible. Multiply out to check.
+
+\textbf{Other rules}: $(AB)^{-1}=B^{-1}A^{-1}$ (again the order reverses); $(A^\top)^{-1}=(A^{-1})^\top$; the inverse of a diagonal matrix takes the reciprocal of each diagonal entry (all must be nonzero).
+\end{mathbox}
+
+\begin{example}
+$A=\begin{pmatrix}2&1\\1&1\end{pmatrix}$, $\det A=2-1=1$, so $A^{-1}=\begin{pmatrix}1&-1\\-1&2\end{pmatrix}$. Check: $\begin{pmatrix}2&1\\1&1\end{pmatrix}\begin{pmatrix}1&-1\\-1&2\end{pmatrix}=\begin{pmatrix}1&0\\0&1\end{pmatrix}$.
+\end{example}
+
+\paragraph{Non-invertible (singular) matrices.} If some nonzero vector $\bm v$ has $A\bm v=\bm 0$, then $A$ is not invertible: $A$ sends $\bm v$ and $\bm 0$ to the same place, so it cannot be ``undone''. Such a matrix is called \textbf{singular}. The softmax Jacobian of Chapter 1, Advanced satisfies $J\bm 1=\bm 0$, so it is singular; this corresponds to ``adding the same constant to all logits leaves softmax unchanged''.
+
+\paragraph{NLP connection.} Chapter 19, Advanced uses $(I-U)^{-1}=I+U+U^2+\cdots$ to add up the probabilities of chains of unary rules of any length; the discretization formulas of Chapter 24, Advanced contain $A^{-1}(e^{A\Delta}-I)$ and $(I-\tfrac{\Delta}{2}A)^{-1}$. When such an infinite series converges is decided by the spectral radius of Chapter 3 of this booklet. In real code one rarely computes an inverse explicitly; solving a linear system instead is faster and more stable.
+
+\section{Outer products and projections}
+\label{sec:mp-02-outer}
+
+The \textbf{outer product} of two column vectors $\bm u\in\R^m$ and $\bm v\in\R^n$ is the $m\times n$ matrix $\bm u\bm v^\top$, with $(\bm u\bm v^\top)_{ij}=u_iv_j$. Compare: the inner product $\bm u^\top\bm v$ is $1\times1$, while the outer product $\bm u\bm v^\top$ is a whole table.
+
+\begin{example}
+$\bm u=(1,2)^\top$, $\bm v=(3,0,-1)^\top$:
+$\bm u\bm v^\top=\begin{pmatrix}3&0&-1\\6&0&-2\end{pmatrix}$. Every row is a multiple of $\bm v^\top$ and every column is a multiple of $\bm u$.
+\end{example}
+
+An outer product times a vector has a handy formula: $(\bm u\bm v^\top)\bm x=\bm u\,(\bm v^\top\bm x)$, that is, ``first take the dot product with $\bm v$ to get a number, then multiply $\bm u$ by it''.
+
+\paragraph{NLP connection: gradients are outer products.} For a linear layer $\bm z=W\bm h$ we have $\partial L/\partial W=\bm\delta\bm h^\top$ (Chapter 5, Advanced), where $\bm\delta=\partial L/\partial\bm z$: the gradient of weight $W_{ij}$ is ``error at the output $\delta_i$'' $\times$ ``input $h_j$''. The RNN gradient $\sum_t\bm\delta_t\bm h_{t-1}^\top$ (Chapter 8, Advanced) is a sum of outer products; so is the linear-attention state $S_i=\sum_{j\le i}\phi(\bm k_j)\bm v_j^\top$ (Chapter 24, Advanced).
+
+\paragraph{Projection matrices.} Let $\bm u$ be a unit vector ($\|\bm u\|=1$). The matrix $\bm u\bm u^\top$ sends $\bm x$ to $\bm u(\bm u^\top\bm x)$, the component of $\bm x$ along $\bm u$; $P=I-\bm u\bm u^\top$ removes that component and projects $\bm x$ onto the subspace perpendicular to $\bm u$. It is easy to check that $P\bm u=\bm u-\bm u(\bm u^\top\bm u)=\bm 0$ and that $P^2=P$ (projecting twice is the same as projecting once).
+
+\begin{example}
+$\bm u=(0.6,0.8)^\top$. $P=I-\bm u\bm u^\top=\begin{pmatrix}0.64&-0.48\\-0.48&0.36\end{pmatrix}$. $P\bm u=(0.384-0.384,\,-0.288+0.288)^\top=\bm 0$; $P(1,0)^\top=(0.64,-0.48)^\top$, whose dot product with $\bm u$ is $0.384-0.384=0$, so it is indeed perpendicular.
+\end{example}
+
+The RMSNorm Jacobian of Chapter 14, Advanced, $J=\frac1\rho\big(I-\frac{\bm x\bm x^\top}{\|\bm x\|^2}\big)$, is exactly ``$1/\rho$ times the projection onto the directions perpendicular to $\bm x$'' (take $\bm u=\bm x/\|\bm x\|$).
+
+\section{The element-wise (Hadamard) product and broadcasting}
+
+The \textbf{element-wise product} (also called the Hadamard product) of two matrices of the same shape is written $A\odot B$, with $(A\odot B)_{ij}=A_{ij}B_{ij}$. It is completely different from matrix multiplication: there is no sum, and the shapes must be equal. It is commutative, and $\operatorname{diag}(\bm v)\bm x=\bm v\odot\bm x$.
+
+The LSTM update $\bm c_t=\bm f_t\odot\bm c_{t-1}+\bm i_t\odot\bm g_t$ uses $\odot$ to implement ``gates'': each dimension decides on its own how much to keep (Chapter 8). The low-rank bilinear fusion $P^\top\big((A^\top\bm x)\odot(B^\top\bm y)\big)$ of Chapter 22, Advanced uses it too.
+
+\textbf{Broadcasting} is a convention in code: when shapes differ but are compatible, the smaller array is automatically copied along the missing dimensions. For example, adding a bias $\bm b\in\R^{m}$ to a batch matrix $Z\in\R^{B\times m}$ is written mathematically as $Z+\bm 1\bm b^\top$ ($\bm 1$ is the all-ones column vector, and $\bm 1\bm b^\top$ copies $\bm b^\top$ into $B$ rows), and in code simply as \texttt{Z + b}. The formula $Z_1=XW_1+\bm 1\bm b_1^\top$ in Chapter 5, Advanced is written this way.
+
+\section{Block matrices}
+
+Cut a matrix into smaller blocks with horizontal and vertical lines and treat each block as one ``entry''; as long as the block shapes match, the multiplication rule is unchanged:
+\[
+\begin{pmatrix}A_{11}&A_{12}\\A_{21}&A_{22}\end{pmatrix}\begin{pmatrix}B_{11}\\B_{21}\end{pmatrix}=\begin{pmatrix}A_{11}B_{11}+A_{12}B_{21}\\A_{21}B_{11}+A_{22}B_{21}\end{pmatrix}.
+\]
+(The only care needed is that blocks still cannot be swapped: write $A_{12}B_{21}$, not $B_{21}A_{12}$.)
+
+Two especially useful cases:
+\begin{itemize}
+  \item \textbf{A horizontal stack times a vertical stack}: $[\,B_1\ \ B_2\,]\begin{pmatrix}A_1\\A_2\end{pmatrix}=B_1A_1+B_2A_2$. Multi-head attention stacks the outputs of the $h$ heads side by side as $[H_1\ \cdots\ H_h]$ and multiplies by $W_O$; this equals multiplying each head by its own slice of $W_O$ and adding (Exercise 8). Chapter 13, Advanced uses the same identity to merge two LoRAs into one.
+  \item \textbf{Block-diagonal matrices}: $\operatorname{diag}(R_1,\dots,R_k)$ is nonzero only in the diagonal blocks. Multiplying it by a vector applies each block to the matching piece of the vector, independently of the others; multiplying two block-diagonal matrices with the same block structure multiplies the corresponding blocks. The RoPE matrix of Chapter 14, Advanced, $R_m=\operatorname{diag}\big(R(m\theta_1),\dots,R(m\theta_{d/2})\big)$, is a block-diagonal matrix made of $2\times2$ rotation blocks.
+\end{itemize}
+
+\section{Trace}
+
+The \textbf{trace} of a square matrix is the sum of its diagonal entries: $\operatorname{tr}(A)=\sum_iA_{ii}$. It is linear: $\operatorname{tr}(A+B)=\operatorname{tr}A+\operatorname{tr}B$ and $\operatorname{tr}(cA)=c\operatorname{tr}A$; also $\operatorname{tr}(A^\top)=\operatorname{tr}A$.
+
+\begin{mathbox}
+\textbf{Cyclic property}: whenever the products make sense ($A\in\R^{m\times n}$, $B\in\R^{n\times m}$),
+\[
+\operatorname{tr}(AB)=\operatorname{tr}(BA).
+\]
+Proof: $\operatorname{tr}(AB)=\sum_i\sum_jA_{ij}B_{ji}=\sum_j\sum_iB_{ji}A_{ij}=\operatorname{tr}(BA)$.
+
+For three factors: $\operatorname{tr}(ABC)=\operatorname{tr}(BCA)=\operatorname{tr}(CAB)$, i.e.\ you may move the last factor to the front (a ``cyclic shift''), but you \textbf{may not swap factors arbitrarily}: $\operatorname{tr}(ABC)$ is in general not equal to $\operatorname{tr}(BAC)$.
+\end{mathbox}
+
+\begin{example}
+$A=\begin{pmatrix}1&2\\3&4\end{pmatrix}$, $B=\begin{pmatrix}0&1\\1&0\end{pmatrix}$, $C=\begin{pmatrix}1&0\\0&0\end{pmatrix}$. $AB=\begin{pmatrix}2&1\\4&3\end{pmatrix}$ and $BA=\begin{pmatrix}3&4\\1&2\end{pmatrix}$: they differ, but both have trace 5. Further, $\operatorname{tr}(ABC)=\operatorname{tr}(BCA)=\operatorname{tr}(CAB)=2$, whereas $\operatorname{tr}(BAC)=3$.
+\end{example}
+
+\paragraph{Two common tricks.}
+(1) The trace of a number is the number itself, so a quadratic form can be written as a trace: $\bm x^\top A\bm x=\operatorname{tr}(\bm x^\top A\bm x)=\operatorname{tr}(A\bm x\bm x^\top)$.
+(2) The \textbf{Frobenius norm} (the square root of the sum of squares of all entries) can be written with a trace: $\|A\|_F^2=\sum_{i,j}A_{ij}^2=\operatorname{tr}(A^\top A)$. For example $\|\begin{pmatrix}1&2\\3&4\end{pmatrix}\|_F^2=1+4+9+16=30$, and $A^\top A=\begin{pmatrix}10&14\\14&20\end{pmatrix}$ also has trace 30.
+
+\paragraph{NLP connection.} Chapter 13, Advanced measures the error of a LoRA approximation with the Frobenius norm; the ``total variance of the estimator = trace of the covariance matrix'' of Chapter 16, Advanced adds up the variances of the components (the diagonal of the covariance matrix), written \texttt{gs.var(0).sum()} in the code.
+
+\section{Rank and low-rank factorization}
+
+\subsection{Linear independence and rank}
+
+Vectors $\bm v_1,\dots,\bm v_k$ are \textbf{linearly independent} if none of them can be written as a linear combination of the others. The \textbf{rank} $\operatorname{rank}(A)$ of a matrix $A$ is the largest number of linearly independent columns you can pick from it; equivalently, it is the dimension of the space spanned by all linear combinations of the columns (i.e.\ all $A\bm x$), called the \textbf{column space}. A non-obvious but important fact is that the maximal number of independent rows equals the maximal number of independent columns (``row rank = column rank''), so $\operatorname{rank}(A)=\operatorname{rank}(A^\top)\le\min(m,n)$.
+
+\begin{example}
+$M=\begin{pmatrix}1&2&3\\2&4&6\\1&0&1\end{pmatrix}$. Row 2 is twice row 1, and rows 1 and 3 are not proportional, so the row rank is 2 and $\operatorname{rank}(M)=2$. By columns: column 3 $=$ column 1 $+$ column 2, and the first two columns are not proportional, which again gives 2.
+\end{example}
+
+\begin{mathbox}
+\textbf{Rules for rank}
+\begin{itemize}
+  \item A nonzero outer product has rank 1: every column of $\bm u\bm v^\top$ is a multiple of $\bm u$.
+  \item $\operatorname{rank}(AB)\le\min\big(\operatorname{rank}A,\operatorname{rank}B\big)$: $AB\bm x=A(B\bm x)$ can only land in the column space of $A$; symmetrically, the rows of $AB$ are combinations of the rows of $B$.
+  \item $\operatorname{rank}(A+B)\le\operatorname{rank}A+\operatorname{rank}B$: the column space of $A+B$ lies inside the sum of the two column spaces.
+  \item An $n\times n$ square matrix is invertible $\iff$ its rank is $n$ (full rank).
+\end{itemize}
+\end{mathbox}
+
+\subsection{Low-rank factorization}
+
+If $M\in\R^{d\times k}$ has rank $r$, it can be written as the product of two ``thin'' matrices
+\begin{equation}
+M=BA,\qquad B\in\R^{d\times r},\ A\in\R^{r\times k}:
+\label{eq:mp-02-lowrank}
+\end{equation}
+take the columns of $B$ to be a basis of the column space; column $j$ of $A$ holds the coordinates of column $j$ of $M$ in that basis. Conversely, any matrix of the form $BA$ has rank at most $r$. Equivalently, $M=\sum_{l=1}^{r}\bm b_l\bm a_l^\top$ is a sum of $r$ rank-1 matrices (the sum-of-outer-products view).
+
+\begin{example}
+The $M$ above has rank 2. Take $B=\begin{pmatrix}1&0\\2&0\\0&1\end{pmatrix}$ and $A=\begin{pmatrix}1&2&3\\1&0&1\end{pmatrix}$; multiplying gives $BA=M$. Storage goes from 9 numbers to $6+6=12$: not worth it for such a small matrix, but for large matrices $r(d+k)$ is far below $dk$.
+\end{example}
+
+\begin{keyidea}
+\textbf{Low rank = fewer parameters + less compute}. A $d\times k$ matrix has $dk$ parameters; a rank-$r$ factorization needs only $r(d+k)$. For $d=k=4096$ and $r=8$ that is $65{,}536$ versus $16{,}777{,}216$, only $0.390625\%$.
+\end{keyidea}
+
+\paragraph{NLP connection.}
+\begin{itemize}
+  \item \textbf{LoRA} (Chapter 13): the fine-tuning change is written $\Delta W=BA$, of rank at most $r$; since $\operatorname{rank}(B_1A_1+B_2A_2)\le r_1+r_2$, the sum of two LoRAs is again a LoRA of rank at most $r_1+r_2$ (an exercise in Chapter 13, Advanced). ``Why low rank is enough'' is answered with the singular value decomposition and the Eckart--Young theorem of Chapter 3 of this booklet.
+  \item \textbf{Word vectors} (Chapter 6): the PPMI matrix is huge; approximating it by a matrix of rank $d$ gives every word a $d$-dimensional dense vector.
+  \item \textbf{Low-rank bilinear fusion} (Chapter 22, Advanced): restricting every $W_k$ to a sum of $d$ outer products cuts the parameters from $omn$ to $(m+n)d+do$.
+\end{itemize}
+
+\section{Tensors, batches and shape bookkeeping}
+
+\subsection{Tensors}
+
+In deep-learning code a ``tensor'' is just a multi-dimensional array: a scalar has 0 dimensions, a vector 1, a matrix 2, and then 3, 4, \dots Its \textbf{shape} is the tuple of the lengths of its dimensions. The most common one in language models is
+\[
+X\in\R^{B\times n\times d}:\quad B\ \text{sentences (the batch)},\ n\ \text{tokens per sentence},\ d\ \text{dimensions per token}.
+\]
+
+\subsection{Batched matrix multiplication}
+
+PyTorch's \texttt{@} (\texttt{torch.matmul}) multiplies only over the \textbf{last two dimensions} and treats all earlier dimensions as ``batch'' dimensions matched one by one (broadcast if necessary). So shape $(B,n,d)$ times $(d,d')$ gives $(B,n,d')$: every token of every sentence is multiplied by the same $W$.
+
+\paragraph{The row-vector convention.} Derivations usually write vectors as columns and use $W\bm x$; in code each token is a row and we use $XW$. The two are related by a transpose: $(W\bm x)^\top=\bm x^\top W^\top$. So the weight stored in code is often the transpose of the matrix in the derivation (Chapter 5, Advanced points this out in its ``mini-batch form''). When reading a formula, first ask: ``are the vectors rows or columns?''
+
+\subsection{Shape changes in multi-head attention}
+
+Take $B=2$, $n=6$, $d=32$, $h=4$ heads with $d_k=d/h=8$ dimensions each (the same as the code of Chapter 10, Advanced):
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+Step & Operation & Shape\\
+\midrule
+Input & $X$ & $(2,6,32)$\\
+Project & $XW_Q$ & $(2,6,32)$\\
+Split heads & \texttt{view(B, n, h, dk)} & $(2,6,4,8)$\\
+Heads to the front & \texttt{transpose(1, 2)} & $(2,4,6,8)$\\
+Scores & \texttt{q @ k.transpose(-2, -1)} & $(2,4,6,6)$\\
+Weighted sum & \texttt{att @ v} & $(2,4,6,8)$\\
+Merge heads & \texttt{transpose(1, 2).reshape(B, n, d)} & $(2,6,32)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+\texttt{k.transpose(-2, -1)} swaps only the last two dimensions, i.e.\ it takes the matrix transpose $K^\top$ separately for each batch element and each head. ``Merge heads'' is exactly the horizontal stacking $[H_1\ \cdots\ H_h]$ of the previous section. Make it a habit to write the shape as a comment next to every line of code.
+
+\section{Masking with matrices}
+
+A \textbf{mask} is a matrix of the same shape as the score matrix that says ``which positions may not be looked at''. When a language model generates token $t$ it may only look at positions $1,\dots,t$; this is the \textbf{causal mask}. There are two ways to write it:
+
+\paragraph{Additive mask.} Let $M_{ts}=0$ for $s\le t$ and $M_{ts}=-\infty$ for $s>t$, and add it to the scores before the softmax: $\tilde E=E+M$. Because $e^{-\infty}=0$, the weight of every masked position is exactly 0, and the remaining weights are automatically renormalized. The nonzero part of $M$ lies above the diagonal, an ``upper-triangular'' region of $-\infty$. In code, \texttt{torch.triu(ones, diagonal=1)} builds the boolean matrix and \texttt{masked\_fill} writes in $-\infty$.
+
+\paragraph{Multiplicative mask.} When there is no softmax (as in the linear attention of Chapter 24, Advanced), use the 0/1 \textbf{lower-triangular matrix} $L$ ($L_{ts}=1$ exactly when $s\le t$) and multiply element-wise: $(\Phi_Q\Phi_K^\top)\odot L$ sets the future positions to zero.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.5]
+  \foreach \row in {0,...,3}{\foreach \col in {0,...,3}{
+    \ifnum\col>\row \fill[gray!45] (\col,-\row) rectangle (\col+1,-\row-1);
+    \else \fill[blue!12] (\col,-\row) rectangle (\col+1,-\row-1);\fi
+    \draw (\col,-\row) rectangle (\col+1,-\row-1);}}
+  \node[above] at (2,0) {key position $s$};
+  \node[rotate=90,above] at (0,-2) {query position $t$};
+  \node[right] at (4.3,-1) {\small light: visible ($s\le t$)};
+  \node[right] at (4.3,-2.4) {\small grey: masked ($s>t$)};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}
+$n=3$ and the score matrix $E=\begin{pmatrix}1&2&0\\0&1&3\\2&2&2\end{pmatrix}$. After adding the causal mask, apply softmax row by row:
+\begin{itemize}
+  \item row 1 keeps only $E_{11}=1$: weights $(1,0,0)$;
+  \item row 2 keeps only $(0,1)$: weights $\big(\tfrac{1}{1+e},\tfrac{e}{1+e},0\big)\approx(0.2689,0.7311,0)$; the large $E_{23}=3$ is ignored completely;
+  \item row 3 has no masked positions and three equal scores: weights $(\tfrac13,\tfrac13,\tfrac13)$.
+\end{itemize}
+Every row sums to 1, and the upper triangle is all 0.
+\end{example}
+
+A \textbf{padding mask} works the same way: after sentences of different lengths are padded to a common length, the columns of the padded positions are masked. The two masks can be combined with a logical ``or'' (an exercise in Chapter 10, Advanced).
+
+The short program below ties together this chapter's shape bookkeeping and the causal mask (PyTorch, instant on a CPU):
+\begin{lstlisting}
+import torch
+torch.manual_seed(0)
+B, n, d, h = 2, 6, 32, 4                      # batch, length, width, heads
+dk = d // h
+x = torch.randn(B, n, d)
+Wq, Wk = torch.randn(d, d) / d ** 0.5, torch.randn(d, d) / d ** 0.5
+q = (x @ Wq).view(B, n, h, dk).transpose(1, 2) # (B, h, n, dk)
+k = (x @ Wk).view(B, n, h, dk).transpose(1, 2)
+scores = q @ k.transpose(-2, -1) / dk ** 0.5   # (B, h, n, n)
+mask = torch.triu(torch.ones(n, n, dtype=torch.bool), diagonal=1)
+att = scores.masked_fill(mask, float("-inf")).softmax(dim=-1)
+print(q.shape, scores.shape)
+print(att[0, 0, :3, :3].round(decimals=3))
+print("rows sum to 1:", torch.allclose(att.sum(-1), torch.ones(B, h, n)))
+print("future weights all 0:", bool((att[..., mask] == 0).all()))
+\end{lstlisting}
+Actual output:
+\begin{lstlisting}
+torch.Size([2, 4, 6, 8]) torch.Size([2, 4, 6, 6])
+tensor([[1.0000, 0.0000, 0.0000],
+        [0.5930, 0.4070, 0.0000],
+        [0.6510, 0.0900, 0.2590]])
+rows sum to 1: True
+future weights all 0: True
+\end{lstlisting}
+The first row can only see itself, so its weight is 1; the top-left $3\times3$ block is lower triangular.
+
+\begin{summarybox}
+\begin{itemize}
+  \item A matrix $A\in\R^{m\times n}$ is a table of numbers and also a linear map; its column $j$ is the image of the $j$-th basis vector.
+  \item $A\bm x$ has two views: dot products of the rows with $\bm x$; a linear combination of the columns. $AB$ has four views: row times column, by columns, by rows, sum of outer products.
+  \item Shape rule $(m\times k)(k\times n)=m\times n$; cost about $mnk$ multiply-adds. Multiplication is associative but not commutative; using associativity to pick a good order can save orders of magnitude of compute (LoRA, linear attention).
+  \item Transpose and inverse both reverse the order: $(AB)^\top=B^\top A^\top$, $(AB)^{-1}=B^{-1}A^{-1}$; a matrix with $A\bm v=\bm 0$ for some $\bm v\ne\bm 0$ is not invertible.
+  \item The outer product $\bm u\bm v^\top$ has rank 1, and weight gradients are outer products; $I-\bm u\bm u^\top$ is a projection. $\odot$ is the element-wise product, and $\operatorname{diag}(\bm v)\bm x=\bm v\odot\bm x$.
+  \item The trace satisfies $\operatorname{tr}(AB)=\operatorname{tr}(BA)$ (cyclic shifts only); $\|A\|_F^2=\operatorname{tr}(A^\top A)$.
+  \item A rank-$r$ matrix can be written $BA$, cutting parameters from $dk$ to $r(d+k)$; $\operatorname{rank}(AB)\le\min$, $\operatorname{rank}(A+B)\le$ sum.
+  \item In code \texttt{@} multiplies over the last two dimensions; the row convention $XW$ and the column convention $W\bm x$ differ by a transpose. Causal mask: add $-\infty$ (before softmax) or multiply by a lower-triangular 0/1 matrix.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+Let $A\in\R^{3\times4}$, $B\in\R^{4\times2}$, $C\in\R^{2\times3}$. Which of the following are defined? Give the shape of each result: $AB$, $BA$, $BC$, $CA$, $ABC$, $\operatorname{tr}(ABC)$.
+\end{exercise}
+\begin{solution}
+$AB$: $(3\times4)(4\times2)=3\times2$. $BA$: $(4\times2)(3\times4)$, inner sizes $2\neq3$, undefined. $BC$: $4\times3$. $CA$: $(2\times3)(3\times4)=2\times4$. $ABC$: $(3\times2)(2\times3)=3\times3$, a square matrix, so $\operatorname{tr}(ABC)$ is defined and is a number.
+\end{solution}
+
+\begin{exercise}
+Compute $\begin{pmatrix}1&2\\3&4\end{pmatrix}\begin{pmatrix}2&0\\1&1\end{pmatrix}$ and the product in the other order, and check the first column of the first result with the ``by columns'' view.
+\end{exercise}
+\begin{solution}
+$\begin{pmatrix}1&2\\3&4\end{pmatrix}\begin{pmatrix}2&0\\1&1\end{pmatrix}=\begin{pmatrix}2+2&0+2\\6+4&0+4\end{pmatrix}=\begin{pmatrix}4&2\\10&4\end{pmatrix}$; the other order gives $\begin{pmatrix}2&0\\1&1\end{pmatrix}\begin{pmatrix}1&2\\3&4\end{pmatrix}=\begin{pmatrix}2&4\\4&6\end{pmatrix}$, which is different. Check: column 1 $=A\binom21=2\binom13+1\binom24=\binom{4}{10}$.
+\end{solution}
+
+\begin{exercise}
+$A\in\R^{1000\times10}$, $B\in\R^{10\times1000}$, $C\in\R^{1000\times10}$. How many multiply-adds does it take to compute $ABC$ as $(AB)C$, and as $A(BC)$?
+\end{exercise}
+\begin{solution}
+$(AB)C$: $AB$ costs $1000\times10\times1000=10^7$ and gives a $1000\times1000$ matrix; multiplying by $C$ costs $1000\times1000\times10=10^7$; total $2\times10^7$. $A(BC)$: $BC$ costs $10\times1000\times10=10^5$ and gives a $10\times10$ matrix; the second product costs $1000\times10\times10=10^5$; total $2\times10^5$, 100 times fewer. Rule: first multiply the pair that makes the intermediate result small.
+\end{solution}
+
+\begin{exercise}
+(a) Prove $(ABC)^\top=C^\top B^\top A^\top$. (b) Prove that $\bm v^\top X^\top X\bm v\ge0$ for every matrix $X$ and vector $\bm v$.
+\end{exercise}
+\begin{solution}
+(a) Treat $AB$ as one matrix: $\big((AB)C\big)^\top=C^\top(AB)^\top=C^\top B^\top A^\top$. (b) $\bm v^\top X^\top X\bm v=(X\bm v)^\top(X\bm v)=\|X\bm v\|^2\ge0$. (This says that $X^\top X$ is positive semidefinite; see Chapter 3 of this booklet.)
+\end{solution}
+
+\begin{exercise}
+(a) Find the inverse of $\begin{pmatrix}4&7\\2&6\end{pmatrix}$ and check it. (b) Let $U=\begin{pmatrix}0&0.5\\0&0\end{pmatrix}$. Find $(I-U)^{-1}$ and compare it with the series $I+U+U^2+\cdots$.
+\end{exercise}
+\begin{solution}
+(a) $\det=24-14=10$, so the inverse is $\frac1{10}\begin{pmatrix}6&-7\\-2&4\end{pmatrix}=\begin{pmatrix}0.6&-0.7\\-0.2&0.4\end{pmatrix}$. Check: row 1 times column 1 is $4\times0.6+7\times(-0.2)=1$, row 1 times column 2 is $4\times(-0.7)+7\times0.4=0$, and row 2 gives $(0,1)$ in the same way. (b) $I-U=\begin{pmatrix}1&-0.5\\0&1\end{pmatrix}$, $\det=1$, inverse $\begin{pmatrix}1&0.5\\0&1\end{pmatrix}$. Since $U^2=\bm 0$, the series is just $I+U=\begin{pmatrix}1&0.5\\0&1\end{pmatrix}$, the same (a small instance of $(I-U)^{-1}=I+U+U^2+\cdots$ from Chapter 19, Advanced).
+\end{solution}
+
+\begin{exercise}
+(a) Prove $\bm x^\top A\bm x=\operatorname{tr}(A\bm x\bm x^\top)$. (b) Prove $\|\bm u\bm v^\top\|_F=\|\bm u\|\,\|\bm v\|$ and check it with $\bm u=(1,2)^\top$, $\bm v=(3,0,-1)^\top$.
+\end{exercise}
+\begin{solution}
+(a) $\bm x^\top A\bm x$ is a $1\times1$ matrix, equal to its own trace; by the cyclic property $\operatorname{tr}\big(\bm x^\top(A\bm x)\big)=\operatorname{tr}\big((A\bm x)\bm x^\top\big)$. (b) $\|\bm u\bm v^\top\|_F^2=\sum_{i,j}u_i^2v_j^2=\big(\sum_iu_i^2\big)\big(\sum_jv_j^2\big)$. Check: the outer product $\begin{pmatrix}3&0&-1\\6&0&-2\end{pmatrix}$ has sum of squares $9+0+1+36+0+4=50$; $\|\bm u\|^2\|\bm v\|^2=5\times10=50$.
+\end{solution}
+
+\begin{exercise}
+The MLP up-projection matrix of LLaMA-7B has shape $4096\times11008$. (a) How many parameters does full fine-tuning of this matrix train? (b) How many trainable parameters does LoRA with rank $r=16$ have, and what percentage is that? (c) Prove that the LoRA update $BA$ has rank at most $r$.
+\end{exercise}
+\begin{solution}
+(a) $4096\times11008=45{,}088{,}768$. (b) $B\in\R^{4096\times16}$ and $A\in\R^{16\times11008}$, in total $16\times(4096+11008)=241{,}664$, about $0.536\%$. (c) Every column of $BA$ is a linear combination of the columns of $B$, so the column space of $BA$ lies inside that of $B$, whose dimension is at most the number of columns of $B$, $r$; i.e.\ $\operatorname{rank}(BA)\le\operatorname{rank}(B)\le r$.
+\end{solution}
+
+\begin{exercise}
+In multi-head attention the outputs of the $h$ heads, $H_1,\dots,H_h\in\R^{n\times d_k}$, are stacked side by side into $H=[H_1\ \cdots\ H_h]\in\R^{n\times d}$ ($d=hd_k$) and multiplied by $W_O\in\R^{d\times d}$. Cut $W_O$ by rows into $h$ blocks $W_O^{(1)},\dots,W_O^{(h)}\in\R^{d_k\times d}$. Prove that $HW_O=\sum_{i=1}^{h}H_iW_O^{(i)}$ and explain what it means.
+\end{exercise}
+\begin{solution}
+Write $W_O$ as the vertical stack $\begin{pmatrix}W_O^{(1)}\\\vdots\\W_O^{(h)}\end{pmatrix}$. Block multiplication ($1\times h$ blocks times $h\times1$ blocks) gives $[H_1\ \cdots\ H_h]\begin{pmatrix}W_O^{(1)}\\\vdots\\W_O^{(h)}\end{pmatrix}=\sum_iH_iW_O^{(i)}$; every product $(n\times d_k)(d_k\times d)$ has matching shapes. Meaning: ``concatenate, then multiply by one big matrix'' equals ``project each head back to $d$ dimensions on its own, then add'', so the contributions of the heads are additive.
+\end{solution}
+
+\begin{exercise}
+$n=4$ and all attention scores are 0. (a) Write down the additive causal mask $M$. (b) Find the attention matrix after adding the mask and applying softmax row by row. (c) If the true length of the sentence is 3 (position 4 is padding), which positions must also be masked? Do rows 1 to 3 change?
+\end{exercise}
+\begin{solution}
+(a) $M=\begin{pmatrix}0&-\infty&-\infty&-\infty\\0&0&-\infty&-\infty\\0&0&0&-\infty\\0&0&0&0\end{pmatrix}$. (b) In row $t$ the first $t$ scores are equal, so each gets $1/t$:
+$\begin{pmatrix}1&0&0&0\\\frac12&\frac12&0&0\\\frac13&\frac13&\frac13&0\\\frac14&\frac14&\frac14&\frac14\end{pmatrix}$. (c) Also mask column 4 (key position 4). Rows 1 to 3 could not see position 4 anyway, so they do not change; row 4 (the padding position itself) becomes $(\frac13,\frac13,\frac13,0)$. No row is entirely masked, so no NaN appears, and the outputs at padding positions are ignored when the loss is computed.
+\end{solution}

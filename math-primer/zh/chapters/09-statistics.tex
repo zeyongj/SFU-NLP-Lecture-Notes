@@ -1,0 +1,512 @@
+\chapter{统计推断}
+\label{mp:09}
+
+\begin{intuition}
+你在 1000 道测试题上评测了两个模型：A 答对 800 道，B 答对 820 道。B 真的更好，还是只是“这次运气好”？如果换一套同样难度的 1000 道题，B 还会赢吗？
+
+\textbf{统计推断}（statistical inference）就是回答这类问题的学问：我们只看到了\textbf{一份样本}（一套测试题、一次训练、一批采样），却想对\textbf{看不见的总体}（所有可能的题目、所有随机种子、模型的真实能力）下结论，并且说清楚这个结论有多可靠。
+
+在 NLP 里它无处不在：用“数次数”训练 n-gram 和朴素贝叶斯其实是最大似然估计；“准确率 $80\%\pm2.5\%$”是置信区间；“B 比 A 显著更好（$p=0.03$）”是假设检验；自洽性（self-consistency）多数投票为什么投得越多越可靠，要靠 Hoeffding 不等式；规模定律的指数是在对数空间里用最小二乘拟合出来的。
+\end{intuition}
+
+本章假设你懂高中的概率（事件、独立、条件概率）和一点求导。需要的概率论基础（期望、方差、二项分布、正态分布、中心极限定理）在下面的“数学小抄”里汇总，更系统的讲解见本册第 7 章（概率论基础），也可参看主书第 1 章。
+
+\section*{在笔记中的用处}
+
+\begin{center}
+\small
+\begin{tabular}{p{0.36\textwidth}p{0.56\textwidth}}
+\toprule
+本章内容 & 主书中用到的地方 \\
+\midrule
+最大似然估计（伯努利、类别、高斯） & 第 1 章进阶（最大似然 = 最小交叉熵 = 最小 KL）；第 3 章与第 3 章进阶（n-gram 计数即 MLE）；第 4 章进阶（朴素贝叶斯的 MLE）；第 7 章进阶（HMM 的 MLE）；第 15 章进阶（Bradley--Terry 奖励模型与 DPO 都是对偏好数据做最大似然） \\
+MAP 与先验 & 第 3 章进阶练习（Dirichlet 先验）；第 4 章进阶（加 $\alpha$ 平滑 = Dirichlet 先验下的 MAP / 后验均值） \\
+估计量的偏差与方差、无偏 & 第 12 章进阶（$\mathbb E[\hat p]=p$）；第 13 章进阶（投票频率的方差 $p(1-p)/N$）；第 16 章进阶（无偏梯度估计）；第 17 章进阶（pass@$k$ 的代入估计有偏） \\
+标准误、置信区间 & 第 12 章进阶（准确率的标准误、$\pm1.96\,\text{SE}$）；第 18 章进阶（差值的标准误） \\
+假设检验、$p$ 值、两类错误、检验力 & 第 18 章（统计显著性）；第 12 章进阶；第 18 章进阶（检验框架、种子数与检验力） \\
+配对与非配对比较 & 第 12 章进阶（配对方差公式）；第 18 章进阶 \\
+McNemar 检验、卡方分布 & 第 18 章（McNemar 例子）；第 12 章进阶；第 18 章进阶（推导与连续性修正） \\
+符号翻转置换检验 & 第 12 章进阶；第 18 章进阶 \\
+自助法、配对自助法 & 第 12 章进阶（百分位置信区间、聚类自助法）；第 18 章进阶（配对自助法、不可分解指标） \\
+多重比较、效应量、Welch $t$ & 第 18 章进阶（Bonferroni、Holm、Cohen's $d$、种子均值比较） \\
+Markov、Chebyshev、Hoeffding & 第 13 章进阶（多数投票出错的概率）；第 21 章进阶（SmoothLLM 的随机平滑）。Markov 与 Chebyshev 本身未直接出现，是通往 Hoeffding 的台阶 \\
+对数空间最小二乘拟合幂律 & 第 17 章与第 17 章进阶（规模定律指数） \\
+Pearson、Spearman、Matthews 相关 & 第 6 章（词相似度用相关系数评测）与第 6 章进阶（代码输出 Pearson $r$）；第 12 章（CoLA、STS-B 用相关系数）与第 12 章进阶（MCC 就是 Pearson 相关）。Spearman 在笔记中没有公式推导，这里作为补充 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{参数、估计量，以及“估得好不好”}
+
+\begin{mathbox}
+\textbf{本章反复用到的概率事实}（$X,Y$ 是随机变量，$a,b$ 是常数）：
+\begin{itemize}
+  \item 期望是线性的：$\mathbb E[aX+bY]=a\mathbb E[X]+b\mathbb E[Y]$（不需要独立）。
+  \item 方差 $\operatorname{Var}(X)=\mathbb E[(X-\mathbb E X)^2]=\mathbb E[X^2]-(\mathbb E X)^2$；$\operatorname{Var}(aX)=a^2\operatorname{Var}(X)$。
+  \item $\operatorname{Var}(X+Y)=\operatorname{Var}(X)+\operatorname{Var}(Y)+2\operatorname{Cov}(X,Y)$，其中协方差 $\operatorname{Cov}(X,Y)=\mathbb E[XY]-\mathbb E X\,\mathbb E Y$；独立时协方差为 0。
+  \item 伯努利（Bernoulli）变量 $X\in\{0,1\}$，$P(X=1)=p$：$\mathbb E X=p$，$\operatorname{Var}X=p(1-p)$。$n$ 个独立伯努利之和服从二项分布（binomial）$\mathrm{Bin}(n,p)$，$P(S=k)=\binom nk p^k(1-p)^{n-k}$，均值 $np$，方差 $np(1-p)$。
+  \item 中心极限定理（central limit theorem, CLT）：独立同分布的 $X_i$（均值 $\mu$、方差 $\sigma^2$）的平均 $\bar X$ 在 $n$ 较大时近似服从正态分布 $\mathcal N(\mu,\sigma^2/n)$。标准正态 $Z$ 满足 $P(|Z|\le1.96)\approx0.95$。
+\end{itemize}
+\end{mathbox}
+
+\paragraph{总体、参数、样本。} 想象有一个“题目工厂”，源源不断生产同类测试题。模型在工厂所有题目上的真实正确率 $p$ 是一个固定但未知的数，叫\textbf{参数}（parameter）。我们手里的 $n$ 道题是从工厂随机抽出的\textbf{样本}（sample）。\textbf{估计量}（estimator）是一个“从样本算出参数猜测值”的公式，例如 $\hat p=\frac1n\sum_iX_i$（$X_i=1$ 表示第 $i$ 题答对）。关键的一点：\textbf{估计量本身是随机变量}，换一份样本，$\hat p$ 就变了。所以谈“估得好不好”，就是谈这个随机变量的分布。
+
+\begin{keyidea}
+设参数为 $\theta$，估计量为 $\hat\theta$。
+\begin{itemize}
+  \item \textbf{偏差}（bias）：$\operatorname{Bias}(\hat\theta)=\mathbb E[\hat\theta]-\theta$。偏差为 0 叫\textbf{无偏}（unbiased）：平均来说不偏不倚。
+  \item \textbf{方差}（variance）：$\operatorname{Var}(\hat\theta)$，换样本时 $\hat\theta$ 抖动得多厉害。它的平方根叫\textbf{标准误}（standard error, SE）。
+  \item \textbf{均方误差}（mean squared error）：$\mathrm{MSE}=\mathbb E[(\hat\theta-\theta)^2]=\operatorname{Bias}^2+\operatorname{Var}$。
+\end{itemize}
+\end{keyidea}
+
+最后一个等式的证明只需一步：记 $m=\mathbb E\hat\theta$，$(\hat\theta-\theta)^2=(\hat\theta-m)^2+2(\hat\theta-m)(m-\theta)+(m-\theta)^2$，取期望时中间项因 $\mathbb E[\hat\theta-m]=0$ 而消失。
+
+例如 $\hat p=\frac1n\sum X_i$：$\mathbb E\hat p=\frac1n\cdot np=p$，无偏；$\operatorname{Var}\hat p=\frac1{n^2}\cdot np(1-p)=\frac{p(1-p)}n$。这正是第 12 章进阶的公式。
+
+\begin{example}
+无偏不一定最好。取 $n=10$，真值 $p=0.7$。比较 $\hat p=X/n$（$X$ 为答对数）和“往 $1/2$ 收缩”的 $\tilde p=(X+1)/(n+2)$：
+\begin{itemize}
+  \item $\hat p$：偏差 0，方差 $0.7\times0.3/10=0.021$，MSE $=0.021$。
+  \item $\tilde p$：均值 $(7+1)/12\approx0.6667$，偏差 $\approx-0.0333$；方差 $10\times0.21/144\approx0.01458$；MSE $\approx0.00111+0.01458=0.01569$。
+\end{itemize}
+有一点偏差、但方差小得多的 $\tilde p$ 反而总误差更小。这就是\textbf{偏差--方差权衡}（bias--variance trade-off），也是后面“平滑”和“先验”的道理。
+\end{example}
+
+\section{最大似然估计}
+
+\paragraph{思路。} 参数 $\theta$ 未知，但不同的 $\theta$ 让我们看到的数据有不同的“可能性”。\textbf{似然}（likelihood）$L(\theta)=P(\text{数据}\mid\theta)$ 把数据固定、把 $\theta$ 当变量。\textbf{最大似然估计}（maximum likelihood estimation, MLE）选让数据最“说得通”的参数：$\hat\theta_{\text{MLE}}=\argmax_\theta L(\theta)$。数据独立时 $L$ 是乘积，取对数变成求和更好算，且 $\log$ 单调递增不改变最大值点，所以我们最大化\textbf{对数似然} $\ell(\theta)=\log L(\theta)$。
+
+\begin{example}[title={动手算一算：伯努利的 MLE}]
+10 个句子里有 7 个被标注为“合乎语法”。设每句合乎语法的概率为 $p$，则 $L(p)=p^7(1-p)^3$。试几个值：$L(0.5)=0.5^{10}\approx0.000977$，$L(0.7)\approx0.002224$。求导：
+\[
+\ell(p)=7\log p+3\log(1-p),\qquad \ell'(p)=\frac7p-\frac3{1-p}=0\ \Longrightarrow\ p=0.7 .
+\]
+一般地，$n$ 次中成功 $k$ 次，$\hat p_{\text{MLE}}=k/n$：频率就是最大似然估计。又因 $\ell''(p)=-k/p^2-(n-k)/(1-p)^2<0$，这确实是最大值。
+\end{example}
+
+\paragraph{类别分布（categorical）：要用拉格朗日乘子。} 词表有 $V$ 个词，参数 $\bm\theta=(\theta_1,\dots,\theta_V)$，$\theta_w\ge0$ 且 $\sum_w\theta_w=1$。观察到词 $w$ 出现 $N_w$ 次，总数 $N=\sum_wN_w$，则 $\ell(\bm\theta)=\sum_wN_w\log\theta_w$。带约束的最大化用拉格朗日函数
+\[
+\mathcal L=\sum_wN_w\log\theta_w-\lambda\Big(\sum_w\theta_w-1\Big),\qquad
+\frac{\partial\mathcal L}{\partial\theta_w}=\frac{N_w}{\theta_w}-\lambda=0\ \Rightarrow\ \theta_w=\frac{N_w}{\lambda}.
+\]
+代入 $\sum_w\theta_w=1$ 得 $\lambda=N$，所以
+\begin{equation}
+\hat\theta_w=\frac{N_w}{N}.
+\label{eq:mp-09-cat-mle}
+\end{equation}
+例：语料里 the 出现 5 次、cat 3 次、sat 2 次，MLE 为 $(0.5,0.3,0.2)$。n-gram 语言模型（第 3 章进阶）、朴素贝叶斯（第 4 章进阶）、HMM（第 7 章进阶）的“数次数再除以总数”都是这个公式，只是条件不同。
+
+\paragraph{高斯（Gaussian）：均值和方差。} 数据 $x_1,\dots,x_n$ 假设来自 $\mathcal N(\mu,\sigma^2)$，密度 $\frac1{\sqrt{2\pi\sigma^2}}e^{-(x-\mu)^2/(2\sigma^2)}$，
+\[
+\ell(\mu,\sigma^2)=-\frac n2\log(2\pi\sigma^2)-\frac1{2\sigma^2}\sum_i(x_i-\mu)^2 .
+\]
+对 $\mu$ 求偏导为 0 得 $\hat\mu=\bar x=\frac1n\sum_ix_i$；对 $\sigma^2$ 求偏导：$-\frac n{2\sigma^2}+\frac{1}{2\sigma^4}\sum_i(x_i-\mu)^2=0$，得 $\hat\sigma^2_{\text{MLE}}=\frac1n\sum_i(x_i-\bar x)^2$。注意：在固定 $\sigma$ 时最大化 $\mu$ 等价于最小化 $\sum_i(x_i-\mu)^2$，所以\textbf{高斯噪声下的最大似然 = 最小二乘}，这一点在后面拟合幂律时会用到。
+
+\begin{example}
+5 个句子的长度（词数）为 $8,12,10,14,6$。$\hat\mu=10$；各点与均值之差为 $-2,2,0,4,-4$，平方和为 $4+4+0+16+16=40$，所以 $\hat\sigma^2_{\text{MLE}}=40/5=8$；而常用的“样本方差” $s^2=40/(5-1)=10$。
+\end{example}
+
+为什么有两个版本？因为 $\hat\sigma^2_{\text{MLE}}$ \textbf{有偏}：$\mathbb E[\hat\sigma^2_{\text{MLE}}]=\frac{n-1}n\sigma^2$（练习 3 给出证明）。直观上，$\bar x$ 是按这批数据“量身定做”的中心，数据离它总比离真正的 $\mu$ 更近，所以低估了散布。除以 $n-1$ 就修正了偏差。
+
+\paragraph{NLP 联系。} 第 1 章进阶证明了：最大化平均对数似然等价于最小化经验分布到模型的交叉熵，也等价于最小化 KL 散度。所以神经语言模型用交叉熵训练，本质上就是最大似然。第 15 章进阶的 Bradley--Terry 奖励模型和 DPO 损失，也都是“对偏好数据做最大似然”。
+
+\section{MAP 估计与先验}
+
+MLE 的毛病：数据少时会很极端。一个词在训练集里没出现，MLE 就给它概率 0，测试时遇到它整句概率变成 0。补救办法是加入\textbf{先验}（prior）：在看数据之前，我们对参数已有一点信念 $p(\theta)$。由贝叶斯公式，
+\[
+p(\theta\mid\text{数据})=\frac{p(\text{数据}\mid\theta)\,p(\theta)}{p(\text{数据})}\ \propto\ \underbrace{L(\theta)}_{\text{似然}}\times\underbrace{p(\theta)}_{\text{先验}} .
+\]
+左边叫\textbf{后验}（posterior）。取后验的最大值点叫\textbf{最大后验估计}（maximum a posteriori, MAP）：$\hat\theta_{\text{MAP}}=\argmax_\theta[\ell(\theta)+\log p(\theta)]$。也可以取后验均值。
+
+\paragraph{伯努利 + Beta 先验。} Beta 分布 $p(\theta)\propto\theta^{a-1}(1-\theta)^{b-1}$（$a,b>0$）。$n$ 次成功 $k$ 次时，后验 $\propto\theta^{k+a-1}(1-\theta)^{n-k+b-1}$，仍是 Beta 分布（这叫\textbf{共轭}，conjugate）。像伯努利 MLE 那样求导得
+\[
+\hat\theta_{\text{MAP}}=\frac{k+a-1}{n+a+b-2},\qquad \hat\theta_{\text{后验均值}}=\frac{k+a}{n+a+b}.
+\]
+取 $a=b=1$（均匀先验），后验均值是 $(k+1)/(n+2)$：正是上一节例子里的收缩估计 $\tilde p$。
+
+\paragraph{类别分布 + Dirichlet 先验 = 加 $\alpha$ 平滑。} Dirichlet 先验 $p(\bm\theta)\propto\prod_w\theta_w^{\beta-1}$ 把 Beta 推广到多类。后验 $\propto\prod_w\theta_w^{N_w+\beta-1}$，于是在式 \eqref{eq:mp-09-cat-mle} 的推导中把 $N_w$ 换成 $N_w+\beta-1$：
+\[
+\hat\theta^{\text{MAP}}_w=\frac{N_w+\beta-1}{N+V(\beta-1)},\qquad \hat\theta^{\text{均值}}_w=\frac{N_w+\beta}{N+V\beta}.
+\]
+加 $\alpha$ 平滑 $\frac{N_w+\alpha}{N+\alpha V}$ 既是 $\beta=\alpha+1$ 的 MAP，也是 $\beta=\alpha$ 的后验均值（第 4 章进阶）。例：上面 the/cat/sat 计数 $(5,3,2)$ 加一平滑后为 $(6,4,3)/13\approx(0.462,0.308,0.231)$：大的变小、小的变大，未见词也有了概率。
+
+\begin{keyidea}
+先验 = “假装事先已经看过一些数据”。$\alpha$ 平滑相当于每个词预先多出现了 $\alpha$ 次。数据越多，先验的影响越小，MAP 与 MLE 越接近。
+\end{keyidea}
+
+\section{标准误与置信区间}
+
+\paragraph{平均值的标准误。} 若 $X_1,\dots,X_n$ 独立同分布，方差为 $\sigma^2$，则
+\[
+\operatorname{Var}(\bar X)=\frac1{n^2}\sum_i\operatorname{Var}(X_i)=\frac{\sigma^2}n,\qquad \text{SE}(\bar X)=\frac{\sigma}{\sqrt n}.
+\]
+误差按 $1/\sqrt n$ 缩小：想把误差减半，数据要变成 4 倍。对准确率，$\sigma^2=p(1-p)$，用 $\hat p$ 代入得 $\text{SE}(\hat p)=\sqrt{\hat p(1-\hat p)/n}$。
+
+\paragraph{置信区间。} 由中心极限定理，$(\hat p-p)/\text{SE}$ 近似服从标准正态，所以 $P(|\hat p-p|\le1.96\,\text{SE})\approx0.95$，于是
+\[
+\text{95\% 置信区间（confidence interval, CI）}\approx\hat p\pm1.96\,\text{SE}.
+\]
+一般地，置信水平 $1-\alpha$ 用分位数 $z_{1-\alpha/2}$（$\alpha=0.05$ 时为 1.96）。
+
+\begin{example}
+$n=1000$，$\hat p=0.8$：$\text{SE}=\sqrt{0.16/1000}\approx0.01265$，半宽 $1.96\times0.01265\approx0.0248$，置信区间约 $[0.775,0.825]$。所以在 1000 题上，两个系统差 1 个百分点通常说明不了什么（第 12 章进阶）。
+\end{example}
+
+\paragraph{怎么正确理解？} “95\%”说的是\textbf{这个做区间的方法}：如果反复抽新测试集、每次都这样做区间，约 95\% 的区间会盖住真值 $p$。它\textbf{不是}“$p$ 有 95\% 概率落在 $[0.775,0.825]$ 里”（在这种频率学派观点下 $p$ 是固定的数）。另外两点提醒：样本很小时应把 1.96 换成 $t$ 分布的分位数（会更大）；$\hat p$ 接近 0 或 1 时正态近似变差。
+
+\paragraph{需要多大的测试集？} 半宽 $h=z\sqrt{p(1-p)/n}$，反解 $n=z^2p(1-p)/h^2$。$p$ 未知时用最坏情况 $p=1/2$。
+
+\section{假设检验}
+
+\paragraph{法庭类比。} 假设检验像审判：先假定“无罪”，只有证据足够强才判“有罪”。这里“无罪”叫\textbf{零假设}（null hypothesis）$H_0$，例如“A 与 B 真实水平相同”。
+
+\begin{keyidea}
+\begin{enumerate}
+  \item 选一个\textbf{检验统计量}（test statistic）$S$，例如两系统的准确率差。
+  \item 算出\textbf{$p$ 值}（$p$-value）：\textbf{假如 $H_0$ 为真}，看到至少和实际观测一样极端的 $S$ 的概率。
+  \item 预先定一个\textbf{显著性水平} $\alpha$（常用 0.05）。若 $p<\alpha$，拒绝 $H_0$，称结果“统计显著”。
+\end{enumerate}
+\end{keyidea}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+\draw[->] (-3.6,0)--(3.8,0) node[right]{$z$};
+\fill[red!25] (2.2,0) -- plot[domain=2.2:3.4,samples=30] (\x,{2.5*exp(-\x*\x/2)}) -- (3.4,0) -- cycle;
+\fill[red!25] (-2.2,0) -- plot[domain=-2.2:-3.4,samples=30] (\x,{2.5*exp(-\x*\x/2)}) -- (-3.4,0) -- cycle;
+\draw[thick,domain=-3.4:3.4,samples=80] plot (\x,{2.5*exp(-\x*\x/2)});
+\draw[dashed] (2.2,0)--(2.2,1.2) node[above right]{观测值 $z_{\text{obs}}$};
+\draw (0,0) node[below]{$0$};
+\node at (3.2,0.6) {\small 尾部};
+\node at (-3.2,0.6) {\small 尾部};
+\end{tikzpicture}
+
+\small 双侧 $p$ 值 = $H_0$ 下统计量落在两条红色尾巴里的概率。
+\end{center}
+
+\paragraph{两类错误与检验力。}
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+ & $H_0$ 实际为真 & $H_0$ 实际为假（真有差别）\\
+\midrule
+拒绝 $H_0$ & \textbf{第一类错误}（type I，误报），概率 $\alpha$ & 正确：检验力 $1-\beta$ \\
+不拒绝 $H_0$ & 正确 & \textbf{第二类错误}（type II，漏报），概率 $\beta$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\textbf{检验力}（power）$1-\beta$ 是“真有差别时能检测出来”的概率。三个常见误解：$p$ 值\textbf{不是} $H_0$ 为真的概率；$p$ 值小\textbf{不代表}差距大（数据多了，微小差距也会显著）；“不显著”\textbf{不等于}“一样好”，可能只是数据不够。
+
+\paragraph{检验力与样本量。} 设要比较两组均值（例如两个系统在 $k$ 个随机种子上的平均分），每次得分的标准差为 $\sigma$。差值的标准误是 $\sigma\sqrt{2/k}$。若真实差距为 $\delta$，统计量 $z=\hat\delta/(\sigma\sqrt{2/k})$ 大约服从均值为 $\delta/(\sigma\sqrt{2/k})$ 的正态分布。要以概率 $1-\beta$ 让它超过临界值 $z_{1-\alpha/2}$，均值得比临界值再高出 $z_{1-\beta}$ 个标准差：
+\[
+\frac{\delta}{\sigma\sqrt{2/k}}\ \ge\ z_{1-\alpha/2}+z_{1-\beta}
+\quad\Longleftrightarrow\quad
+k\ \ge\ \frac{2\sigma^2(z_{1-\alpha/2}+z_{1-\beta})^2}{\delta^2}.
+\]
+这就是第 18 章进阶的种子数公式。$\alpha=0.05$、检验力 0.8 时 $z$ 值为 1.96 和 0.84。
+
+\begin{example}
+种子间标准差 $\sigma=0.5$ 分，想检测 $\delta=0.5$ 分的提升：$k\ge2\times0.25\times2.8^2/0.25=15.68$，每个系统至少 16 个种子。
+\end{example}
+
+\section{配对比较与非配对比较}
+
+两个系统在\textbf{同一批}题目上评测，记 $a_i,b_i\in\{0,1\}$ 为第 $i$ 题是否答对，$d_i=b_i-a_i$。准确率差 $\bar d=\hat p_B-\hat p_A$ 的方差是
+\[
+\operatorname{Var}(\bar d)=\frac1n\Big(\sigma_A^2+\sigma_B^2-2\operatorname{Cov}(a_i,b_i)\Big).
+\]
+\textbf{非配对}（unpaired）分析把两组结果当成互相独立，丢掉了协方差项；可两个系统往往在同样的简单题上都对、同样的难题上都错，协方差为正，\textbf{配对}（paired）分析的方差小得多。直接对 $d_i$ 求方差：$d_i^2=1$ 当且仅当两系统在第 $i$ 题上结果不同，所以 $\operatorname{Var}(d_i)=\frac{n_{01}+n_{10}}n-\delta^2$，其中 $n_{01}$ 为“A 错 B 对”的题数，$n_{10}$ 为“A 对 B 错”的题数，$\delta$ 为真实差（用 $\bar d$ 代入）。于是
+\[
+\text{SE}_{\text{配对}}(\bar d)=\sqrt{\frac1n\Big(\frac{n_{01}+n_{10}}n-\bar d^{\,2}\Big)} .
+\]
+
+\begin{example}
+$n=1000$，$\hat p_A=0.80$，$\hat p_B=0.82$，$n_{01}=50$，$n_{10}=30$，$\bar d=0.02$。
+\begin{itemize}
+  \item 非配对：$\text{SE}=\sqrt{0.8\times0.2/1000+0.82\times0.18/1000}\approx0.01754$，$z=0.02/0.01754\approx1.14$，双侧 $p\approx0.25$，不显著。
+  \item 配对：$\text{SE}=\sqrt{(0.08-0.0004)/1000}\approx0.00892$，$z\approx2.24$，双侧 $p\approx0.025$，显著。
+\end{itemize}
+同样的数据，只因为用对了分析方法，结论就不同。NLP 评测几乎总是配对设计。
+\end{example}
+
+\section{McNemar 检验与卡方分布}
+
+把每道题按（A 对否，B 对否）分进四个格子：都对、都错、$n_{10}$、$n_{01}$。“都对”“都错”不告诉我们谁更好，只有 $m=n_{01}+n_{10}$ 道\textbf{不一致}（discordant）的题有信息。$H_0$ 下，每道不一致题是“A 错 B 对”还是“A 对 B 错”像抛硬币，所以
+\[
+n_{01}\sim\mathrm{Bin}(m,\tfrac12).
+\]
+\textbf{精确检验}：双侧 $p=\min\big(1,\,2\sum_{i=0}^{\min(n_{01},n_{10})}\binom mi2^{-m}\big)$。\textbf{近似检验}：二项分布均值 $m/2$、方差 $m/4$，标准化得 $z=(n_{01}-n_{10})/\sqrt{m}$，近似标准正态。
+
+\paragraph{卡方分布。} $k$ 个独立标准正态的平方和服从自由度为 $k$ 的\textbf{卡方分布}（chi-square）$\chi^2_k$。所以 $z^2\sim\chi^2_1$ 近似成立，且 $P(\chi^2_1>s)=P(|Z|>\sqrt s)$。临界值 $3.84=1.96^2$ 就是这么来的。McNemar 统计量还可以看成 Pearson 卡方 $\sum(\text{观测}-\text{期望})^2/\text{期望}$：两个不一致格子的期望都是 $m/2$，
+\[
+\frac{(n_{01}-m/2)^2}{m/2}+\frac{(n_{10}-m/2)^2}{m/2}=\frac{(n_{01}-n_{10})^2}{m},
+\]
+因为 $n_{01}-m/2=(n_{01}-n_{10})/2$，$n_{10}-m/2=-(n_{01}-n_{10})/2$。
+
+\paragraph{连续性修正。} 用连续的正态去近似离散的二项分布时，边界要向中心挪半格；$n_{01}$ 挪半格就是差值挪 1，所以常用
+\[
+\chi^2=\frac{(|n_{01}-n_{10}|-1)^2}{n_{01}+n_{10}} .
+\]
+
+\begin{example}
+20 道不一致题中 B 赢 15 道、A 赢 5 道。精确检验：$p=2P(X\le5)$，$X\sim\mathrm{Bin}(20,\frac12)$，$p\approx0.0414$。近似检验：$\chi^2=(10-1)^2/20=4.05>3.84$，$p\approx0.044$。两者一致：在 5\% 水平上显著。
+\end{example}
+
+\section{符号翻转置换检验}
+
+置换检验（permutation test）的思想：如果 $H_0$ 为真，在每道题上把 A 和 B 的标签对调，数据应当“一样可能”。对调等于把 $d_i$ 的符号翻转。于是：把每个 $d_i$ 随机乘上 $\pm1$（各一半概率），重算统计量，看实际观测值在这些“$H_0$ 世界”里有多极端。题目少时可以穷举全部 $2^n$ 种翻转，得到精确的 $p$ 值。
+
+\begin{example}
+四道题上的每题得分差（例如句子级 BLEU 差）为 $d=(0.3,\,0.1,\,-0.2,\,0.4)$，观测和为 $0.6$。穷举 $2^4=16$ 种符号组合，满足 $|\text{和}|\ge0.6$ 的有 6 种（$\pm(0.3+0.1+0.2+0.4)=\pm1.0$，$\pm(0.3+0.1-0.2+0.4)=\pm0.6$，$\pm(0.3-0.1+0.2+0.4)=\pm0.8$），所以 $p=6/16=0.375$，不显著。
+\end{example}
+
+题多时改为随机抽 $R$ 次翻转，用
+\[
+p=\frac{1+\#\{r:|T^{(r)}|\ge|T_{\text{obs}}|\}}{R+1},
+\]
+分子分母加 1 是把观测本身也算作一次“翻转”，这样 $p$ 值不会是 0，而且有限次抽样下检验仍然有效（不会偏乐观）。对 0/1 正确率，$d_i=0$ 的题翻转后不变，只有 $m$ 道不一致题参与，翻转后的和为 $2X-m$，$X\sim\mathrm{Bin}(m,\frac12)$：这正是精确 McNemar 检验（第 18 章进阶练习 2）。置换检验的价值在于它对\textbf{任何}统计量（F1、BLEU 等）都适用。
+
+\section{自助法}
+
+\paragraph{插件原则。} 我们想知道“换一套测试集，统计量 $T$ 会怎么变”，可手里只有一套。\textbf{自助法}（bootstrap）的妙招：用手里这 $n$ 道题的经验分布（每道题概率 $1/n$）冒充总体，从中\textbf{有放回地}抽 $n$ 道，得到一个“新测试集”。
+
+\begin{keyidea}
+百分位自助置信区间：
+\begin{enumerate}
+  \item 有放回地抽 $n$ 道题（配对比较时，同一道题的 A、B 结果一起抽），算出 $T^*_b$。
+  \item 重复 $B$ 次（如 $B=10000$）。
+  \item 取 $T^*_1,\dots,T^*_B$ 的 2.5\% 和 97.5\% 分位数作为 95\% 置信区间。
+\end{enumerate}
+\end{keyidea}
+
+某道题在一次重抽中\textbf{一次都没被抽到}的概率是 $(1-1/n)^n\to e^{-1}\approx0.368$，所以每个自助样本只含约 63\% 的不同题目，有的题重复出现，这种扰动模仿了“换一套题”的变化。注意两点：自助法假设题目彼此独立，同一篇文章的多道题要整篇一起抽（聚类自助法，第 12 章进阶练习 5）；把自助分布当检验用时，它的中心在观测值而不在 0，$P(\delta^*\le0)$ 只是单侧 $p$ 值的近似，与双侧检验比较时要乘 2（第 18 章进阶）。
+
+下面的程序在 500 道题上模拟两个系统（共享“题目难度”，所以结果正相关），做配对自助置信区间和符号翻转检验：
+\begin{lstlisting}
+import numpy as np
+rng = np.random.default_rng(0)
+n = 500
+easy = rng.random(n)                       # shared item difficulty
+a = (rng.random(n) < 0.55 + 0.35 * easy).astype(int)   # system A right/wrong
+b = (rng.random(n) < 0.60 + 0.35 * easy).astype(int)   # system B right/wrong
+d = b - a
+print("acc A = %.3f, acc B = %.3f, diff = %+.3f" % (a.mean(), b.mean(), d.mean()))
+# paired bootstrap: resample item indices, keep (a_i, b_i) together
+idx = rng.integers(0, n, size=(10000, n))
+boot = d[idx].mean(axis=1)
+lo, hi = np.percentile(boot, [2.5, 97.5])
+print("95%% bootstrap CI of diff: [%+.3f, %+.3f]" % (lo, hi))
+# sign-flip permutation test
+s = rng.choice([-1, 1], size=(10000, n))
+null = (s * d).mean(axis=1)
+p = (1 + np.sum(np.abs(null) >= abs(d.mean()))) / (1 + 10000)
+print("discordant items: %d, sign-flip p = %.4f" % (np.sum(d != 0), p))
+\end{lstlisting}
+实际输出：
+\begin{lstlisting}[numbers=none]
+acc A = 0.730, acc B = 0.788, diff = +0.058
+95% bootstrap CI of diff: [+0.006, +0.108]
+discordant items: 167, sign-flip p = 0.0288
+\end{lstlisting}
+置信区间不含 0，置换检验 $p<0.05$，两种方法结论一致。
+
+\section{多重比较与效应量}
+
+\paragraph{多重比较。} 在 $m$ 个数据集上各做一次 $\alpha=0.05$ 的检验，即使所有 $H_0$ 都真，至少一次“显著”的概率（独立时）是 $1-(1-\alpha)^m$：$m=10$ 时约 0.40。控制这个\textbf{族错误率}（family-wise error rate）的两种方法：
+\begin{itemize}
+  \item \textbf{Bonferroni}：每个检验用阈值 $\alpha/m$。由联合界（union bound）$P(A_1\cup\dots\cup A_m)\le\sum_jP(A_j)$，至少一次误报的概率 $\le m\cdot\alpha/m=\alpha$，不需要独立性。
+  \item \textbf{Holm}：把 $p$ 值从小到大排成 $p_{(1)}\le\dots\le p_{(m)}$，第 $j$ 个与 $\alpha/(m-j+1)$ 比，依次拒绝，遇到第一个不满足的就停。它同样把族错误率控制在 $\alpha$ 以内，但检验力更强。
+\end{itemize}
+
+\begin{example}
+5 个数据集的 $p$ 值排序为 $0.003,0.009,0.012,0.04,0.30$，$\alpha=0.05$。Bonferroni 阈值 $0.01$：拒绝前 2 个。Holm：$0.003<0.05/5=0.01$ 拒绝；$0.009<0.05/4=0.0125$ 拒绝；$0.012<0.05/3\approx0.0167$ 拒绝；$0.04>0.05/2=0.025$ 停止。Holm 拒绝 3 个。
+\end{example}
+
+\paragraph{效应量。} $p$ 值只回答“是不是噪声”，不回答“差多少”。所以要同时报告\textbf{效应量}（effect size）：原始差值及其置信区间，或标准化的 Cohen's $d=(\bar x_B-\bar x_A)/s_{\text{pooled}}$，其中 $s_{\text{pooled}}=\sqrt{(s_A^2+s_B^2)/2}$（两组样本量相同时）。比较两组种子均值用 Welch $t$ 统计量 $t=(\bar x_B-\bar x_A)/\sqrt{s_A^2/k_A+s_B^2/k_B}$，其中 $s^2$ 是除以 $k-1$ 的样本方差。
+
+\begin{example}
+A 在 4 个种子上得分 $80.1,80.9,79.6,80.4$，B 为 $81.0,81.6,80.5,81.3$。均值 $80.25$ 与 $81.10$，样本标准差约 $0.545$ 与 $0.469$。Welch $t\approx0.85/\sqrt{0.297/4+0.220/4}\approx2.37$；Cohen's $d\approx0.85/0.508\approx1.67$（很大的效应）。但只有 4 个种子，$t$ 分布的自由度约 6，双侧 5\% 临界值约 2.45，$p\approx0.06$：效应看起来大，证据却还不够。要么多跑种子，要么如实报告“$+0.85$ 分，尚不显著”。
+\end{example}
+
+\section{集中不等式：Markov、Chebyshev、Hoeffding}
+
+中心极限定理只是“$n$ 大时近似”；有时我们要一个对任何 $n$ 都成立的\textbf{上界}。三个不等式一个比一个强。
+
+\begin{keyidea}
+\begin{itemize}
+  \item \textbf{Markov}：$X\ge0$，$a>0$，则 $P(X\ge a)\le\mathbb E[X]/a$。
+  \item \textbf{Chebyshev}：$P(|X-\mu|\ge\varepsilon)\le\sigma^2/\varepsilon^2$。用于平均值：$P(|\bar X-\mu|\ge\varepsilon)\le\sigma^2/(n\varepsilon^2)$。
+  \item \textbf{Hoeffding}：$X_1,\dots,X_n$ 独立，$X_i\in[a_i,b_i]$，$S=\sum_iX_i$，则对 $t>0$
+  \begin{equation}
+  P\big(S-\mathbb E S\ge t\big)\le\exp\Big(-\frac{2t^2}{\sum_i(b_i-a_i)^2}\Big),
+  \label{eq:mp-09-hoeffding}
+  \end{equation}
+  下侧 $P(S-\mathbb ES\le-t)$ 同样成立。同区间 $[a,b]$ 时写成平均值形式：$P(\bar X-\mu\ge\varepsilon)\le\exp(-2n\varepsilon^2/(b-a)^2)$。
+\end{itemize}
+\end{keyidea}
+
+\paragraph{证明。} Markov：$X\ge a\cdot\mathbb 1[X\ge a]$，两边取期望得 $\mathbb EX\ge aP(X\ge a)$。Chebyshev：对非负变量 $(X-\mu)^2$ 用 Markov，$P((X-\mu)^2\ge\varepsilon^2)\le\sigma^2/\varepsilon^2$。由它立刻得到\textbf{大数定律}：$n\to\infty$ 时 $\bar X$ 偏离 $\mu$ 超过任何 $\varepsilon$ 的概率趋于 0。
+
+Hoeffding（概要）：对任意 $s>0$，对非负变量 $e^{s(S-\mathbb ES)}$ 用 Markov，
+\[
+P(S-\mathbb ES\ge t)\le e^{-st}\,\mathbb E\big[e^{s(S-\mathbb ES)}\big]=e^{-st}\prod_i\mathbb E\big[e^{s(X_i-\mathbb EX_i)}\big],
+\]
+等号用了独立性。\textbf{Hoeffding 引理}说：取值在 $[a,b]$、均值为 0 的变量 $Y$ 满足 $\mathbb E[e^{sY}]\le e^{s^2(b-a)^2/8}$（证明利用 $e^{sy}$ 的凸性，略）。于是上界为 $\exp(-st+s^2\sum_i(b_i-a_i)^2/8)$，对 $s$ 取最小值 $s=4t/\sum_i(b_i-a_i)^2$ 即得式 \eqref{eq:mp-09-hoeffding}。这种“先指数化、再用 Markov、再优化 $s$”的套路叫 Chernoff 方法。
+
+\begin{example}
+$n=1000$ 道题，问“测得的准确率偏离真值至少 5 个百分点”的概率上界（伯努利 $\sigma^2\le1/4$）：
+\begin{itemize}
+  \item Chebyshev：$0.25/(1000\times0.05^2)=0.1$。
+  \item Hoeffding（双侧，乘 2）：$2\exp(-2\times1000\times0.0025)=2e^{-5}\approx0.0135$。
+  \item 中心极限定理近似（$p=1/2$ 时 SE $\approx0.0158$，$z\approx3.16$）：约 $0.0016$。
+\end{itemize}
+三者都对，只是越来越紧；Hoeffding 的好处是对任何 $n$ 都是严格成立的保证，且随 $n$ \textbf{指数}下降。
+\end{example}
+
+\paragraph{NLP 联系。} 第 13 章进阶分析自洽性投票：只看两个候选答案 $y_1,y_2$（概率 $p_1>p_2$），令 $X_i=\mathbb 1[y_i=y_1]-\mathbb 1[y_i=y_2]\in[-1,1]$，均值 $\mu=p_1-p_2$。投票输掉（或平局）当且仅当 $\sum_iX_i\le0$，即 $S-\mathbb ES\le-N\mu$；每个区间宽度为 2，代入 \eqref{eq:mp-09-hoeffding} 得 $\exp(-2N^2\mu^2/(4N))=\exp(-N\mu^2/2)$。例如 $p_1=0.5,p_2=0.3$：$N=100$ 时上界 $e^{-2}\approx0.135$，$N=300$ 时 $e^{-6}\approx0.0025$。第 21 章进阶的 SmoothLLM 中，每个扰动副本被攻破的概率为 $\alpha<\frac12$，$N$ 个副本多数被攻破要求 $\bar X-\alpha>\frac12-\alpha$，Hoeffding 给出 $\exp(-2N(\frac12-\alpha)^2)$。精确的二项尾概率见本册第 10 章。
+
+\section{在对数空间用最小二乘拟合幂律}
+
+\paragraph{最小二乘直线。} 给定点 $(u_i,v_i)$，找直线 $v=w_0+w_1u$ 使误差平方和 $E(w_0,w_1)=\sum_i(v_i-w_0-w_1u_i)^2$ 最小。对两个参数求偏导并令其为 0：
+\[
+\frac{\partial E}{\partial w_0}=-2\sum_i(v_i-w_0-w_1u_i)=0\ \Rightarrow\ w_0=\bar v-w_1\bar u ;
+\]
+代入 $\frac{\partial E}{\partial w_1}=-2\sum_iu_i(v_i-w_0-w_1u_i)=0$ 并整理（用 $\sum_i(u_i-\bar u)=0$），得
+\begin{equation}
+\hat w_1=\frac{\sum_i(u_i-\bar u)(v_i-\bar v)}{\sum_i(u_i-\bar u)^2},\qquad \hat w_0=\bar v-\hat w_1\bar u .
+\label{eq:mp-09-ols}
+\end{equation}
+
+\paragraph{幂律变直线。} 规模定律 $L(N)=(N_c/N)^\alpha$ 两边取对数：$\log L=\alpha\log N_c-\alpha\log N$。令 $u=\log N$，$v=\log L$，它就是斜率为 $-\alpha$ 的直线，所以 $\hat\alpha=-\hat w_1$（第 17 章进阶）。对数的底不影响斜率，只要两轴用同一个底。为什么在对数空间拟合？因为损失的噪声大致是\textbf{乘性}的（相对误差差不多），取对数后变成加性、大小均匀，正好符合“高斯噪声下最小二乘 = 最大似然”的假设；而且对数轴上大小模型分布均匀，拟合不会被大数值主导。
+
+\begin{example}
+三个模型 $N=10^6,10^7,10^8$，损失 $4.0,3.2,2.56$（每大 10 倍损失乘 0.8）。取常用对数：$u=(6,7,8)$，$v\approx(0.6021,0.5051,0.4082)$。$\bar u=7$，$\bar v\approx0.5051$，代入 \eqref{eq:mp-09-ols}：
+\[
+\hat w_1=\frac{(-1)(0.0969)+0\cdot0+(1)(-0.0969)}{(-1)^2+0^2+1^2}\approx-0.0969,
+\]
+所以 $\hat\alpha\approx0.0969$（正好是 $-\log_{10}0.8$）。
+\end{example}
+
+\begin{center}
+\begin{tikzpicture}[x=1.3cm,y=12cm]
+\draw[->] (5.6,0.36)--(8.5,0.36) node[right]{\small $\log_{10}N$};
+\draw[->] (5.6,0.36)--(5.6,0.65) node[above]{\small $\log_{10}L$};
+\foreach \uu/\vv in {6/0.6021,7/0.5051,8/0.4082} \fill[red] (\uu,\vv) circle (2.5pt);
+\draw[blue,thick] (5.8,0.6215)--(8.3,0.3790);
+\foreach \uu in {6,7,8} \draw (\uu,0.36)--(\uu,0.355) node[below]{\small $\uu$};
+\node[blue] at (7.9,0.54) {\small 斜率 $=-\alpha$};
+\end{tikzpicture}
+\end{center}
+
+注意：真实损失有不可约项 $E$，$L=E+A/N^\alpha$ 在双对数图上\textbf{不再}是直线，要用非线性拟合（第 17 章进阶）。
+
+\section{相关系数：Pearson、Spearman、Matthews}
+
+\paragraph{Pearson 相关。} 两个变量配对观测 $(x_i,y_i)$，
+\[
+r=\frac{\sum_i(x_i-\bar x)(y_i-\bar y)}{\sqrt{\sum_i(x_i-\bar x)^2}\sqrt{\sum_i(y_i-\bar y)^2}} ,
+\]
+即协方差除以两个标准差。把中心化后的数据看成两个向量 $\bm a=(x_i-\bar x)_i$、$\bm b=(y_i-\bar y)_i$，则 $r=\cos\angle(\bm a,\bm b)$，由 Cauchy--Schwarz 不等式 $|\bm a\cdot\bm b|\le\|\bm a\|\|\bm b\|$ 得 $-1\le r\le1$；$r=\pm1$ 当且仅当点精确落在一条直线上。$r$ 只衡量\textbf{线性}关系。
+
+\paragraph{Spearman 相关。} 先把 $x$ 和 $y$ 各自换成名次（rank），再算 Pearson 相关。它衡量\textbf{单调}关系，对离群点不敏感。无并列名次时有简便公式 $\rho=1-\frac{6\sum_id_i^2}{n(n^2-1)}$，$d_i$ 为两个名次之差。词相似度评测（如 WordSim-353）常用 Spearman，因为我们只关心模型排序是否和人一致（主书第 6 章说“与人工打分算相关系数”）。
+
+\begin{example}
+5 对词的人工相似度为 $9.0,7.5,6.0,3.0,1.0$，模型余弦相似度为 $0.80,0.85,0.40,0.35,0.10$。Pearson $r\approx0.931$。名次：人工 $1,2,3,4,5$，模型 $2,1,3,4,5$，$\sum d_i^2=2$，$\rho=1-12/120=0.9$。
+\end{example}
+
+\paragraph{Matthews 相关系数（MCC）。} 二分类混淆矩阵 TP、TN、FP、FN，
+\[
+\text{MCC}=\frac{\text{TP}\cdot\text{TN}-\text{FP}\cdot\text{FN}}{\sqrt{(\text{TP}+\text{FP})(\text{TP}+\text{FN})(\text{TN}+\text{FP})(\text{TN}+\text{FN})}} .
+\]
+它恰好是真实标签与预测标签（都编码为 0/1）之间的 Pearson 相关（第 12 章进阶练习 4 给出证明）。1 表示完美，0 表示和瞎猜一样，$-1$ 表示完全相反。类别不平衡时它比准确率可靠，所以 GLUE 的 CoLA 用它。例：TP $=40$，TN $=45$，FP $=5$，FN $=10$，$\text{MCC}=\frac{1800-50}{\sqrt{45\cdot50\cdot50\cdot55}}=\frac{1750}{\sqrt{6187500}}\approx0.704$；直接对 100 个 0/1 标签对算 Pearson，结果相同。
+
+\begin{summarybox}
+\begin{itemize}
+  \item 估计量是随机变量；用偏差、方差（标准误）和 $\mathrm{MSE}=\text{偏差}^2+\text{方差}$ 衡量它。有偏但方差小的估计量可能更好。
+  \item 最大似然：伯努利 $\hat p=k/n$，类别 $\hat\theta_w=N_w/N$（拉格朗日乘子），高斯 $\hat\mu=\bar x$、$\hat\sigma^2=\frac1n\sum(x_i-\bar x)^2$（有偏）。交叉熵训练就是最大似然。
+  \item MAP = 似然 $\times$ 先验的最大值点；Dirichlet 先验给出加 $\alpha$ 平滑。
+  \item 平均值的标准误 $\sigma/\sqrt n$；95\% 置信区间 $\approx$ 估计值 $\pm1.96\,\text{SE}$。
+  \item 假设检验：$H_0$、$p$ 值、$\alpha$；第一类错误 $\alpha$、第二类错误 $\beta$、检验力 $1-\beta$；种子数 $k\ge2\sigma^2(z_{1-\alpha/2}+z_{1-\beta})^2/\delta^2$。
+  \item 同一测试集上的比较要配对：McNemar（$n_{01}\sim\mathrm{Bin}(m,\frac12)$，$\chi^2_1$ 近似）、符号翻转置换检验、配对自助法。
+  \item 多重比较用 Bonferroni 或 Holm；永远同时报告效应量。
+  \item Markov $\to$ Chebyshev $\to$ Hoeffding：有界独立变量的平均偏离概率指数衰减，解释了投票为何越投越稳。
+  \item 幂律在对数空间是直线，用最小二乘斜率估计指数；相关系数：Pearson（线性）、Spearman（名次）、MCC（0/1 的 Pearson）。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+（标准误）一个模型在 200 道题上答对 150 道。求准确率的估计、标准误和 95\% 置信区间。
+\end{exercise}
+\begin{solution}
+$\hat p=0.75$，$\text{SE}=\sqrt{0.75\times0.25/200}\approx0.0306$，置信区间 $0.75\pm1.96\times0.0306\approx[0.690,0.810]$。区间宽达 12 个百分点：200 题的测试集很难区分相近的系统。
+\end{solution}
+
+\begin{exercise}
+（测试集大小）一个系统的准确率约为 90\%。测试集至少要多大，才能让 95\% 置信区间的半宽不超过 2 个百分点？
+\end{exercise}
+\begin{solution}
+$n\ge1.96^2\times0.9\times0.1/0.02^2=3.8416\times0.09/0.0004\approx864.4$，所以至少 865 道题。
+\end{solution}
+
+\begin{exercise}
+（方差 MLE 的偏差）设 $x_1,\dots,x_n$ 独立同分布，均值 $\mu$、方差 $\sigma^2$。证明 $\mathbb E\big[\frac1n\sum_i(x_i-\bar x)^2\big]=\frac{n-1}n\sigma^2$。
+\end{exercise}
+\begin{solution}
+恒等式 $\sum_i(x_i-\bar x)^2=\sum_i(x_i-\mu)^2-n(\bar x-\mu)^2$（展开 $x_i-\mu=(x_i-\bar x)+(\bar x-\mu)$ 并利用 $\sum_i(x_i-\bar x)=0$）。取期望：$\mathbb E\sum_i(x_i-\mu)^2=n\sigma^2$，$\mathbb E[n(\bar x-\mu)^2]=n\operatorname{Var}(\bar x)=n\cdot\sigma^2/n=\sigma^2$。所以期望为 $(n-1)\sigma^2$，除以 $n$ 得 $\frac{n-1}n\sigma^2$。因此除以 $n-1$ 的 $s^2$ 是无偏的。
+\end{solution}
+
+\begin{exercise}
+（MAP）某罕见错误类型在 5 个样本中出现 0 次。(a) MLE 是多少？(b) 用 Beta$(2,2)$ 先验，MAP 是多少？(c) 用 Beta$(1,1)$ 先验，后验均值是多少？
+\end{exercise}
+\begin{solution}
+(a) $0/5=0$。(b) $\frac{k+a-1}{n+a+b-2}=\frac{0+1}{5+2}=\frac17\approx0.143$。(c) $\frac{k+1}{n+2}=\frac17\approx0.143$。两种做法都避免了“从没见过所以概率为 0”的结论；Beta$(2,2)$ 的 MAP 恰好等于均匀先验下的后验均值。
+\end{solution}
+
+\begin{exercise}
+（McNemar）两系统在同一测试集上，$n_{01}=18$（A 错 B 对），$n_{10}=6$。(a) 计算带连续性修正的 $\chi^2$ 及 $p$ 值。(b) 精确检验的 $p$ 值是多少？(c) 结论？
+\end{exercise}
+\begin{solution}
+(a) $m=24$，$\chi^2=(12-1)^2/24=121/24\approx5.04$，$p=P(\chi^2_1>5.04)\approx0.025$。(b) $p=2\sum_{i=0}^{6}\binom{24}{i}2^{-24}\approx0.023$。(c) 两者都小于 0.05，拒绝 $H_0$：B 显著优于 A。（不做连续性修正时 $\chi^2=6$，$p\approx0.014$，略偏乐观。）
+\end{solution}
+
+\begin{exercise}
+（Bonferroni 与 Holm）4 个检验的 $p$ 值为 $0.001,0.010,0.020,0.030$，$\alpha=0.05$。两种方法各拒绝几个？
+\end{exercise}
+\begin{solution}
+Bonferroni 阈值 $0.05/4=0.0125$：拒绝 $0.001$ 和 $0.010$，共 2 个。Holm：$0.001<0.0125$；$0.010<0.05/3\approx0.0167$；$0.020<0.05/2=0.025$；$0.030<0.05/1$；全部 4 个都拒绝。Holm 在保证同样族错误率的前提下更有检验力。
+\end{solution}
+
+\begin{exercise}
+（Hoeffding 与投票）(a) 自洽性投票中正确答案概率 $p_1=0.6$，最强的错误答案 $p_2=0.3$。用 $\exp(-N\mu^2/2)$ 求让出错上界不超过 0.01 的最小 $N$。(b) SmoothLLM 中单个副本被攻破的概率 $\alpha=0.2$，用 $\exp(-2N(\frac12-\alpha)^2)\le0.01$ 求最小 $N$。
+\end{exercise}
+\begin{solution}
+(a) $\mu=0.3$，$N\ge2\ln100/0.09\approx102.3$，取 $N=103$。(b) $(\frac12-0.2)^2=0.09$，$N\ge\ln100/0.18\approx25.6$，取 $N=26$。这些是保守的上界；本册第 10 章用精确二项尾概率会看到，实际需要的 $N$ 小得多。
+\end{solution}
+
+\begin{exercise}
+（拟合幂律）三个模型 $N=10^7,10^8,10^9$ 的损失为 $3.0,2.5,2.1$。在常用对数空间用 \eqref{eq:mp-09-ols} 拟合，求 $\hat\alpha$，并按直线外推 $N=10^{10}$ 的损失。
+\end{exercise}
+\begin{solution}
+$u=(7,8,9)$，$v=(\log_{10}3.0,\log_{10}2.5,\log_{10}2.1)\approx(0.4771,0.3979,0.3222)$，$\bar u=8$，$\bar v\approx0.3991$。
+\[
+\hat w_1=\frac{(-1)(0.0780)+0\cdot(-0.0012)+(1)(-0.0769)}{2}\approx-0.0775,
+\]
+故 $\hat\alpha\approx0.0775$；$\hat w_0=\bar v-\hat w_1\cdot8\approx1.0187$。外推：$v(10)\approx1.0187-0.7745=0.2442$，$L\approx10^{0.2442}\approx1.75$。提醒：若存在不可约项 $E$，真实曲线会变平，直线外推偏乐观。
+\end{solution}
+
+\begin{exercise}
+（Pearson 与 Spearman）$x=(1,2,3,4,5)$，$y=(1,2,4,8,100)$。分别求 Pearson 和 Spearman 相关，并解释差别。
+\end{exercise}
+\begin{solution}
+名次完全一致，Spearman $\rho=1$。Pearson：$\bar x=3$，$\bar y=23$，$\sum(x-\bar x)(y-\bar y)=(-2)(-22)+(-1)(-21)+0+(1)(-15)+(2)(77)=44+21-15+154=204$；$\sum(x-\bar x)^2=10$；$\sum(y-\bar y)^2=484+441+361+225+5929=7440$；$r=204/\sqrt{74400}\approx0.748$。关系是完全单调的但不是线性的，而且被一个极端值主导，所以 Pearson 低于 1。
+\end{solution}
+
+\begin{exercise}
+（自助样本）$n=10$ 道题做一次有放回重抽。某道题一次都没被抽到的概率是多少？平均有多少比例的不同题目出现在自助样本里？与 $n\to\infty$ 的极限比较。
+\end{exercise}
+\begin{solution}
+$(1-1/10)^{10}=0.9^{10}\approx0.349$；由期望的线性性，出现的不同题目比例平均为 $1-0.349\approx0.651$。极限为 $e^{-1}\approx0.368$ 和 $1-e^{-1}\approx0.632$，$n=10$ 已经很接近。
+\end{solution}

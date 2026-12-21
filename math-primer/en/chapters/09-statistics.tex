@@ -1,0 +1,512 @@
+\chapter{Statistical Inference}
+\label{mp:09}
+
+\begin{intuition}
+You evaluate two models on 1000 test questions: A gets 800 right, B gets 820 right. Is B really better, or did it just ``get lucky this time''? If you swapped in another 1000 questions of the same difficulty, would B still win?
+
+\textbf{Statistical inference} is the discipline that answers questions like this: we only see \textbf{one sample} (one test set, one training run, one batch of samples), yet we want to draw conclusions about an \textbf{unseen population} (all possible questions, all random seeds, the model's true ability), and say clearly how reliable those conclusions are.
+
+In NLP it is everywhere: training n-grams and Naive Bayes by ``counting'' is really maximum likelihood estimation; ``accuracy $80\%\pm2.5\%$'' is a confidence interval; ``B is significantly better than A ($p=0.03$)'' is a hypothesis test; why self-consistency majority voting gets more reliable with more votes is explained by Hoeffding's inequality; and the exponents of scaling laws are fitted by least squares in log space.
+\end{intuition}
+
+This chapter assumes high-school probability (events, independence, conditional probability) and a little differentiation. The probability basics we need (expectation, variance, the binomial and normal distributions, the central limit theorem) are collected in the ``Math cheat sheet'' below; for a more systematic treatment see Chapter 7 of this booklet (Probability Basics), or Chapter 1 of the main book.
+
+\section*{Where the notes use this}
+
+\begin{center}
+\small
+\begin{tabular}{p{0.36\textwidth}p{0.56\textwidth}}
+\toprule
+Item in this chapter & Where the main book uses it \\
+\midrule
+Maximum likelihood (Bernoulli, categorical, Gaussian) & Chapter 1, Advanced (maximum likelihood = minimum cross-entropy = minimum KL); Chapter 3 and Chapter 3, Advanced (n-gram counting is MLE); Chapter 4, Advanced (MLE for Naive Bayes); Chapter 7, Advanced (MLE for HMMs); Chapter 15, Advanced (the Bradley--Terry reward model and DPO are both maximum likelihood on preference data) \\
+MAP and priors & Chapter 3, Advanced exercises (Dirichlet prior); Chapter 4, Advanced (add-$\alpha$ smoothing = MAP / posterior mean under a Dirichlet prior) \\
+Bias and variance of an estimator, unbiasedness & Chapter 12, Advanced ($\mathbb E[\hat p]=p$); Chapter 13, Advanced (variance $p(1-p)/N$ of the vote frequency); Chapter 16, Advanced (unbiased gradient estimates); Chapter 17, Advanced (the plug-in estimate of pass@$k$ is biased) \\
+Standard error, confidence intervals & Chapter 12, Advanced (standard error of accuracy, $\pm1.96\,\text{SE}$); Chapter 18, Advanced (standard error of a difference) \\
+Hypothesis tests, $p$-values, the two error types, power & Chapter 18 (statistical significance); Chapter 12, Advanced; Chapter 18, Advanced (testing framework, number of seeds and power) \\
+Paired vs unpaired comparison & Chapter 12, Advanced (paired variance formula); Chapter 18, Advanced \\
+McNemar's test, chi-square distribution & Chapter 18 (McNemar example); Chapter 12, Advanced; Chapter 18, Advanced (derivation and continuity correction) \\
+Sign-flip permutation test & Chapter 12, Advanced; Chapter 18, Advanced \\
+Bootstrap, paired bootstrap & Chapter 12, Advanced (percentile confidence interval, cluster bootstrap); Chapter 18, Advanced (paired bootstrap, non-decomposable metrics) \\
+Multiple comparisons, effect size, Welch's $t$ & Chapter 18, Advanced (Bonferroni, Holm, Cohen's $d$, comparing seed means) \\
+Markov, Chebyshev, Hoeffding & Chapter 13, Advanced (probability that a majority vote is wrong); Chapter 21, Advanced (randomized smoothing in SmoothLLM). Markov and Chebyshev do not appear directly; they are stepping stones to Hoeffding \\
+Least-squares fit of a power law in log space & Chapter 17 and Chapter 17, Advanced (scaling-law exponents) \\
+Pearson, Spearman, Matthews correlation & Chapter 6 (word similarity is evaluated with a correlation coefficient) and Chapter 6, Advanced (code prints Pearson $r$); Chapter 12 (CoLA and STS-B use correlation coefficients) and Chapter 12, Advanced (MCC is the Pearson correlation). Spearman has no formula in the notes and is added here as a supplement \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Parameters, estimators, and ``how good is an estimate''}
+
+\begin{mathbox}
+\textbf{Probability facts used throughout this chapter} ($X,Y$ random variables, $a,b$ constants):
+\begin{itemize}
+  \item Expectation is linear: $\mathbb E[aX+bY]=a\mathbb E[X]+b\mathbb E[Y]$ (no independence needed).
+  \item Variance $\operatorname{Var}(X)=\mathbb E[(X-\mathbb E X)^2]=\mathbb E[X^2]-(\mathbb E X)^2$; $\operatorname{Var}(aX)=a^2\operatorname{Var}(X)$.
+  \item $\operatorname{Var}(X+Y)=\operatorname{Var}(X)+\operatorname{Var}(Y)+2\operatorname{Cov}(X,Y)$, where the covariance is $\operatorname{Cov}(X,Y)=\mathbb E[XY]-\mathbb E X\,\mathbb E Y$; it is 0 under independence.
+  \item A Bernoulli variable $X\in\{0,1\}$ with $P(X=1)=p$ has $\mathbb E X=p$ and $\operatorname{Var}X=p(1-p)$. The sum of $n$ independent Bernoullis is binomial, $\mathrm{Bin}(n,p)$, with $P(S=k)=\binom nk p^k(1-p)^{n-k}$, mean $np$ and variance $np(1-p)$.
+  \item Central limit theorem (CLT): the average $\bar X$ of i.i.d.\ $X_i$ (mean $\mu$, variance $\sigma^2$) is approximately normal, $\mathcal N(\mu,\sigma^2/n)$, for large $n$. A standard normal $Z$ has $P(|Z|\le1.96)\approx0.95$.
+\end{itemize}
+\end{mathbox}
+
+\paragraph{Population, parameter, sample.} Imagine a ``question factory'' that keeps producing test questions of the same kind. The model's true accuracy $p$ on everything the factory produces is a fixed but unknown number, called a \textbf{parameter}. The $n$ questions in our hands are a \textbf{sample} drawn at random from the factory. An \textbf{estimator} is a formula that turns the sample into a guess of the parameter, for example $\hat p=\frac1n\sum_iX_i$ ($X_i=1$ if question $i$ is answered correctly). The key point: \textbf{an estimator is itself a random variable}; with another sample, $\hat p$ changes. So asking ``how good is the estimate'' means asking about the distribution of this random variable.
+
+\begin{keyidea}
+Let the parameter be $\theta$ and the estimator $\hat\theta$.
+\begin{itemize}
+  \item \textbf{Bias}: $\operatorname{Bias}(\hat\theta)=\mathbb E[\hat\theta]-\theta$. Zero bias is called \textbf{unbiased}: right on average.
+  \item \textbf{Variance}: $\operatorname{Var}(\hat\theta)$, how much $\hat\theta$ jitters from sample to sample. Its square root is the \textbf{standard error} (SE).
+  \item \textbf{Mean squared error}: $\mathrm{MSE}=\mathbb E[(\hat\theta-\theta)^2]=\operatorname{Bias}^2+\operatorname{Var}$.
+\end{itemize}
+\end{keyidea}
+
+The last identity takes one step: with $m=\mathbb E\hat\theta$, $(\hat\theta-\theta)^2=(\hat\theta-m)^2+2(\hat\theta-m)(m-\theta)+(m-\theta)^2$, and the middle term vanishes in expectation because $\mathbb E[\hat\theta-m]=0$.
+
+For example $\hat p=\frac1n\sum X_i$: $\mathbb E\hat p=\frac1n\cdot np=p$, so it is unbiased; $\operatorname{Var}\hat p=\frac1{n^2}\cdot np(1-p)=\frac{p(1-p)}n$. This is exactly the formula of Chapter 12, Advanced.
+
+\begin{example}
+Unbiased is not always best. Take $n=10$ and true value $p=0.7$. Compare $\hat p=X/n$ ($X$ the number correct) with the estimator $\tilde p=(X+1)/(n+2)$ that ``shrinks toward $1/2$'':
+\begin{itemize}
+  \item $\hat p$: bias 0, variance $0.7\times0.3/10=0.021$, MSE $=0.021$.
+  \item $\tilde p$: mean $(7+1)/12\approx0.6667$, bias $\approx-0.0333$; variance $10\times0.21/144\approx0.01458$; MSE $\approx0.00111+0.01458=0.01569$.
+\end{itemize}
+$\tilde p$, slightly biased but with much smaller variance, has the smaller total error. This is the \textbf{bias--variance trade-off}, and it is also the reason behind ``smoothing'' and ``priors'' later on.
+\end{example}
+
+\section{Maximum likelihood estimation}
+
+\paragraph{The idea.} The parameter $\theta$ is unknown, but different values of $\theta$ make the data we saw more or less ``plausible''. The \textbf{likelihood} $L(\theta)=P(\text{data}\mid\theta)$ holds the data fixed and treats $\theta$ as the variable. \textbf{Maximum likelihood estimation} (MLE) picks the parameter under which the data ``makes the most sense'': $\hat\theta_{\text{MLE}}=\argmax_\theta L(\theta)$. For independent data $L$ is a product; taking logs turns it into a sum that is easier to handle, and since $\log$ is increasing the maximizer does not change, so we maximize the \textbf{log-likelihood} $\ell(\theta)=\log L(\theta)$.
+
+\begin{example}[title={Work it out: MLE for a Bernoulli}]
+Of 10 sentences, 7 are labelled ``grammatical''. If each sentence is grammatical with probability $p$, then $L(p)=p^7(1-p)^3$. Try a few values: $L(0.5)=0.5^{10}\approx0.000977$, $L(0.7)\approx0.002224$. Differentiate:
+\[
+\ell(p)=7\log p+3\log(1-p),\qquad \ell'(p)=\frac7p-\frac3{1-p}=0\ \Longrightarrow\ p=0.7 .
+\]
+In general, with $k$ successes in $n$ trials, $\hat p_{\text{MLE}}=k/n$: the frequency is the maximum likelihood estimate. And since $\ell''(p)=-k/p^2-(n-k)/(1-p)^2<0$, it really is a maximum.
+\end{example}
+
+\paragraph{The categorical distribution: Lagrange multipliers.} A vocabulary has $V$ words and parameters $\bm\theta=(\theta_1,\dots,\theta_V)$ with $\theta_w\ge0$ and $\sum_w\theta_w=1$. If word $w$ is observed $N_w$ times, with total $N=\sum_wN_w$, then $\ell(\bm\theta)=\sum_wN_w\log\theta_w$. To maximize under the constraint, use the Lagrangian
+\[
+\mathcal L=\sum_wN_w\log\theta_w-\lambda\Big(\sum_w\theta_w-1\Big),\qquad
+\frac{\partial\mathcal L}{\partial\theta_w}=\frac{N_w}{\theta_w}-\lambda=0\ \Rightarrow\ \theta_w=\frac{N_w}{\lambda}.
+\]
+Substituting into $\sum_w\theta_w=1$ gives $\lambda=N$, so
+\begin{equation}
+\hat\theta_w=\frac{N_w}{N}.
+\label{eq:mp-09-cat-mle}
+\end{equation}
+Example: in a corpus ``the'' appears 5 times, ``cat'' 3 times and ``sat'' 2 times; the MLE is $(0.5,0.3,0.2)$. The ``count, then divide by the total'' of n-gram language models (Chapter 3, Advanced), Naive Bayes (Chapter 4, Advanced) and HMMs (Chapter 7, Advanced) is all this formula, just with different conditioning.
+
+\paragraph{The Gaussian: mean and variance.} Suppose data $x_1,\dots,x_n$ come from $\mathcal N(\mu,\sigma^2)$, with density $\frac1{\sqrt{2\pi\sigma^2}}e^{-(x-\mu)^2/(2\sigma^2)}$. Then
+\[
+\ell(\mu,\sigma^2)=-\frac n2\log(2\pi\sigma^2)-\frac1{2\sigma^2}\sum_i(x_i-\mu)^2 .
+\]
+Setting the partial derivative in $\mu$ to 0 gives $\hat\mu=\bar x=\frac1n\sum_ix_i$; the partial derivative in $\sigma^2$ gives $-\frac n{2\sigma^2}+\frac{1}{2\sigma^4}\sum_i(x_i-\mu)^2=0$, so $\hat\sigma^2_{\text{MLE}}=\frac1n\sum_i(x_i-\bar x)^2$. Note: for fixed $\sigma$, maximizing over $\mu$ is the same as minimizing $\sum_i(x_i-\mu)^2$, so \textbf{maximum likelihood under Gaussian noise = least squares}; we will use this when fitting power laws later.
+
+\begin{example}
+Five sentences have lengths (in words) $8,12,10,14,6$. $\hat\mu=10$; the deviations from the mean are $-2,2,0,4,-4$ with sum of squares $4+4+0+16+16=40$, so $\hat\sigma^2_{\text{MLE}}=40/5=8$, while the usual ``sample variance'' is $s^2=40/(5-1)=10$.
+\end{example}
+
+Why two versions? Because $\hat\sigma^2_{\text{MLE}}$ is \textbf{biased}: $\mathbb E[\hat\sigma^2_{\text{MLE}}]=\frac{n-1}n\sigma^2$ (Exercise 3 proves it). Intuitively, $\bar x$ is a centre ``tailor-made'' for this data, and the data are always closer to it than to the true $\mu$, so the spread is underestimated. Dividing by $n-1$ removes the bias.
+
+\paragraph{NLP connection.} Chapter 1, Advanced proves that maximizing the average log-likelihood is equivalent to minimizing the cross-entropy from the empirical distribution to the model, and also to minimizing the KL divergence. So training a neural language model with cross-entropy is, at heart, maximum likelihood. The Bradley--Terry reward model and the DPO loss of Chapter 15, Advanced are also ``maximum likelihood on preference data''.
+
+\section{MAP estimation and priors}
+
+The weakness of MLE: with little data it can be extreme. If a word never occurs in the training set, MLE gives it probability 0, and meeting it at test time makes the whole sentence probability 0. The remedy is a \textbf{prior}: before seeing data, we already hold some belief $p(\theta)$ about the parameter. By Bayes' rule,
+\[
+p(\theta\mid\text{data})=\frac{p(\text{data}\mid\theta)\,p(\theta)}{p(\text{data})}\ \propto\ \underbrace{L(\theta)}_{\text{likelihood}}\times\underbrace{p(\theta)}_{\text{prior}} .
+\]
+The left side is the \textbf{posterior}. Its maximizer is the \textbf{maximum a posteriori} (MAP) estimate: $\hat\theta_{\text{MAP}}=\argmax_\theta[\ell(\theta)+\log p(\theta)]$. One can also take the posterior mean.
+
+\paragraph{Bernoulli + Beta prior.} The Beta distribution is $p(\theta)\propto\theta^{a-1}(1-\theta)^{b-1}$ ($a,b>0$). With $k$ successes in $n$ trials the posterior is $\propto\theta^{k+a-1}(1-\theta)^{n-k+b-1}$, again a Beta distribution (this is called \textbf{conjugacy}). Differentiating as for the Bernoulli MLE gives
+\[
+\hat\theta_{\text{MAP}}=\frac{k+a-1}{n+a+b-2},\qquad \hat\theta_{\text{post.\ mean}}=\frac{k+a}{n+a+b}.
+\]
+With $a=b=1$ (the uniform prior) the posterior mean is $(k+1)/(n+2)$: exactly the shrinkage estimator $\tilde p$ of the previous section's example.
+
+\paragraph{Categorical + Dirichlet prior = add-$\alpha$ smoothing.} The Dirichlet prior $p(\bm\theta)\propto\prod_w\theta_w^{\beta-1}$ generalizes the Beta to many classes. The posterior is $\propto\prod_w\theta_w^{N_w+\beta-1}$, so in the derivation of \eqref{eq:mp-09-cat-mle} we just replace $N_w$ by $N_w+\beta-1$:
+\[
+\hat\theta^{\text{MAP}}_w=\frac{N_w+\beta-1}{N+V(\beta-1)},\qquad \hat\theta^{\text{mean}}_w=\frac{N_w+\beta}{N+V\beta}.
+\]
+Add-$\alpha$ smoothing $\frac{N_w+\alpha}{N+\alpha V}$ is both the MAP with $\beta=\alpha+1$ and the posterior mean with $\beta=\alpha$ (Chapter 4, Advanced). Example: the the/cat/sat counts $(5,3,2)$ above become $(6,4,3)/13\approx(0.462,0.308,0.231)$ after add-one smoothing: large ones shrink, small ones grow, and unseen words get some probability.
+
+\begin{keyidea}
+A prior = ``pretending we have already seen some data''. Add-$\alpha$ smoothing amounts to every word having appeared $\alpha$ extra times in advance. The more data, the weaker the prior's influence, and the closer MAP gets to MLE.
+\end{keyidea}
+
+\section{Standard errors and confidence intervals}
+
+\paragraph{The standard error of a mean.} If $X_1,\dots,X_n$ are i.i.d.\ with variance $\sigma^2$, then
+\[
+\operatorname{Var}(\bar X)=\frac1{n^2}\sum_i\operatorname{Var}(X_i)=\frac{\sigma^2}n,\qquad \text{SE}(\bar X)=\frac{\sigma}{\sqrt n}.
+\]
+The error shrinks like $1/\sqrt n$: to halve it, you need 4 times as much data. For accuracy, $\sigma^2=p(1-p)$; plugging in $\hat p$ gives $\text{SE}(\hat p)=\sqrt{\hat p(1-\hat p)/n}$.
+
+\paragraph{Confidence intervals.} By the central limit theorem, $(\hat p-p)/\text{SE}$ is approximately standard normal, so $P(|\hat p-p|\le1.96\,\text{SE})\approx0.95$, hence
+\[
+\text{95\% confidence interval (CI)}\approx\hat p\pm1.96\,\text{SE}.
+\]
+In general, confidence level $1-\alpha$ uses the quantile $z_{1-\alpha/2}$ (1.96 for $\alpha=0.05$).
+
+\begin{example}
+$n=1000$, $\hat p=0.8$: $\text{SE}=\sqrt{0.16/1000}\approx0.01265$, half-width $1.96\times0.01265\approx0.0248$, so the confidence interval is about $[0.775,0.825]$. On 1000 questions, a 1-point gap between two systems usually means nothing (Chapter 12, Advanced).
+\end{example}
+
+\paragraph{How to read it correctly.} The ``95\%'' describes \textbf{the procedure that builds the interval}: if we kept drawing new test sets and building an interval this way each time, about 95\% of the intervals would cover the true $p$. It is \textbf{not} ``$p$ lies in $[0.775,0.825]$ with probability 95\%'' (in this frequentist view $p$ is a fixed number). Two more warnings: for very small samples, replace 1.96 by a quantile of the $t$ distribution (which is larger); when $\hat p$ is close to 0 or 1 the normal approximation gets worse.
+
+\paragraph{How large a test set?} The half-width is $h=z\sqrt{p(1-p)/n}$; solving gives $n=z^2p(1-p)/h^2$. If $p$ is unknown, use the worst case $p=1/2$.
+
+\section{Hypothesis testing}
+
+\paragraph{The courtroom analogy.} A hypothesis test is like a trial: start by presuming ``innocent'', and only declare ``guilty'' if the evidence is strong enough. Here ``innocent'' is the \textbf{null hypothesis} $H_0$, for example ``A and B have the same true performance''.
+
+\begin{keyidea}
+\begin{enumerate}
+  \item Choose a \textbf{test statistic} $S$, for example the difference in accuracy.
+  \item Compute the \textbf{$p$-value}: \textbf{if $H_0$ were true}, the probability of seeing an $S$ at least as extreme as the one actually observed.
+  \item Fix a \textbf{significance level} $\alpha$ in advance (commonly 0.05). If $p<\alpha$, reject $H_0$ and call the result ``statistically significant''.
+\end{enumerate}
+\end{keyidea}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+\draw[->] (-3.6,0)--(3.8,0) node[right]{$z$};
+\fill[red!25] (2.2,0) -- plot[domain=2.2:3.4,samples=30] (\x,{2.5*exp(-\x*\x/2)}) -- (3.4,0) -- cycle;
+\fill[red!25] (-2.2,0) -- plot[domain=-2.2:-3.4,samples=30] (\x,{2.5*exp(-\x*\x/2)}) -- (-3.4,0) -- cycle;
+\draw[thick,domain=-3.4:3.4,samples=80] plot (\x,{2.5*exp(-\x*\x/2)});
+\draw[dashed] (2.2,0)--(2.2,1.2) node[above right]{observed $z_{\text{obs}}$};
+\draw (0,0) node[below]{$0$};
+\node at (3.2,0.6) {\small tail};
+\node at (-3.2,0.6) {\small tail};
+\end{tikzpicture}
+
+\small Two-sided $p$-value = probability under $H_0$ that the statistic lands in the two red tails.
+\end{center}
+
+\paragraph{The two kinds of error, and power.}
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+ & $H_0$ actually true & $H_0$ actually false (a real difference)\\
+\midrule
+Reject $H_0$ & \textbf{Type I error} (false alarm), probability $\alpha$ & Correct: power $1-\beta$ \\
+Do not reject $H_0$ & Correct & \textbf{Type II error} (miss), probability $\beta$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The \textbf{power} $1-\beta$ is the probability of detecting a difference when there really is one. Three common misreadings: a $p$-value is \textbf{not} the probability that $H_0$ is true; a small $p$-value does \textbf{not} mean a large gap (with enough data, a tiny gap becomes significant); and ``not significant'' does \textbf{not} mean ``equally good''; there may just not be enough data.
+
+\paragraph{Power and sample size.} Suppose we compare two group means (say two systems averaged over $k$ random seeds each), with a per-run standard deviation $\sigma$. The standard error of the difference is $\sigma\sqrt{2/k}$. If the true gap is $\delta$, the statistic $z=\hat\delta/(\sigma\sqrt{2/k})$ is roughly normal with mean $\delta/(\sigma\sqrt{2/k})$. For it to exceed the critical value $z_{1-\alpha/2}$ with probability $1-\beta$, its mean must sit another $z_{1-\beta}$ standard deviations above the critical value:
+\[
+\frac{\delta}{\sigma\sqrt{2/k}}\ \ge\ z_{1-\alpha/2}+z_{1-\beta}
+\quad\Longleftrightarrow\quad
+k\ \ge\ \frac{2\sigma^2(z_{1-\alpha/2}+z_{1-\beta})^2}{\delta^2}.
+\]
+This is the number-of-seeds formula of Chapter 18, Advanced. With $\alpha=0.05$ and power 0.8 the $z$ values are 1.96 and 0.84.
+
+\begin{example}
+The standard deviation across seeds is $\sigma=0.5$ points and we want to detect an improvement of $\delta=0.5$ points: $k\ge2\times0.25\times2.8^2/0.25=15.68$, so at least 16 seeds per system.
+\end{example}
+
+\section{Paired versus unpaired comparison}
+
+Two systems are evaluated on the \textbf{same} questions; let $a_i,b_i\in\{0,1\}$ record whether question $i$ is answered correctly, and $d_i=b_i-a_i$. The variance of the accuracy difference $\bar d=\hat p_B-\hat p_A$ is
+\[
+\operatorname{Var}(\bar d)=\frac1n\Big(\sigma_A^2+\sigma_B^2-2\operatorname{Cov}(a_i,b_i)\Big).
+\]
+An \textbf{unpaired} analysis treats the two sets of results as independent and drops the covariance term; but two systems tend to get the same easy questions right and the same hard ones wrong, so the covariance is positive and the \textbf{paired} analysis has a much smaller variance. Computing the variance of $d_i$ directly: $d_i^2=1$ exactly when the two systems differ on question $i$, so $\operatorname{Var}(d_i)=\frac{n_{01}+n_{10}}n-\delta^2$, where $n_{01}$ is the number of ``A wrong, B right'' questions, $n_{10}$ the number of ``A right, B wrong'' ones, and $\delta$ the true difference (estimated by $\bar d$). Hence
+\[
+\text{SE}_{\text{paired}}(\bar d)=\sqrt{\frac1n\Big(\frac{n_{01}+n_{10}}n-\bar d^{\,2}\Big)} .
+\]
+
+\begin{example}
+$n=1000$, $\hat p_A=0.80$, $\hat p_B=0.82$, $n_{01}=50$, $n_{10}=30$, $\bar d=0.02$.
+\begin{itemize}
+  \item Unpaired: $\text{SE}=\sqrt{0.8\times0.2/1000+0.82\times0.18/1000}\approx0.01754$, $z=0.02/0.01754\approx1.14$, two-sided $p\approx0.25$, not significant.
+  \item Paired: $\text{SE}=\sqrt{(0.08-0.0004)/1000}\approx0.00892$, $z\approx2.24$, two-sided $p\approx0.025$, significant.
+\end{itemize}
+Same data, different conclusion, just from using the right analysis. NLP evaluation is almost always a paired design.
+\end{example}
+
+\section{McNemar's test and the chi-square distribution}
+
+Sort each question into one of four cells by (is A right, is B right): both right, both wrong, $n_{10}$ and $n_{01}$. ``Both right'' and ``both wrong'' say nothing about which system is better; only the $m=n_{01}+n_{10}$ \textbf{discordant} questions carry information. Under $H_0$, whether a discordant question is ``A wrong, B right'' or ``A right, B wrong'' is a coin flip, so
+\[
+n_{01}\sim\mathrm{Bin}(m,\tfrac12).
+\]
+\textbf{Exact test}: two-sided $p=\min\big(1,\,2\sum_{i=0}^{\min(n_{01},n_{10})}\binom mi2^{-m}\big)$. \textbf{Approximate test}: the binomial has mean $m/2$ and variance $m/4$; standardizing gives $z=(n_{01}-n_{10})/\sqrt{m}$, approximately standard normal.
+
+\paragraph{The chi-square distribution.} The sum of squares of $k$ independent standard normals follows the \textbf{chi-square distribution} with $k$ degrees of freedom, $\chi^2_k$. So $z^2\sim\chi^2_1$ approximately, and $P(\chi^2_1>s)=P(|Z|>\sqrt s)$. That is where the critical value $3.84=1.96^2$ comes from. The McNemar statistic can also be seen as Pearson's chi-square $\sum(\text{observed}-\text{expected})^2/\text{expected}$: both discordant cells have expected count $m/2$, and
+\[
+\frac{(n_{01}-m/2)^2}{m/2}+\frac{(n_{10}-m/2)^2}{m/2}=\frac{(n_{01}-n_{10})^2}{m},
+\]
+because $n_{01}-m/2=(n_{01}-n_{10})/2$ and $n_{10}-m/2=-(n_{01}-n_{10})/2$.
+
+\paragraph{Continuity correction.} When a continuous normal approximates a discrete binomial, the boundary should move half a unit toward the centre; half a unit in $n_{01}$ is one unit in the difference, so one commonly uses
+\[
+\chi^2=\frac{(|n_{01}-n_{10}|-1)^2}{n_{01}+n_{10}} .
+\]
+
+\begin{example}
+Of 20 discordant questions, B wins 15 and A wins 5. Exact test: $p=2P(X\le5)$ with $X\sim\mathrm{Bin}(20,\frac12)$, so $p\approx0.0414$. Approximate test: $\chi^2=(10-1)^2/20=4.05>3.84$, $p\approx0.044$. They agree: significant at the 5\% level.
+\end{example}
+
+\section{The sign-flip permutation test}
+
+The idea of a permutation test: if $H_0$ is true, swapping the labels A and B on any question should give data that is ``equally likely''. Swapping them flips the sign of $d_i$. So: multiply each $d_i$ by a random $\pm1$ (each with probability one half), recompute the statistic, and see how extreme the actual observation is among these ``$H_0$ worlds''. With few questions we can enumerate all $2^n$ flips and get an exact $p$-value.
+
+\begin{example}
+On four questions the per-question score differences (say, sentence-level BLEU differences) are $d=(0.3,\,0.1,\,-0.2,\,0.4)$, with observed sum $0.6$. Of all $2^4=16$ sign patterns, 6 give $|\text{sum}|\ge0.6$ ($\pm(0.3+0.1+0.2+0.4)=\pm1.0$, $\pm(0.3+0.1-0.2+0.4)=\pm0.6$, $\pm(0.3-0.1+0.2+0.4)=\pm0.8$), so $p=6/16=0.375$, not significant.
+\end{example}
+
+With many questions, draw $R$ random flips instead and use
+\[
+p=\frac{1+\#\{r:|T^{(r)}|\ge|T_{\text{obs}}|\}}{R+1};
+\]
+adding 1 to numerator and denominator counts the observation itself as one of the ``flips'', so the $p$-value is never 0 and the test stays valid (not optimistic) with a finite number of draws. For 0/1 correctness, questions with $d_i=0$ do not change under flipping and only the $m$ discordant ones take part; the flipped sum is $2X-m$ with $X\sim\mathrm{Bin}(m,\frac12)$: exactly the exact McNemar test (Chapter 18, Advanced, Exercise 2). The value of the permutation test is that it works for \textbf{any} statistic (F1, BLEU, and so on).
+
+\section{The bootstrap}
+
+\paragraph{The plug-in principle.} We want to know ``how the statistic $T$ would change with a different test set'', but we only have one. The \textbf{bootstrap}'s clever move: let the empirical distribution of our $n$ questions (probability $1/n$ on each) stand in for the population, and draw $n$ questions from it \textbf{with replacement} to get a ``new test set''.
+
+\begin{keyidea}
+Percentile bootstrap confidence interval:
+\begin{enumerate}
+  \item Draw $n$ questions with replacement (for a paired comparison, draw A's and B's results on the same question together) and compute $T^*_b$.
+  \item Repeat $B$ times (e.g.\ $B=10000$).
+  \item Take the 2.5\% and 97.5\% quantiles of $T^*_1,\dots,T^*_B$ as the 95\% confidence interval.
+\end{enumerate}
+\end{keyidea}
+
+The probability that a given question is \textbf{never drawn} in one resample is $(1-1/n)^n\to e^{-1}\approx0.368$, so each bootstrap sample contains only about 63\% of the distinct questions, some repeated; this perturbation mimics ``drawing another test set''. Two cautions: the bootstrap assumes the questions are independent, so several questions from the same article must be resampled as a whole article (the cluster bootstrap, Chapter 12, Advanced, Exercise 5); and when the bootstrap distribution is used as a test, it is centred on the observed value, not on 0, so $P(\delta^*\le0)$ only approximates a one-sided $p$-value and must be doubled to compare with a two-sided test (Chapter 18, Advanced).
+
+The program below simulates two systems on 500 questions (sharing a ``question difficulty'', so their results are positively correlated) and computes a paired bootstrap confidence interval and a sign-flip test:
+\begin{lstlisting}
+import numpy as np
+rng = np.random.default_rng(0)
+n = 500
+easy = rng.random(n)                       # shared item difficulty
+a = (rng.random(n) < 0.55 + 0.35 * easy).astype(int)   # system A right/wrong
+b = (rng.random(n) < 0.60 + 0.35 * easy).astype(int)   # system B right/wrong
+d = b - a
+print("acc A = %.3f, acc B = %.3f, diff = %+.3f" % (a.mean(), b.mean(), d.mean()))
+# paired bootstrap: resample item indices, keep (a_i, b_i) together
+idx = rng.integers(0, n, size=(10000, n))
+boot = d[idx].mean(axis=1)
+lo, hi = np.percentile(boot, [2.5, 97.5])
+print("95%% bootstrap CI of diff: [%+.3f, %+.3f]" % (lo, hi))
+# sign-flip permutation test
+s = rng.choice([-1, 1], size=(10000, n))
+null = (s * d).mean(axis=1)
+p = (1 + np.sum(np.abs(null) >= abs(d.mean()))) / (1 + 10000)
+print("discordant items: %d, sign-flip p = %.4f" % (np.sum(d != 0), p))
+\end{lstlisting}
+Actual output:
+\begin{lstlisting}[numbers=none]
+acc A = 0.730, acc B = 0.788, diff = +0.058
+95% bootstrap CI of diff: [+0.006, +0.108]
+discordant items: 167, sign-flip p = 0.0288
+\end{lstlisting}
+The confidence interval excludes 0 and the permutation test gives $p<0.05$: the two methods agree.
+
+\section{Multiple comparisons and effect sizes}
+
+\paragraph{Multiple comparisons.} Running one $\alpha=0.05$ test on each of $m$ datasets, even if every $H_0$ is true, gives probability $1-(1-\alpha)^m$ (for independent tests) of at least one ``significant'' result: about 0.40 for $m=10$. Two ways to control this \textbf{family-wise error rate}:
+\begin{itemize}
+  \item \textbf{Bonferroni}: give each test the threshold $\alpha/m$. By the union bound $P(A_1\cup\dots\cup A_m)\le\sum_jP(A_j)$, the probability of at least one false alarm is $\le m\cdot\alpha/m=\alpha$, with no independence assumption.
+  \item \textbf{Holm}: sort the $p$-values as $p_{(1)}\le\dots\le p_{(m)}$, compare the $j$-th with $\alpha/(m-j+1)$, reject in order, and stop at the first one that fails. It also keeps the family-wise error rate within $\alpha$, but has more power.
+\end{itemize}
+
+\begin{example}
+Five datasets give sorted $p$-values $0.003,0.009,0.012,0.04,0.30$, with $\alpha=0.05$. Bonferroni threshold $0.01$: reject the first 2. Holm: $0.003<0.05/5=0.01$ reject; $0.009<0.05/4=0.0125$ reject; $0.012<0.05/3\approx0.0167$ reject; $0.04>0.05/2=0.025$ stop. Holm rejects 3.
+\end{example}
+
+\paragraph{Effect size.} A $p$-value only answers ``is it noise?'', not ``how big is the difference?''. So always report an \textbf{effect size} too: the raw difference with its confidence interval, or the standardized Cohen's $d=(\bar x_B-\bar x_A)/s_{\text{pooled}}$, where $s_{\text{pooled}}=\sqrt{(s_A^2+s_B^2)/2}$ (for equal group sizes). To compare two sets of seed results use Welch's $t$ statistic $t=(\bar x_B-\bar x_A)/\sqrt{s_A^2/k_A+s_B^2/k_B}$, where $s^2$ is the sample variance (dividing by $k-1$).
+
+\begin{example}
+A scores $80.1,80.9,79.6,80.4$ on 4 seeds and B scores $81.0,81.6,80.5,81.3$. The means are $80.25$ and $81.10$, sample standard deviations about $0.545$ and $0.469$. Welch $t\approx0.85/\sqrt{0.297/4+0.220/4}\approx2.37$; Cohen's $d\approx0.85/0.508\approx1.67$ (a large effect). But with only 4 seeds the $t$ distribution has about 6 degrees of freedom, its two-sided 5\% critical value is about 2.45, and $p\approx0.06$: the effect looks large, yet the evidence is not yet enough. Either run more seeds or honestly report ``$+0.85$ points, not yet significant''.
+\end{example}
+
+\section{Concentration inequalities: Markov, Chebyshev, Hoeffding}
+
+The central limit theorem is only ``approximately, for large $n$''; sometimes we need an \textbf{upper bound} that holds for every $n$. Three inequalities, each stronger than the last.
+
+\begin{keyidea}
+\begin{itemize}
+  \item \textbf{Markov}: if $X\ge0$ and $a>0$, then $P(X\ge a)\le\mathbb E[X]/a$.
+  \item \textbf{Chebyshev}: $P(|X-\mu|\ge\varepsilon)\le\sigma^2/\varepsilon^2$. For a mean: $P(|\bar X-\mu|\ge\varepsilon)\le\sigma^2/(n\varepsilon^2)$.
+  \item \textbf{Hoeffding}: if $X_1,\dots,X_n$ are independent with $X_i\in[a_i,b_i]$ and $S=\sum_iX_i$, then for $t>0$
+  \begin{equation}
+  P\big(S-\mathbb E S\ge t\big)\le\exp\Big(-\frac{2t^2}{\sum_i(b_i-a_i)^2}\Big),
+  \label{eq:mp-09-hoeffding}
+  \end{equation}
+  and the same holds for the lower tail $P(S-\mathbb ES\le-t)$. With a common interval $[a,b]$, in mean form: $P(\bar X-\mu\ge\varepsilon)\le\exp(-2n\varepsilon^2/(b-a)^2)$.
+\end{itemize}
+\end{keyidea}
+
+\paragraph{Proofs.} Markov: $X\ge a\cdot\mathbb 1[X\ge a]$; taking expectations gives $\mathbb EX\ge aP(X\ge a)$. Chebyshev: apply Markov to the non-negative variable $(X-\mu)^2$: $P((X-\mu)^2\ge\varepsilon^2)\le\sigma^2/\varepsilon^2$. This immediately gives the \textbf{law of large numbers}: as $n\to\infty$, the probability that $\bar X$ is off from $\mu$ by more than any fixed $\varepsilon$ goes to 0.
+
+Hoeffding (sketch): for any $s>0$, apply Markov to the non-negative variable $e^{s(S-\mathbb ES)}$:
+\[
+P(S-\mathbb ES\ge t)\le e^{-st}\,\mathbb E\big[e^{s(S-\mathbb ES)}\big]=e^{-st}\prod_i\mathbb E\big[e^{s(X_i-\mathbb EX_i)}\big],
+\]
+where the equality uses independence. \textbf{Hoeffding's lemma} says that a variable $Y$ with values in $[a,b]$ and mean 0 satisfies $\mathbb E[e^{sY}]\le e^{s^2(b-a)^2/8}$ (the proof uses the convexity of $e^{sy}$; omitted). So the bound is $\exp(-st+s^2\sum_i(b_i-a_i)^2/8)$; minimizing over $s$ at $s=4t/\sum_i(b_i-a_i)^2$ gives \eqref{eq:mp-09-hoeffding}. This recipe of ``exponentiate, apply Markov, optimize over $s$'' is called the Chernoff method.
+
+\begin{example}
+With $n=1000$ questions, bound the probability that the measured accuracy is off from the truth by at least 5 percentage points (for a Bernoulli, $\sigma^2\le1/4$):
+\begin{itemize}
+  \item Chebyshev: $0.25/(1000\times0.05^2)=0.1$.
+  \item Hoeffding (two-sided, times 2): $2\exp(-2\times1000\times0.0025)=2e^{-5}\approx0.0135$.
+  \item CLT approximation (at $p=1/2$, SE $\approx0.0158$, $z\approx3.16$): about $0.0016$.
+\end{itemize}
+All three are correct, just progressively tighter; the advantage of Hoeffding is that it is a rigorous guarantee for every $n$ and decreases \textbf{exponentially} in $n$.
+\end{example}
+
+\paragraph{NLP connection.} Chapter 13, Advanced analyses self-consistency voting: look at just two candidate answers $y_1,y_2$ (probabilities $p_1>p_2$) and let $X_i=\mathbb 1[y_i=y_1]-\mathbb 1[y_i=y_2]\in[-1,1]$, with mean $\mu=p_1-p_2$. The vote loses (or ties) exactly when $\sum_iX_i\le0$, i.e.\ $S-\mathbb ES\le-N\mu$; each interval has width 2, so \eqref{eq:mp-09-hoeffding} gives $\exp(-2N^2\mu^2/(4N))=\exp(-N\mu^2/2)$. For example, $p_1=0.5,p_2=0.3$: the bound is $e^{-2}\approx0.135$ at $N=100$ and $e^{-6}\approx0.0025$ at $N=300$. In SmoothLLM (Chapter 21, Advanced), each perturbed copy is broken with probability $\alpha<\frac12$; a broken majority of $N$ copies requires $\bar X-\alpha>\frac12-\alpha$, and Hoeffding gives $\exp(-2N(\frac12-\alpha)^2)$. The exact binomial tail is in Chapter 10 of this booklet.
+
+\section{Fitting a power law by least squares in log space}
+
+\paragraph{The least-squares line.} Given points $(u_i,v_i)$, find the line $v=w_0+w_1u$ that minimizes the sum of squared errors $E(w_0,w_1)=\sum_i(v_i-w_0-w_1u_i)^2$. Set the partial derivatives in both parameters to 0:
+\[
+\frac{\partial E}{\partial w_0}=-2\sum_i(v_i-w_0-w_1u_i)=0\ \Rightarrow\ w_0=\bar v-w_1\bar u ;
+\]
+substituting into $\frac{\partial E}{\partial w_1}=-2\sum_iu_i(v_i-w_0-w_1u_i)=0$ and simplifying (using $\sum_i(u_i-\bar u)=0$) gives
+\begin{equation}
+\hat w_1=\frac{\sum_i(u_i-\bar u)(v_i-\bar v)}{\sum_i(u_i-\bar u)^2},\qquad \hat w_0=\bar v-\hat w_1\bar u .
+\label{eq:mp-09-ols}
+\end{equation}
+
+\paragraph{A power law becomes a line.} Take logs of both sides of the scaling law $L(N)=(N_c/N)^\alpha$: $\log L=\alpha\log N_c-\alpha\log N$. With $u=\log N$ and $v=\log L$ this is a line of slope $-\alpha$, so $\hat\alpha=-\hat w_1$ (Chapter 17, Advanced). The base of the logarithm does not affect the slope, as long as both axes use the same base. Why fit in log space? Because the noise in losses is roughly \textbf{multiplicative} (about the same relative error); after taking logs it becomes additive and evenly sized, matching the ``least squares = maximum likelihood under Gaussian noise'' assumption; and small and large models are spread evenly on a log axis, so the fit is not dominated by large values.
+
+\begin{example}
+Three models with $N=10^6,10^7,10^8$ have losses $4.0,3.2,2.56$ (each factor of 10 multiplies the loss by 0.8). In base-10 logs: $u=(6,7,8)$, $v\approx(0.6021,0.5051,0.4082)$. $\bar u=7$, $\bar v\approx0.5051$; substituting into \eqref{eq:mp-09-ols}:
+\[
+\hat w_1=\frac{(-1)(0.0969)+0\cdot0+(1)(-0.0969)}{(-1)^2+0^2+1^2}\approx-0.0969,
+\]
+so $\hat\alpha\approx0.0969$ (exactly $-\log_{10}0.8$).
+\end{example}
+
+\begin{center}
+\begin{tikzpicture}[x=1.3cm,y=12cm]
+\draw[->] (5.6,0.36)--(8.5,0.36) node[right]{\small $\log_{10}N$};
+\draw[->] (5.6,0.36)--(5.6,0.65) node[above]{\small $\log_{10}L$};
+\foreach \uu/\vv in {6/0.6021,7/0.5051,8/0.4082} \fill[red] (\uu,\vv) circle (2.5pt);
+\draw[blue,thick] (5.8,0.6215)--(8.3,0.3790);
+\foreach \uu in {6,7,8} \draw (\uu,0.36)--(\uu,0.355) node[below]{\small $\uu$};
+\node[blue] at (7.9,0.54) {\small slope $=-\alpha$};
+\end{tikzpicture}
+\end{center}
+
+Note: real losses have an irreducible term $E$, and $L=E+A/N^\alpha$ is \textbf{no longer} a straight line on a log-log plot, so a nonlinear fit is needed (Chapter 17, Advanced).
+
+\section{Correlation coefficients: Pearson, Spearman, Matthews}
+
+\paragraph{Pearson correlation.} For paired observations $(x_i,y_i)$,
+\[
+r=\frac{\sum_i(x_i-\bar x)(y_i-\bar y)}{\sqrt{\sum_i(x_i-\bar x)^2}\sqrt{\sum_i(y_i-\bar y)^2}} ,
+\]
+the covariance divided by both standard deviations. Viewing the centred data as two vectors $\bm a=(x_i-\bar x)_i$ and $\bm b=(y_i-\bar y)_i$, we get $r=\cos\angle(\bm a,\bm b)$, and the Cauchy--Schwarz inequality $|\bm a\cdot\bm b|\le\|\bm a\|\|\bm b\|$ gives $-1\le r\le1$; $r=\pm1$ exactly when the points lie on a line. $r$ measures only \textbf{linear} relationships.
+
+\paragraph{Spearman correlation.} First replace $x$ and $y$ by their ranks, then compute the Pearson correlation. It measures \textbf{monotone} relationships and is insensitive to outliers. Without ties there is the shortcut $\rho=1-\frac{6\sum_id_i^2}{n(n^2-1)}$, where $d_i$ is the difference of the two ranks. Word-similarity benchmarks (such as WordSim-353) often use Spearman, because we only care whether the model orders pairs the way people do (the main book's Chapter 6 says ``compute the correlation with similarity scores given by people'').
+
+\begin{example}
+Five word pairs have human similarity $9.0,7.5,6.0,3.0,1.0$ and model cosine similarity $0.80,0.85,0.40,0.35,0.10$. Pearson $r\approx0.931$. Ranks: human $1,2,3,4,5$, model $2,1,3,4,5$, $\sum d_i^2=2$, $\rho=1-12/120=0.9$.
+\end{example}
+
+\paragraph{The Matthews correlation coefficient (MCC).} For a binary confusion matrix TP, TN, FP, FN,
+\[
+\text{MCC}=\frac{\text{TP}\cdot\text{TN}-\text{FP}\cdot\text{FN}}{\sqrt{(\text{TP}+\text{FP})(\text{TP}+\text{FN})(\text{TN}+\text{FP})(\text{TN}+\text{FN})}} .
+\]
+It is exactly the Pearson correlation between the true and predicted labels (both coded 0/1; Chapter 12, Advanced, Exercise 4 proves it). 1 means perfect, 0 means no better than guessing, $-1$ means exactly opposite. It is more reliable than accuracy for imbalanced classes, which is why CoLA in GLUE uses it. Example: TP $=40$, TN $=45$, FP $=5$, FN $=10$ gives $\text{MCC}=\frac{1800-50}{\sqrt{45\cdot50\cdot50\cdot55}}=\frac{1750}{\sqrt{6187500}}\approx0.704$; computing the Pearson correlation directly on the 100 pairs of 0/1 labels gives the same number.
+
+\begin{summarybox}
+\begin{itemize}
+  \item An estimator is a random variable; judge it by bias, variance (standard error) and $\mathrm{MSE}=\text{bias}^2+\text{variance}$. A biased estimator with small variance can be better.
+  \item Maximum likelihood: Bernoulli $\hat p=k/n$, categorical $\hat\theta_w=N_w/N$ (Lagrange multipliers), Gaussian $\hat\mu=\bar x$, $\hat\sigma^2=\frac1n\sum(x_i-\bar x)^2$ (biased). Cross-entropy training is maximum likelihood.
+  \item MAP = maximizer of likelihood $\times$ prior; a Dirichlet prior gives add-$\alpha$ smoothing.
+  \item Standard error of a mean $\sigma/\sqrt n$; 95\% confidence interval $\approx$ estimate $\pm1.96\,\text{SE}$.
+  \item Hypothesis tests: $H_0$, $p$-value, $\alpha$; type I error $\alpha$, type II error $\beta$, power $1-\beta$; number of seeds $k\ge2\sigma^2(z_{1-\alpha/2}+z_{1-\beta})^2/\delta^2$.
+  \item Comparisons on the same test set must be paired: McNemar ($n_{01}\sim\mathrm{Bin}(m,\frac12)$, $\chi^2_1$ approximation), the sign-flip permutation test, the paired bootstrap.
+  \item Use Bonferroni or Holm for multiple comparisons; always report an effect size as well.
+  \item Markov $\to$ Chebyshev $\to$ Hoeffding: the probability that a mean of bounded independent variables strays decays exponentially, which explains why votes get steadier with more voters.
+  \item A power law is a line in log space and its exponent is a least-squares slope; correlation: Pearson (linear), Spearman (ranks), MCC (Pearson on 0/1).
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+(Standard error) A model answers 150 of 200 questions correctly. Find the accuracy estimate, its standard error and the 95\% confidence interval.
+\end{exercise}
+\begin{solution}
+$\hat p=0.75$, $\text{SE}=\sqrt{0.75\times0.25/200}\approx0.0306$, interval $0.75\pm1.96\times0.0306\approx[0.690,0.810]$. The interval is 12 percentage points wide: a 200-question test set can hardly tell similar systems apart.
+\end{solution}
+
+\begin{exercise}
+(Test-set size) A system has accuracy around 90\%. How large must the test set be for the half-width of the 95\% confidence interval to be at most 2 percentage points?
+\end{exercise}
+\begin{solution}
+$n\ge1.96^2\times0.9\times0.1/0.02^2=3.8416\times0.09/0.0004\approx864.4$, so at least 865 questions.
+\end{solution}
+
+\begin{exercise}
+(Bias of the variance MLE) Let $x_1,\dots,x_n$ be i.i.d.\ with mean $\mu$ and variance $\sigma^2$. Prove that $\mathbb E\big[\frac1n\sum_i(x_i-\bar x)^2\big]=\frac{n-1}n\sigma^2$.
+\end{exercise}
+\begin{solution}
+Use the identity $\sum_i(x_i-\bar x)^2=\sum_i(x_i-\mu)^2-n(\bar x-\mu)^2$ (expand $x_i-\mu=(x_i-\bar x)+(\bar x-\mu)$ and use $\sum_i(x_i-\bar x)=0$). Take expectations: $\mathbb E\sum_i(x_i-\mu)^2=n\sigma^2$ and $\mathbb E[n(\bar x-\mu)^2]=n\operatorname{Var}(\bar x)=n\cdot\sigma^2/n=\sigma^2$. So the expectation is $(n-1)\sigma^2$, and dividing by $n$ gives $\frac{n-1}n\sigma^2$. Hence $s^2$, which divides by $n-1$, is unbiased.
+\end{solution}
+
+\begin{exercise}
+(MAP) A rare error type occurs 0 times in 5 samples. (a) What is the MLE? (b) What is the MAP under a Beta$(2,2)$ prior? (c) What is the posterior mean under a Beta$(1,1)$ prior?
+\end{exercise}
+\begin{solution}
+(a) $0/5=0$. (b) $\frac{k+a-1}{n+a+b-2}=\frac{0+1}{5+2}=\frac17\approx0.143$. (c) $\frac{k+1}{n+2}=\frac17\approx0.143$. Both avoid the conclusion ``never seen, so probability 0''; the Beta$(2,2)$ MAP equals exactly the posterior mean under the uniform prior.
+\end{solution}
+
+\begin{exercise}
+(McNemar) Two systems on the same test set have $n_{01}=18$ (A wrong, B right) and $n_{10}=6$. (a) Compute the continuity-corrected $\chi^2$ and its $p$-value. (b) What is the $p$-value of the exact test? (c) What do you conclude?
+\end{exercise}
+\begin{solution}
+(a) $m=24$, $\chi^2=(12-1)^2/24=121/24\approx5.04$, $p=P(\chi^2_1>5.04)\approx0.025$. (b) $p=2\sum_{i=0}^{6}\binom{24}{i}2^{-24}\approx0.023$. (c) Both are below 0.05, so reject $H_0$: B is significantly better than A. (Without the continuity correction $\chi^2=6$ and $p\approx0.014$, slightly optimistic.)
+\end{solution}
+
+\begin{exercise}
+(Bonferroni and Holm) Four tests give $p$-values $0.001,0.010,0.020,0.030$, with $\alpha=0.05$. How many does each method reject?
+\end{exercise}
+\begin{solution}
+Bonferroni threshold $0.05/4=0.0125$: reject $0.001$ and $0.010$, 2 in total. Holm: $0.001<0.0125$; $0.010<0.05/3\approx0.0167$; $0.020<0.05/2=0.025$; $0.030<0.05/1$; all 4 are rejected. With the same family-wise error guarantee, Holm has more power.
+\end{solution}
+
+\begin{exercise}
+(Hoeffding and voting) (a) In self-consistency voting the correct answer has probability $p_1=0.6$ and the strongest wrong answer $p_2=0.3$. Using $\exp(-N\mu^2/2)$, find the smallest $N$ that makes the error bound at most 0.01. (b) In SmoothLLM a single copy is broken with probability $\alpha=0.2$; find the smallest $N$ with $\exp(-2N(\frac12-\alpha)^2)\le0.01$.
+\end{exercise}
+\begin{solution}
+(a) $\mu=0.3$, $N\ge2\ln100/0.09\approx102.3$, so $N=103$. (b) $(\frac12-0.2)^2=0.09$, $N\ge\ln100/0.18\approx25.6$, so $N=26$. These are conservative upper bounds; with the exact binomial tail in Chapter 10 of this booklet you will see that the $N$ actually needed is much smaller.
+\end{solution}
+
+\begin{exercise}
+(Fitting a power law) Three models with $N=10^7,10^8,10^9$ have losses $3.0,2.5,2.1$. Fit in base-10 log space with \eqref{eq:mp-09-ols}, find $\hat\alpha$, and extrapolate the line to the loss at $N=10^{10}$.
+\end{exercise}
+\begin{solution}
+$u=(7,8,9)$, $v=(\log_{10}3.0,\log_{10}2.5,\log_{10}2.1)\approx(0.4771,0.3979,0.3222)$, $\bar u=8$, $\bar v\approx0.3991$.
+\[
+\hat w_1=\frac{(-1)(0.0780)+0\cdot(-0.0012)+(1)(-0.0769)}{2}\approx-0.0775,
+\]
+so $\hat\alpha\approx0.0775$; $\hat w_0=\bar v-\hat w_1\cdot8\approx1.0187$. Extrapolating: $v(10)\approx1.0187-0.7745=0.2442$, $L\approx10^{0.2442}\approx1.75$. Caution: if there is an irreducible term $E$, the true curve flattens and the straight-line extrapolation is optimistic.
+\end{solution}
+
+\begin{exercise}
+(Pearson and Spearman) $x=(1,2,3,4,5)$, $y=(1,2,4,8,100)$. Compute the Pearson and Spearman correlations and explain the difference.
+\end{exercise}
+\begin{solution}
+The ranks agree perfectly, so Spearman $\rho=1$. Pearson: $\bar x=3$, $\bar y=23$, $\sum(x-\bar x)(y-\bar y)=(-2)(-22)+(-1)(-21)+0+(1)(-15)+(2)(77)=44+21-15+154=204$; $\sum(x-\bar x)^2=10$; $\sum(y-\bar y)^2=484+441+361+225+5929=7440$; $r=204/\sqrt{74400}\approx0.748$. The relationship is perfectly monotone but not linear, and it is dominated by one extreme value, so Pearson is below 1.
+\end{solution}
+
+\begin{exercise}
+(Bootstrap samples) Resample $n=10$ questions once with replacement. What is the probability that a given question is never drawn? On average, what fraction of the distinct questions appears in the bootstrap sample? Compare with the limit as $n\to\infty$.
+\end{exercise}
+\begin{solution}
+$(1-1/10)^{10}=0.9^{10}\approx0.349$; by linearity of expectation, the average fraction of distinct questions that appear is $1-0.349\approx0.651$. The limits are $e^{-1}\approx0.368$ and $1-e^{-1}\approx0.632$; $n=10$ is already close.
+\end{solution}

@@ -1,0 +1,530 @@
+\chapter{概率论基础}
+\label{mp:07}
+
+\begin{intuition}
+把一句话的开头“我今天早上喝了一杯”交给手机输入法，它会在候选栏里给出“咖啡”“牛奶”“水”。输入法并不“确定”你要打哪个词，它心里装的是一张\textbf{概率表}：“咖啡”大概 40\%，“牛奶”25\%，“水”15\%……语言模型的全部工作，就是为“下一个词”给出这样一张表；训练它、评价它、从它那里采样生成文字，用到的都是本章的工具。
+
+本章从高中学过的“掷骰子、抽扑克”出发，一步步走到笔记进阶部分真正用到的内容：条件概率与链式法则（语言模型的骨架）、独立与条件独立（朴素贝叶斯和 HMM 的假设）、贝叶斯公式、几种常见分布、期望与方差（初始化和 $\sqrt{d_k}$ 缩放的依据）、大数定律与中心极限定理（评测的误差条），以及 Beta/Dirichlet 先验（平滑）和带温度的采样（文本生成）。
+\end{intuition}
+
+\section*{在笔记中的用处}
+
+下表是按关键词检索主书入门部分与进阶部分后整理的（“第 $N$ 章进阶”指主书第 $N$ 章末尾的进阶部分）。
+
+\begin{center}
+\small
+\begin{tabular}{p{0.30\textwidth}p{0.20\textwidth}p{0.40\textwidth}}
+\toprule
+本章内容 & 入门部分 & 进阶部分\\
+\midrule
+条件概率、链式法则 & 第 1、3 章 & 第 3、7、11 章进阶（$n$-gram、HMM、自回归分解）\\
+独立与条件独立 & 第 4、7 章 & 第 4、7、10、20 章进阶（朴素贝叶斯、HMM、$\sqrt{d_k}$、BIM）\\
+贝叶斯公式 & 第 1、4 章 & 第 4、20、23 章进阶\\
+伯努利、二项分布 & — & 第 4、12、18、21 章进阶\\
+类别分布、多项分布 & 第 9 章（采样） & 第 4、6、9、16 章进阶\\
+几何分布 & — & 第 20 章进阶（HNSW 的层数）\\
+均匀分布、高斯分布 & — & 第 5 章进阶（初始化），第 12、18 章进阶（正态近似）\\
+期望及其线性 & 第 1 章 & 第 13、16、23 章进阶（无偏估计、REINFORCE）\\
+方差、协方差、和的方差 & 第 10、16 章 & 第 5、9、10、12、16 章进阶\\
+大数定律、中心极限定理、Hoeffding & — & 第 12、13、18、21 章进阶\\
+Beta / Dirichlet 先验 & 第 3、4 章（加一平滑） & 第 3、4 章进阶（平滑 = Dirichlet 先验）\\
+带温度的采样 & 第 9、24 章 & 第 9、13 章进阶\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+主书第 1 章已经用一页的篇幅介绍过条件概率、链式法则、贝叶斯公式和期望；本章把它们讲完整，并补上进阶部分需要的其余内容。
+
+\section{样本空间、事件与概率的基本规则}
+
+\paragraph{样本空间与事件} 做一次随机试验，所有可能结果组成的集合叫\textbf{样本空间}（sample space），记作 $\Omega$。掷一个骰子，$\Omega=\{1,2,3,4,5,6\}$；从语料中随机抽一个词，$\Omega$ 就是词表。$\Omega$ 的一个子集叫\textbf{事件}（event），例如“掷出偶数” $A=\{2,4,6\}$。
+
+\paragraph{概率的三条规则} 概率 $P$ 给每个事件一个数，满足：
+\begin{enumerate}
+  \item 非负：$P(A)\ge0$；
+  \item 归一：$P(\Omega)=1$；
+  \item 可加：若 $A$ 与 $B$ 互斥（$A\cap B=\varnothing$），则 $P(A\cup B)=P(A)+P(B)$。
+\end{enumerate}
+其余规则都可以从这三条推出来：
+\begin{itemize}
+  \item 对立事件：$P(\bar A)=1-P(A)$（因为 $A$ 与 $\bar A$ 互斥，且并起来是 $\Omega$）。
+  \item 容斥原理：$P(A\cup B)=P(A)+P(B)-P(A\cap B)$（$A\cap B$ 被加了两次，要减掉一次）。
+  \item 若所有结果等可能，则 $P(A)=|A|/|\Omega|$——这就是高中的“古典概型”。
+\end{itemize}
+
+\begin{example}
+玩具语料“the cat sat on the mat”共 6 个词（词例，token）。随机抽一个位置，抽到 the 的概率是 $2/6=1/3$；抽到 the 或 cat 的概率是 $2/6+1/6=1/2$（两者互斥）。抽到“以 t 开头的词或三个字母的词”：以 t 开头的有 the、the 两个位置，三个字母的有 the、cat、sat、the、mat 五个位置（on 只有两个字母），交集 2 个，所以概率是 $(2+5-2)/6=5/6$。
+\end{example}
+
+\paragraph{联合概率与边缘概率} $P(A\cap B)$ 常写作 $P(A,B)$，叫\textbf{联合概率}（joint probability）。如果 $B_1,\dots,B_k$ 把 $\Omega$ 分成互不重叠的几块，那么
+\begin{equation}
+P(A)=\sum_{i=1}^kP(A,B_i),
+\label{eq:mp-07-marginal}
+\end{equation}
+这叫\textbf{边缘化}（marginalization）：把不关心的变量“加掉”。主书第 13 章进阶里“对推理路径求和得到答案的概率”就是这一步。
+
+\section{条件概率与链式法则}
+
+\paragraph{条件概率} 已知 $B$ 发生了，$A$ 发生的概率是
+\begin{equation}
+P(A\mid B)=\frac{P(A,B)}{P(B)}\qquad(P(B)>0).
+\label{eq:mp-07-cond}
+\end{equation}
+直觉：知道了 $B$，世界就缩小成 $B$ 这一块；在这块里 $A$ 占多大比例，就是条件概率。
+
+\begin{example}
+100 封邮件中有 30 封垃圾邮件；含有单词 winner 的邮件有 15 封，其中 12 封是垃圾邮件。于是
+$P(\text{winner}\mid\text{垃圾})=12/30=0.4$，而 $P(\text{垃圾}\mid\text{winner})=12/15=0.8$。
+两个条件概率方向相反，数值完全不同——混淆二者是最常见的概率错误。
+\end{example}
+
+\paragraph{乘法公式与链式法则} 把 \eqref{eq:mp-07-cond} 两边乘以 $P(B)$ 得 $P(A,B)=P(B)\,P(A\mid B)$。反复使用，就得到\textbf{概率的链式法则}（chain rule of probability）：
+\begin{equation}
+P(x_1,x_2,\dots,x_n)=P(x_1)\,P(x_2\mid x_1)\,P(x_3\mid x_1,x_2)\cdots P(x_n\mid x_1,\dots,x_{n-1})=\prod_{t=1}^nP(x_t\mid x_{<t}).
+\label{eq:mp-07-chain}
+\end{equation}
+这个等式\textbf{没有任何近似}。它把“整句话的概率”拆成“逐词预测下一个词”的乘积，这正是 GPT 类模型的数学骨架（主书第 3 章、第 11 章进阶）。
+
+\begin{example}
+设 $P(\text{the})=0.05$，$P(\text{cat}\mid\text{the})=0.01$，$P(\text{sat}\mid\text{the cat})=0.2$。则
+$P(\text{the cat sat})=0.05\times0.01\times0.2=10^{-4}$。
+句子越长，乘积越小，所以实际计算总是取对数，把乘积变成求和。
+\end{example}
+
+\paragraph{全概率公式} 把 \eqref{eq:mp-07-marginal} 里的每一项用乘法公式展开：
+\begin{equation}
+P(A)=\sum_iP(B_i)\,P(A\mid B_i).
+\label{eq:mp-07-total}
+\end{equation}
+它是贝叶斯公式分母的来源。
+
+\section{独立与条件独立}
+
+\paragraph{独立} 若 $P(A,B)=P(A)P(B)$，称 $A$ 与 $B$ \textbf{独立}（independent）。等价地（当 $P(B)>0$）$P(A\mid B)=P(A)$：知道 $B$ 对判断 $A$ 毫无帮助。两次掷硬币是独立的；而“前一个词是 New”和“后一个词是 York”显然不独立。
+
+\paragraph{条件独立} 若 $P(A,B\mid C)=P(A\mid C)\,P(B\mid C)$，称 $A$ 与 $B$ 在给定 $C$ 时\textbf{条件独立}（conditionally independent）。它和独立是两回事，谁也推不出谁。
+
+\begin{example}
+一篇影评里同时出现“精彩”和“推荐”，这两个词显然相关（不独立）：好评里它们都常见，差评里都少见。但如果\emph{已经知道}这是一篇好评，再看到“精彩”，对“推荐”是否出现几乎没有额外信息——在给定类别时，它们近似条件独立。两个词的相关性全部“通过”类别传递。
+\end{example}
+
+\paragraph{两个重要模型的假设}
+\begin{itemize}
+  \item \textbf{朴素贝叶斯}（主书第 4 章）：给定类别 $c$，文档中的词彼此条件独立，
+  $P(w_1,\dots,w_L\mid c)=\prod_{i}P(w_i\mid c)$。
+  \item \textbf{隐马尔可夫模型}（HMM，主书第 7 章）：链式法则 \eqref{eq:mp-07-chain} 精确成立，HMM 再加两条条件独立假设——马尔可夫假设 $P(s_t\mid s_{<t},o_{<t})=P(s_t\mid s_{t-1})$ 和输出独立假设 $P(o_t\mid s_{\le t},o_{<t})=P(o_t\mid s_t)$，于是
+  $P(s_{1:n},o_{1:n})=\prod_tP(s_t\mid s_{t-1})P(o_t\mid s_t)$。
+\end{itemize}
+这些假设“不真实”，但让参数数量从天文数字降到可数的范围，并让动态规划成为可能。
+
+\section{贝叶斯公式}
+
+由乘法公式 $P(A,B)=P(A)P(B\mid A)=P(B)P(A\mid B)$，立刻得到\textbf{贝叶斯公式}（Bayes' rule）：
+\begin{equation}
+P(A\mid B)=\frac{P(B\mid A)\,P(A)}{P(B)}=\frac{P(B\mid A)\,P(A)}{\sum_{A'}P(B\mid A')\,P(A')}.
+\label{eq:mp-07-bayes}
+\end{equation}
+在分类问题中，$A$ 是类别 $c$，$B$ 是观察到的文档 $d$：
+\[
+\underbrace{P(c\mid d)}_{\text{后验}}\ \propto\ \underbrace{P(d\mid c)}_{\text{似然}}\ \underbrace{P(c)}_{\text{先验}} .
+\]
+“$\propto$”读作“正比于”：分母 $P(d)$ 与 $c$ 无关，比较不同类别时可以省略。
+
+\begin{example}
+1\% 的邮件是钓鱼邮件。检测器能抓住 95\% 的钓鱼邮件，但也会把 5\% 的正常邮件误报。一封邮件被报警，它真是钓鱼邮件的概率？
+\[
+P(\text{钓鱼}\mid\text{报警})=\frac{0.01\times0.95}{0.01\times0.95+0.99\times0.05}=\frac{0.0095}{0.059}\approx0.161 .
+\]
+只有约 16\%！因为正常邮件基数太大，误报的绝对数量（0.0495）远多于真报（0.0095）。忽视先验叫“基率谬误”。
+\end{example}
+
+\paragraph{对数几率形式} 两类问题中，把两个后验相除，分母消掉：
+\[
+\log\frac{P(c_1\mid d)}{P(c_2\mid d)}=\log\frac{P(c_1)}{P(c_2)}+\log\frac{P(d\mid c_1)}{P(d\mid c_2)} .
+\]
+“后验对数几率 = 先验对数几率 + 证据”。在朴素贝叶斯里，证据又是每个词贡献之和，所以朴素贝叶斯其实是一个线性分类器（主书第 4 章进阶）。
+
+\section{随机变量与离散分布}
+
+\paragraph{随机变量} \textbf{随机变量}（random variable）是“把试验结果变成数”的规则，用大写字母 $X$ 表示，它取的具体值用小写 $x$。离散随机变量由\textbf{概率质量函数}（probability mass function，pmf）$p(x)=P(X=x)$ 描述，满足 $p(x)\ge0$、$\sum_xp(x)=1$。记号 $X\sim p$ 读作“$X$ 服从分布 $p$”。
+
+下面五种离散分布在笔记里反复出现。
+
+\paragraph{1. 伯努利分布} $X\in\{0,1\}$，$P(X=1)=p$，记作 $X\sim\mathrm{Bernoulli}(p)$。可以写成一行：$p(x)=p^x(1-p)^{1-x}$。例子：系统答对一道题（$X=1$）或答错（$X=0$）。
+
+\paragraph{2. 类别分布} $X\in\{1,\dots,K\}$，$P(X=k)=\theta_k$，$\sum_k\theta_k=1$，记作 $\mathrm{Categorical}(\bm\theta)$。它是伯努利分布的多类版本。\textbf{语言模型每一步输出的 softmax 分布就是一个类别分布}，$K$ 是词表大小。
+
+\paragraph{3. 二项分布} 独立做 $n$ 次成功率为 $p$ 的伯努利试验，成功次数 $X$ 服从二项分布 $\mathrm{Binomial}(n,p)$：
+\begin{equation}
+P(X=k)=\binom nk p^k(1-p)^{n-k},\qquad k=0,1,\dots,n .
+\label{eq:mp-07-binom}
+\end{equation}
+$\binom nk$ 是“$n$ 次中选哪 $k$ 次成功”的方法数，$p^k(1-p)^{n-k}$ 是其中一种具体顺序的概率。
+
+\begin{example}
+系统真实准确率 $0.8$，测 10 道题恰好答对 8 道的概率：$\binom{10}{8}0.8^8\,0.2^2=45\times0.16777\times0.04\approx0.302$。也就是说，即便真实准确率是 80\%，测出“80\%”的机会也只有三成左右——小测试集上的分数波动很大。
+\end{example}
+
+\paragraph{4. 几何分布} 反复做成功率为 $p$ 的独立试验，直到第一次成功，所用次数 $X$ 服从几何分布：
+\[
+P(X=k)=(1-p)^{k-1}p,\qquad k=1,2,\dots;\qquad P(X>k)=(1-p)^k .
+\]
+（前 $k-1$ 次都失败、第 $k$ 次成功。）后面会算出它的平均值是 $1/p$。主书第 20 章进阶的 HNSW 给每个点随机分配“最高层”，层数就服从几何型分布：每往上一层，留下来的点按固定比例 $c<1$ 减少，所以第 $\ell$ 层大约有 $Nc^\ell$ 个点，总层数约为 $\log_{1/c}N$。
+
+\paragraph{5. 多项分布} 类别分布独立抽 $L$ 次，各类别出现次数 $\bm x=(x_1,\dots,x_K)$（$\sum_kx_k=L$）服从多项分布：
+\begin{equation}
+P(\bm x)=\frac{L!}{x_1!\cdots x_K!}\prod_{k=1}^K\theta_k^{x_k}.
+\label{eq:mp-07-multinomial}
+\end{equation}
+它是二项分布的多类版本，也正是多项式朴素贝叶斯里“词袋”文档的概率（主书第 4 章进阶）。
+
+\begin{example}
+某类别下三个词的概率为 good $0.5$、bad $0.3$、film $0.2$。一篇 5 个词的文档含 good 2 次、bad 1 次、film 2 次的概率：
+$\frac{5!}{2!\,1!\,2!}\times0.5^2\times0.3\times0.2^2=30\times0.25\times0.3\times0.04=0.09$。
+\end{example}
+
+\section{连续分布与概率密度}
+
+身高、权重初始值这类量可以取连续的值，此时“恰好等于某个数”的概率是 0，要改用\textbf{概率密度函数}（probability density function，pdf）$f(x)$：
+\[
+P(a\le X\le b)=\int_a^bf(x)\,dx,\qquad f(x)\ge0,\qquad\int_{-\infty}^{\infty}f(x)\,dx=1 .
+\]
+密度本身不是概率（它可以大于 1），密度曲线下的\textbf{面积}才是概率。把离散公式里的 $\sum$ 换成 $\int$、$p(x)$ 换成 $f(x)\,dx$，几乎所有结论都照搬。
+
+\paragraph{均匀分布} $X\sim U[a,b]$：$f(x)=\frac1{b-a}$（$a\le x\le b$），其余为 0。“在区间里随便挑一个数”。计算机里的随机数发生器 \texttt{rand()} 给出的就是 $U[0,1]$。
+
+\paragraph{高斯（正态）分布} $X\sim\mathcal N(\mu,\sigma^2)$：
+\begin{equation}
+f(x)=\frac{1}{\sigma\sqrt{2\pi}}\exp\!\Big(-\frac{(x-\mu)^2}{2\sigma^2}\Big).
+\label{eq:mp-07-gauss}
+\end{equation}
+$\mu$ 是中心，$\sigma$ 控制宽度。$\mathcal N(0,1)$ 叫\textbf{标准正态分布}，常用 $Z$ 表示。任何正态变量都可以\textbf{标准化}：$Z=(X-\mu)/\sigma\sim\mathcal N(0,1)$。几个要记住的数：
+\[
+P(|Z|\le1)\approx0.683,\quad P(|Z|\le1.96)\approx0.95,\quad P(|Z|\le2)\approx0.954,\quad P(|Z|\le3)\approx0.997 .
+\]
+
+\begin{center}
+\begin{tikzpicture}[x=1.1cm,y=4cm]
+  \fill[blue!12] (-1.96,0) -- plot[domain=-1.96:1.96,samples=60,smooth] (\x,{exp(-((\x)^2)/2)/sqrt(2*pi)}) -- (1.96,0) -- cycle;
+  \draw[->] (-3.6,0) -- (3.8,0) node[right] {$z$};
+  \draw[thick,blue!60!black] plot[domain=-3.4:3.4,samples=80,smooth] (\x,{exp(-((\x)^2)/2)/sqrt(2*pi)});
+  \foreach \t in {-3,-2,-1,0,1,2,3} \draw (\t,0) -- (\t,-0.02) node[below] {\small $\t$};
+  \node at (0,0.17) {\small 面积 $0.95$};
+  \draw[dashed] (-1.96,0) -- (-1.96,0.16); \draw[dashed] (1.96,0) -- (1.96,0.16);
+  \node[above] at (1.96,0.16) {\small $1.96$};
+\end{tikzpicture}
+\end{center}
+
+为什么正态分布无处不在？答案是后面的中心极限定理：许多独立小因素之和，近似服从正态分布。
+
+\section{期望及其线性}
+
+\paragraph{定义} 随机变量的\textbf{期望}（expectation）是“按概率加权的平均值”：
+\[
+\mathbb E[X]=\sum_xx\,p(x)\quad\text{（离散）},\qquad \mathbb E[X]=\int x\,f(x)\,dx\quad\text{（连续）}.
+\]
+函数的期望同理：$\mathbb E[g(X)]=\sum_xg(x)p(x)$。当需要强调“$X$ 按分布 $p$ 抽取”时写作 $\mathbb E_{x\sim p}[g(x)]$ 或 $\mathbb E_p[g]$。
+
+\begin{example}
+骰子：$\mathbb E[X]=(1+2+\cdots+6)/6=3.5$。伯努利：$\mathbb E[X]=1\cdot p+0\cdot(1-p)=p$。指示变量 $\mathbb 1[A]$（$A$ 发生取 1，否则取 0）：$\mathbb E\,\mathbb 1[A]=P(A)$——\textbf{概率就是指示变量的期望}。
+\end{example}
+
+\paragraph{期望的线性} 对任意随机变量 $X,Y$ 和常数 $a,b$：
+\begin{equation}
+\mathbb E[aX+bY]=a\,\mathbb E[X]+b\,\mathbb E[Y].
+\label{eq:mp-07-linear}
+\end{equation}
+证明（离散情形）：$\mathbb E[aX+bY]=\sum_{x,y}(ax+by)p(x,y)=a\sum_xx\sum_yp(x,y)+b\sum_yy\sum_xp(x,y)=a\,\mathbb E X+b\,\mathbb E Y$，中间用了边缘化 \eqref{eq:mp-07-marginal}。\textbf{注意：这里完全不需要 $X,Y$ 独立。}
+
+\begin{example}
+把一句 $n$ 个词的句子随机打乱，平均有几个词留在原位？令 $X_i=\mathbb 1[\text{第 }i\text{ 个词留在原位}]$，$P(X_i=1)=1/n$。这些 $X_i$ 彼此不独立，但线性性照样成立：$\mathbb E\big[\sum_iX_i\big]=n\cdot\frac1n=1$。无论句子多长，平均恰好 1 个。
+\end{example}
+
+\paragraph{独立变量乘积的期望} 若 $X,Y$ 独立，则 $\mathbb E[XY]=\mathbb E[X]\,\mathbb E[Y]$（因为 $p(x,y)=p(x)p(y)$，双重求和可以拆开）。不独立时一般不成立。
+
+\paragraph{无偏估计与蒙特卡洛} 想知道 $\mathbb E_p[g]$ 却算不出求和时，就从 $p$ 中抽 $N$ 个样本，用平均值 $\frac1N\sum_ig(x_i)$ 去估计，这叫\textbf{蒙特卡洛估计}。由线性性，它的期望恰好等于 $\mathbb E_p[g]$，称为\textbf{无偏}（unbiased）。
+
+\paragraph{NLP 联系} 主书第 16 章进阶的 REINFORCE 用 $R\,\nabla\log\pi(y)$（$y\sim\pi$）作为梯度的无偏估计；减去一个与样本无关的基线 $b$ 不改变期望，因为
+$\mathbb E_{y\sim\pi}[b\,\nabla\log\pi(y)]=b\sum_y\pi(y)\frac{\nabla\pi(y)}{\pi(y)}=b\,\nabla\sum_y\pi(y)=b\,\nabla1=0$。
+第 13 章进阶的自洽性（self-consistency）用投票频率 $\frac1N\sum_i\mathbb 1[y_i=y]$ 无偏地估计答案的概率 $p(y\mid x)$。
+
+\section{方差、协方差与和的方差}
+
+\paragraph{方差} 期望说明“中心在哪”，\textbf{方差}（variance）说明“散得多开”：
+\begin{equation}
+\operatorname{Var}(X)=\mathbb E\big[(X-\mathbb E X)^2\big]=\mathbb E[X^2]-(\mathbb E X)^2 .
+\label{eq:mp-07-var}
+\end{equation}
+第二个等号：展开平方，$\mathbb E[X^2-2X\mu+\mu^2]=\mathbb E[X^2]-2\mu^2+\mu^2$（$\mu=\mathbb E X$）。方差的平方根 $\sigma=\sqrt{\operatorname{Var}X}$ 叫\textbf{标准差}，与 $X$ 同单位。常用性质：$\operatorname{Var}(aX+b)=a^2\operatorname{Var}(X)$——平移不改变散布，放大 $a$ 倍则方差放大 $a^2$ 倍。
+
+\begin{example}
+骰子：$\mathbb E[X^2]=(1+4+9+16+25+36)/6=91/6$，$\operatorname{Var}=91/6-3.5^2=35/12\approx2.917$。
+伯努利：$\mathbb E[X^2]=p$（因为 $0^2=0,1^2=1$），$\operatorname{Var}=p-p^2=p(1-p)$，在 $p=0.5$ 时最大。
+均匀分布 $U[-a,a]$：均值 0，$\operatorname{Var}=\int_{-a}^{a}\frac{x^2}{2a}dx=\frac{1}{2a}\cdot\frac{2a^3}{3}=\frac{a^2}{3}$。
+正态分布 $\mathcal N(\mu,\sigma^2)$：均值 $\mu$，方差 $\sigma^2$（名字里的参数就是这两个量）。
+几何分布：均值 $1/p$，方差 $(1-p)/p^2$。
+\end{example}
+
+\paragraph{协方差与相关系数} 两个变量“是否一起变大变小”用\textbf{协方差}（covariance）衡量：
+\[
+\operatorname{Cov}(X,Y)=\mathbb E\big[(X-\mathbb EX)(Y-\mathbb EY)\big]=\mathbb E[XY]-\mathbb E[X]\,\mathbb E[Y].
+\]
+正值表示同向变化，负值表示反向。独立 $\Rightarrow$ 协方差为 0（反之不成立）。把协方差除以两个标准差得到\textbf{相关系数} $\rho\in[-1,1]$。$\operatorname{Var}(X)=\operatorname{Cov}(X,X)$。对随机向量 $\bm g$，把所有 $\operatorname{Cov}(g_i,g_j)$ 排成矩阵叫\textbf{协方差矩阵}，它的对角线之和（迹）就是各分量方差之和，第 16 章进阶用它衡量梯度估计的“总方差”。
+
+\paragraph{和的方差} 这是进阶部分用得最多的一条：
+\begin{equation}
+\operatorname{Var}(X+Y)=\operatorname{Var}(X)+\operatorname{Var}(Y)+2\operatorname{Cov}(X,Y).
+\label{eq:mp-07-varsum}
+\end{equation}
+（展开 $\mathbb E[((X-\mathbb EX)+(Y-\mathbb EY))^2]$ 即得。）推广到 $n$ 个变量：$\operatorname{Var}(\sum_iX_i)=\sum_i\operatorname{Var}(X_i)+2\sum_{i<j}\operatorname{Cov}(X_i,X_j)$。\textbf{若两两独立（或只要不相关），方差直接相加。}
+
+\begin{keyidea}
+$n$ 个独立同分布（i.i.d.，independent and identically distributed）变量的平均值 $\bar X=\frac1n\sum_iX_i$ 满足
+\[
+\mathbb E[\bar X]=\mu,\qquad\operatorname{Var}(\bar X)=\frac{1}{n^2}\cdot n\sigma^2=\frac{\sigma^2}{n},\qquad\text{标准差}=\frac{\sigma}{\sqrt n}.
+\]
+平均能降低噪声，但只按 $1/\sqrt n$ 的速度：样本量翻 4 倍，误差才减半。
+\end{keyidea}
+
+\paragraph{NLP 联系：三个“方差算账”}
+\begin{enumerate}
+  \item \textbf{注意力为什么除以 $\sqrt{d_k}$}（主书第 10 章进阶）：$\bm q,\bm k$ 各分量独立、均值 0、方差 1，则每项 $q_ik_i$ 均值 0、方差 $\mathbb E[q_i^2]\mathbb E[k_i^2]=1$；$d_k$ 项独立，方差相加得 $\operatorname{Var}(\bm q\cdot\bm k)=d_k$。除以 $\sqrt{d_k}$ 后方差回到 1。
+  \item \textbf{权重初始化}（主书第 5 章进阶）：$z=\sum_{i=1}^{n_{\text{in}}}W_ix_i$，同理 $\operatorname{Var}(z)=n_{\text{in}}\operatorname{Var}(W)\operatorname{Var}(x)$。要让方差逐层不变，需 $\operatorname{Var}(W)\approx1/n_{\text{in}}$；Glorot 取 $2/(n_{\text{in}}+n_{\text{out}})$，用 $U[-a,a]$ 实现时由 $a^2/3=\operatorname{Var}(W)$ 解出 $a$。
+  \item \textbf{准确率的误差条}（主书第 12 章进阶）：$n$ 道题的准确率 $\hat p$ 是 $n$ 个伯努利变量的平均，$\operatorname{Var}(\hat p)=p(1-p)/n$。两个系统在同一批题上比较时，差值的方差是 $\frac1n(\sigma_A^2+\sigma_B^2-2\operatorname{Cov})$，正的协方差让配对比较更灵敏。
+\end{enumerate}
+
+\begin{example}
+$n=500$ 道题，A 的准确率 $0.8$（$\sigma_A^2=0.16$），B 的 $0.75$（$\sigma_B^2=0.1875$），二者在同一题上答对的协方差 $0.12$（即两者都答对的比例为 $0.12+0.8\times0.75=0.72$）。
+配对：$\operatorname{Var}(\bar d)=(0.16+0.1875-0.24)/500=0.000215$，标准误 $\approx0.0147$；
+若误当成独立：$(0.16+0.1875)/500=0.000695$，标准误 $\approx0.0264$。差距 5 个点，配对时约是 3.4 个标准误，非配对时不到 2 个。
+\end{example}
+
+\section{大数定律与中心极限定理}
+
+\paragraph{切比雪夫不等式} 先证一个简单而有力的工具。对非负变量 $Y$ 和 $t>0$，有\textbf{马尔可夫不等式} $P(Y\ge t)\le\mathbb E[Y]/t$（因为 $Y\ge t\cdot\mathbb 1[Y\ge t]$，两边取期望）。令 $Y=(X-\mu)^2$、$t=\varepsilon^2$，得\textbf{切比雪夫不等式}：
+\[
+P(|X-\mu|\ge\varepsilon)\le\frac{\operatorname{Var}(X)}{\varepsilon^2}.
+\]
+
+\paragraph{大数定律} 对 i.i.d.\ 变量的平均值 $\bar X_n$，用切比雪夫不等式和 $\operatorname{Var}(\bar X_n)=\sigma^2/n$：
+\[
+P(|\bar X_n-\mu|\ge\varepsilon)\le\frac{\sigma^2}{n\varepsilon^2}\ \xrightarrow{\ n\to\infty\ }\ 0 .
+\]
+这就是（弱）\textbf{大数定律}（law of large numbers）：样本越多，平均值越可靠地贴近期望。它是“用频率估计概率”“用蒙特卡洛平均估计期望”的理论依据，也是 $n$-gram 计数、自洽性投票能够工作的原因。
+
+\paragraph{Hoeffding 不等式（定量版本）} 如果每个 $X_i$ 都落在区间 $[a,b]$ 内且彼此独立，那么偏差的概率随 $n$ \textbf{指数}下降：
+\[
+P\big(\bar X_n-\mu\ge t\big)\le\exp\!\Big(-\frac{2nt^2}{(b-a)^2}\Big),\qquad P\big(\bar X_n-\mu\le -t\big)\le\exp\!\Big(-\frac{2nt^2}{(b-a)^2}\Big).
+\]
+（这里只陈述，不证明。）主书第 13 章进阶用它说明“多数投票出错的概率随样本数指数下降”，第 21 章进阶用它分析随机平滑防御。
+
+\paragraph{中心极限定理} 大数定律说 $\bar X_n$ 会靠近 $\mu$；\textbf{中心极限定理}（central limit theorem，CLT）进一步说出它在 $\mu$ 附近\emph{怎样}分布：只要 $\sigma^2$ 有限，$n$ 较大时
+\[
+\bar X_n\ \approx\ \mathcal N\Big(\mu,\ \frac{\sigma^2}{n}\Big),\qquad\text{即}\qquad \frac{\bar X_n-\mu}{\sigma/\sqrt n}\ \approx\ \mathcal N(0,1),
+\]
+\emph{不管} $X_i$ 本身是什么分布（伯努利、骰子都行）。直觉：许多独立小扰动相加，正负相互抵消，剩下的形状总是钟形。于是 $\bar X_n\pm1.96\,\sigma/\sqrt n$ 约有 95\% 的机会盖住 $\mu$——这就是主书第 12、18 章进阶里置信区间和正态近似检验的来源。
+
+\paragraph{用模拟看一看} 下面的程序：(1) 跟踪一个真实准确率为 $0.8$ 的系统，看累计准确率如何收敛（大数定律）；(2) 生成 20000 份各含 1000 道题的测试集，看准确率的分布（中心极限定理）；(3) 预告下一节的温度采样。
+
+\begin{lstlisting}
+import numpy as np
+rng = np.random.default_rng(0)
+
+# Law of large numbers: running accuracy of a system whose true accuracy is 0.8
+x = rng.random(100000) < 0.8
+for n in [10, 100, 1000, 100000]:
+    print("n = %6d   accuracy so far = %.4f" % (n, x[:n].mean()))
+
+# Central limit theorem: 20000 test sets, each with n = 1000 Bernoulli(0.8) items
+means = (rng.random((20000, 1000)) < 0.8).mean(axis=1)
+se = np.sqrt(0.8 * 0.2 / 1000)
+print("mean of means %.4f, sd %.4f, theory %.4f" % (means.mean(), means.std(), se))
+print("fraction within 1.96 SE: %.3f" % (np.abs(means - 0.8) < 1.96 * se).mean())
+
+# Sampling from a categorical with temperature
+p = np.array([0.6, 0.3, 0.1])
+for tau in [0.5, 1.0, 2.0]:
+    q = p ** (1 / tau)
+    q = q / q.sum()
+    freq = np.bincount(rng.choice(3, size=100000, p=q), minlength=3) / 100000
+    print("tau = %.1f  q =" % tau, np.round(q, 4), " sampled =", freq)
+\end{lstlisting}
+输出：
+\begin{lstlisting}[numbers=none]
+n =     10   accuracy so far = 0.7000
+n =    100   accuracy so far = 0.7300
+n =   1000   accuracy so far = 0.7880
+n = 100000   accuracy so far = 0.8018
+mean of means 0.8001, sd 0.0127, theory 0.0126
+fraction within 1.96 SE: 0.946
+tau = 0.5  q = [0.7826 0.1957 0.0217]  sampled = [0.78436 0.19391 0.02173]
+tau = 1.0  q = [0.6 0.3 0.1]  sampled = [0.601   0.29885 0.10015]
+tau = 2.0  q = [0.4727 0.3343 0.193 ]  sampled = [0.47242 0.3349  0.19268]
+\end{lstlisting}
+前 10 题只答对 7 道，看起来像 70\% 的系统；10 万题后已非常接近 0.8。1000 题测试集的准确率标准差 0.0127，与公式 $\sqrt{0.8\times0.2/1000}\approx0.0126$ 吻合，且约 95\% 落在 $\pm1.96$ 个标准误之内。
+
+\section{Beta 与 Dirichlet：把“先验”看成伪计数}
+
+\paragraph{问题} 一个词在 100 个词的训练语料里出现了 0 次，它的概率真的是 0 吗？最大似然估计（频率）说是 0，但常识说“只是还没见过”。贝叶斯的办法是：把未知的概率 $\theta$ 本身当成随机变量，先给它一个\textbf{先验分布}（prior），看到数据后用贝叶斯公式更新成\textbf{后验分布}（posterior）。
+
+\paragraph{Beta 分布} 对一个介于 0 和 1 之间的概率 $\theta$（比如硬币正面的概率），最方便的先验是
+\[
+\mathrm{Beta}(\theta;a,b)\ \propto\ \theta^{a-1}(1-\theta)^{b-1},\qquad a,b>0 .
+\]
+（$\propto$ 省去的是让总面积为 1 的常数。）$a=b=1$ 时它是 $U[0,1]$，“毫无偏好”；$a,b$ 越大，越集中在 $\frac{a}{a+b}$ 附近。
+
+\paragraph{共轭：后验还是 Beta} 观察到 $n$ 次中 $k$ 次正面，似然是 $\theta^k(1-\theta)^{n-k}$。后验 $\propto$ 似然 $\times$ 先验：
+\[
+\theta^k(1-\theta)^{n-k}\cdot\theta^{a-1}(1-\theta)^{b-1}=\theta^{k+a-1}(1-\theta)^{n-k+b-1}\ \Longrightarrow\ \mathrm{Beta}(a+k,\ b+n-k).
+\]
+先验和后验属于同一族，这叫\textbf{共轭}（conjugate）。更新规则简单得惊人：\textbf{$a$ 加上正面次数，$b$ 加上反面次数}。所以 $a,b$ 可以理解为“看数据之前就假装已经见过的正面、反面次数”——\textbf{伪计数}（pseudo-count）。两种常用的点估计：
+\[
+\text{后验均值}=\frac{k+a}{n+a+b},\qquad\text{后验众数（MAP）}=\frac{k+a-1}{n+a+b-2}.
+\]
+（众数：对 $\log$ 后验 $(k+a-1)\log\theta+(n-k+b-1)\log(1-\theta)$ 求导并令其为 0 即得。）
+
+\begin{example}
+先验 $\mathrm{Beta}(1,1)$，词在 10 次中出现 0 次：后验 $\mathrm{Beta}(1,11)$，后验均值 $1/12\approx0.083$，而不是 0。这就是拉普拉斯“继承法则” $\frac{k+1}{n+2}$。
+\end{example}
+
+\paragraph{Dirichlet 分布} 把 Beta 推广到 $K$ 个类别：对概率向量 $\bm\theta=(\theta_1,\dots,\theta_K)$，
+\[
+\mathrm{Dir}(\bm\theta;\alpha_1,\dots,\alpha_K)\ \propto\ \prod_{k=1}^K\theta_k^{\alpha_k-1}.
+\]
+它与类别/多项分布共轭：观察到计数 $c_1,\dots,c_K$（总数 $N$）后，后验是 $\mathrm{Dir}(c_k+\alpha_k)$。取对称先验 $\alpha_k=\alpha$：
+\begin{equation}
+\text{后验均值}\ \hat\theta_k=\frac{c_k+\alpha}{N+K\alpha},\qquad\text{MAP}\ \hat\theta_k=\frac{c_k+\alpha-1}{N+K(\alpha-1)}\ (\alpha\ge1).
+\label{eq:mp-07-dirichlet}
+\end{equation}
+
+\paragraph{NLP 联系} 主书第 3、4 章的加一平滑（拉普拉斯平滑）和加 $k$ 平滑，正是 \eqref{eq:mp-07-dirichlet}：加 $\alpha$ 平滑既是对称 Dirichlet($\alpha$) 先验下的后验均值，也是 Dirichlet($\alpha+1$) 先验下的 MAP（主书第 3、4 章进阶给出了用拉格朗日乘子的完整推导，见本册第 6 章）。平滑常数 $\alpha$ 因此有了清楚的含义：开始数数之前，假装每个词已经出现过 $\alpha$ 次。
+
+\section{从类别分布中采样，以及温度}
+
+\paragraph{怎样从类别分布里抽样} 计算机只会产生 $U[0,1]$ 随机数 $u$。把概率依次累加成“累积和” $F_k=\theta_1+\cdots+\theta_k$，把 $[0,1]$ 切成长度为 $\theta_1,\theta_2,\dots$ 的小段，$u$ 落在第几段就输出第几个类别：
+\[
+\text{输出 }k\quad\text{当且仅当}\quad F_{k-1}<u\le F_k .
+\]
+因为 $u$ 落在长度为 $\theta_k$ 的段内的概率恰好是 $\theta_k$，抽出的类别服从 $\mathrm{Categorical}(\bm\theta)$。\texttt{torch.multinomial} 和 \texttt{np.random.choice} 做的就是这件事。
+
+\begin{example}
+三个候选词概率 $(0.5,0.3,0.2)$，累积和 $(0.5,0.8,1.0)$。抽到 $u=0.63$，落在 $(0.5,0.8]$，输出第 2 个词；$u=0.91$ 输出第 3 个词。
+\end{example}
+
+\paragraph{温度} 语言模型给出打分（logits）$\bm z$，softmax 得到分布。\textbf{温度}（temperature）$\tau>0$ 先把打分除以 $\tau$：
+\begin{equation}
+p_\tau(w)=\frac{\exp(z_w/\tau)}{\sum_{w'}\exp(z_{w'}/\tau)}=\frac{p(w)^{1/\tau}}{\sum_{w'}p(w')^{1/\tau}},
+\label{eq:mp-07-temp}
+\end{equation}
+其中 $p=p_1$ 是原分布（第二个等号用了 $\exp(z/\tau)=(\exp z)^{1/\tau}$，分子分母同乘的常数约掉）。所以\textbf{温度 = 把概率开 $1/\tau$ 次方再归一化}：
+\begin{itemize}
+  \item $\tau<1$：大的概率更大、小的更小，分布变“尖”，输出更保守；$\tau\to0^+$ 时全部概率集中到最大者（贪心解码）。
+  \item $\tau>1$：分布变“平”，输出更多样也更容易胡言乱语；$\tau\to\infty$ 时趋于均匀分布。
+\end{itemize}
+
+\begin{example}
+$p=(0.6,0.3,0.1)$。$\tau=0.5$：平方得 $(0.36,0.09,0.01)$，除以和 $0.46$ 得 $(0.783,0.196,0.022)$。$\tau=2$：开平方得 $(0.775,0.548,0.316)$，除以和 $1.639$ 得 $(0.473,0.334,0.193)$。上一节程序的模拟频率与之吻合。
+\end{example}
+
+\paragraph{NLP 联系} 温度、top-$k$、top-$p$ 采样见主书第 9 章及其进阶（那里还证明了“温度越高熵越大”，用到本章的方差，见本册第 8 章练习）；蒸馏中老师分布用高温“软化”见主书第 24 章；对比学习（InfoNCE、CLIP）的温度见主书第 20、22 章进阶。
+
+\begin{summarybox}
+\begin{itemize}
+  \item 概率的三条规则（非负、归一、互斥可加）推出一切；条件概率 $P(A\mid B)=P(A,B)/P(B)$。
+  \item 链式法则 $P(x_{1:n})=\prod_tP(x_t\mid x_{<t})$ 是精确的，它是语言模型的骨架；朴素贝叶斯和 HMM 在它之上加了条件独立假设。
+  \item 贝叶斯公式：后验 $\propto$ 似然 $\times$ 先验；别忘了基率。
+  \item 常用分布：伯努利、类别、二项、几何、多项（离散）；均匀、高斯（连续，用密度）。
+  \item 期望是线性的（不需要独立）；方差 $\mathbb E[X^2]-(\mathbb EX)^2$；和的方差要加 $2\operatorname{Cov}$，独立时直接相加；$n$ 个 i.i.d.\ 的平均方差为 $\sigma^2/n$。
+  \item 大数定律：平均值趋于期望；Hoeffding：偏差概率指数衰减；中心极限定理：平均值近似 $\mathcal N(\mu,\sigma^2/n)$。
+  \item Beta/Dirichlet 先验 = 伪计数，加 $\alpha$ 平滑就是后验均值。
+  \item 采样：用累积和切分 $[0,1]$；温度 $\tau$ 等价于 $p^{1/\tau}$ 再归一化。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+语料中有 20 个句子，8 句含 not，5 句含 never，2 句两者都含。随机抽一句。(a) 求它含 not 或 never 的概率。(b) 已知含 not，求它含 never 的概率。(c) “含 not”与“含 never”独立吗？
+\end{exercise}
+\begin{solution}
+(a) 容斥原理：$(8+5-2)/20=11/20=0.55$。\\
+(b) $P(\text{never}\mid\text{not})=P(\text{两者})/P(\text{not})=(2/20)/(8/20)=0.25$。\\
+(c) $P(\text{not})P(\text{never})=0.4\times0.25=0.1=P(\text{两者})$，所以（在这个小语料上）恰好独立；也可以看到 $P(\text{never}\mid\text{not})=0.25=P(\text{never})$。
+\end{solution}
+
+\begin{exercise}
+70\% 的影评是好评。“great”出现在 20\% 的好评和 4\% 的差评中。一篇影评含 great，它是好评的概率是多少？
+\end{exercise}
+\begin{solution}
+分子 $0.7\times0.2=0.14$，差评一侧 $0.3\times0.04=0.012$，全概率 $P(\text{great})=0.152$。
+$P(\text{好评}\mid\text{great})=0.14/0.152\approx0.921$。
+\end{solution}
+
+\begin{exercise}
+一个二元语法（bigram）模型给出 $P(\text{I}\mid\langle s\rangle)=0.4$，$P(\text{like}\mid\text{I})=0.1$，$P(\text{tea}\mid\text{like})=0.05$，$P(\langle/s\rangle\mid\text{tea})=0.5$。(a) 求 $P(\langle s\rangle\ \text{I like tea}\ \langle/s\rangle)$。(b) 链式法则本来是 $P(\text{tea}\mid\langle s\rangle,\text{I},\text{like})$，这里换成 $P(\text{tea}\mid\text{like})$ 用的是什么假设？
+\end{exercise}
+\begin{solution}
+(a) $0.4\times0.1\times0.05\times0.5=0.001$。\\
+(b) 一阶马尔可夫假设：给定前一个词，当前词与更早的词条件独立。链式法则本身是精确的，近似只来自这个假设。
+\end{solution}
+
+\begin{exercise}
+（主书第 21 章进阶的投票防御）生成 $N=5$ 个独立的扰动副本，每个副本被攻破的概率 $\alpha=0.2$。多数（至少 3 个）被攻破则防御失败。(a) 精确求失败概率。(b) 用 Hoeffding 不等式给出上界 $\exp(-2N(\frac12-\alpha)^2)$ 并比较。
+\end{exercise}
+\begin{solution}
+(a) 攻破个数 $\sim\mathrm{Binomial}(5,0.2)$：
+$P(3)=10\times0.008\times0.64=0.0512$，$P(4)=5\times0.0016\times0.8=0.0064$，$P(5)=0.00032$，合计 $0.05792$。\\
+(b) $\exp(-2\times5\times0.09)=e^{-0.9}\approx0.407$。上界成立但很松；它的价值在于说明随 $N$ 指数下降，并且适用于任何有界变量。
+\end{solution}
+
+\begin{exercise}
+模型每次独立尝试解一道题，成功率 $p=0.25$。设 $X$ 为第一次成功所需的尝试次数。(a) 求 $P(X>4)$。(b) 证明 $\mathbb E[X]=1/p$ 并求出数值。(c) 已知 $\operatorname{Var}(X)=(1-p)/p^2$，求标准差。
+\end{exercise}
+\begin{solution}
+(a) 前 4 次都失败：$0.75^4\approx0.316$。\\
+(b) 用“尾和公式” $\mathbb E[X]=\sum_{k\ge0}P(X>k)=\sum_{k\ge0}(1-p)^k=\frac{1}{1-(1-p)}=\frac1p$（等比级数）。数值为 4。（尾和公式：$X=\sum_{k\ge0}\mathbb 1[X>k]$，两边取期望并用线性性。）\\
+(c) $\operatorname{Var}=0.75/0.0625=12$，标准差 $\sqrt{12}\approx3.46$。
+\end{solution}
+
+\begin{exercise}
+(a) 证明 $U[-a,a]$ 的方差是 $a^2/3$。(b) 一个 $\tanh$ 层 $n_{\text{in}}=300$、$n_{\text{out}}=100$，Glorot 均匀初始化要求 $\operatorname{Var}(W)=2/(n_{\text{in}}+n_{\text{out}})$，求 $a$。(c) 若改用 He 初始化 $\operatorname{Var}(W)=2/n_{\text{in}}$ 的正态分布，标准差是多少？
+\end{exercise}
+\begin{solution}
+(a) 均值为 0，$\operatorname{Var}=\mathbb E[X^2]=\int_{-a}^a\frac{x^2}{2a}dx=\frac1{2a}\Big[\frac{x^3}{3}\Big]_{-a}^{a}=\frac{a^2}{3}$。\\
+(b) $\operatorname{Var}(W)=2/400=0.005$，$a=\sqrt{3\times0.005}=\sqrt{0.015}\approx0.1225$。\\
+(c) $\operatorname{Var}=2/300\approx0.00667$，标准差 $\approx0.0816$。
+\end{solution}
+
+\begin{exercise}
+（主书第 10 章进阶）$\bm q,\bm k\in\R^{d}$ 的分量相互独立、均值 0、方差 $\sigma^2$。(a) 求 $\operatorname{Var}(\bm q\cdot\bm k)$。(b) 应当除以多少才能让打分的方差为 1？(c) 当 $d=64$、$\sigma^2=2$ 时，未缩放打分的标准差是多少？
+\end{exercise}
+\begin{solution}
+(a) 每项均值 $\mathbb E[q_i]\mathbb E[k_i]=0$，方差 $\mathbb E[q_i^2]\mathbb E[k_i^2]-0=\sigma^4$；$d$ 项独立，方差相加：$d\sigma^4$。\\
+(b) 除以 $\sigma^2\sqrt d$。\\
+(c) 方差 $64\times4=256$，标准差 16。这么大的打分进 softmax 会几乎变成 one-hot，梯度很小。
+\end{solution}
+
+\begin{exercise}
+（主书第 12 章进阶）A、B 两个系统在同一批 $n=200$ 道题上：两者都对 140 题，只有 A 对 20 题，只有 B 对 10 题，都错 30 题。(a) 求 $\hat p_A,\hat p_B$ 和 $\operatorname{Cov}(a_i,b_i)$。(b) 求差值 $\bar d$ 的配对标准误，并与误当成独立样本时的标准误比较。(c) 直接用 $d_i\in\{-1,0,1\}$ 的样本方差验证 (b)。
+\end{exercise}
+\begin{solution}
+(a) $\hat p_A=160/200=0.8$，$\hat p_B=150/200=0.75$，$\operatorname{Cov}=P(\text{都对})-\hat p_A\hat p_B=0.7-0.6=0.1$。\\
+(b) $\sigma_A^2=0.16$，$\sigma_B^2=0.1875$。配对：$(0.16+0.1875-0.2)/200=0.0007375$，标准误 $\approx0.0272$；独立：$0.3475/200=0.0017375$，标准误 $\approx0.0417$。\\
+(c) $d_i=1$ 有 20 个，$-1$ 有 10 个，0 有 170 个：$\bar d=0.05$，$\mathbb E[d^2]=30/200=0.15$，方差 $0.15-0.0025=0.1475$，与 (b) 的分子一致。
+\end{solution}
+
+\begin{exercise}
+(a) 先验 $\mathrm{Beta}(2,2)$，抛 3 次全是正面。求后验、后验均值、MAP，并与最大似然估计比较。(b) 三个词的计数为 $(3,1,0)$，用对称 Dirichlet 先验 $\alpha=1$，求后验均值；它对应哪种平滑？
+\end{exercise}
+\begin{solution}
+(a) 后验 $\mathrm{Beta}(2+3,2+0)=\mathrm{Beta}(5,2)$；均值 $5/7\approx0.714$；MAP $(5-1)/(5+2-2)=0.8$；最大似然 $3/3=1$。先验把估计从极端值拉回中间。\\
+(b) $N=4$，$K=3$：$\big((3+1),(1+1),(0+1)\big)/(4+3)=(4/7,2/7,1/7)$，即加一（拉普拉斯）平滑，没见过的词得到 $1/7$ 而不是 0。
+\end{solution}
+
+\begin{exercise}
+(a) 对 $p=(0.5,0.25,0.25)$ 求 $\tau=0.5$ 时的 $p_\tau$，并说明 $\tau\to0^+$ 和 $\tau\to\infty$ 的极限。(b)（主书第 5 章进阶）softmax 的雅可比矩阵是 $\mathrm{diag}(\bm p)-\bm p\bm p^\top$。证明对任意向量 $\bm v$，$\bm v^\top(\mathrm{diag}(\bm p)-\bm p\bm p^\top)\bm v$ 等于“以概率 $p_i$ 取值 $v_i$”的随机变量的方差，因而非负；并对 $\bm p=(0.5,0.3,0.2)$、$\bm v=(1,0,-1)$ 计算它。
+\end{exercise}
+\begin{solution}
+(a) 平方得 $(0.25,0.0625,0.0625)$，和为 $0.375$，$p_{0.5}=(2/3,1/6,1/6)$。$\tau\to0^+$：$p^{1/\tau}$ 中最大者的相对比重趋于无穷，分布趋于 $(1,0,0)$；$\tau\to\infty$：$p^{1/\tau}\to1$，趋于均匀 $(1/3,1/3,1/3)$。\\
+(b) 设 $V$ 以概率 $p_i$ 取 $v_i$。$\bm v^\top\mathrm{diag}(\bm p)\bm v=\sum_ip_iv_i^2=\mathbb E[V^2]$，$\bm v^\top\bm p\bm p^\top\bm v=(\sum_ip_iv_i)^2=(\mathbb E V)^2$，相减即 $\operatorname{Var}(V)\ge0$。数值：$\mathbb E V=0.5-0.2=0.3$，$\mathbb E[V^2]=0.5+0.2=0.7$，方差 $0.7-0.09=0.61$。
+\end{solution}

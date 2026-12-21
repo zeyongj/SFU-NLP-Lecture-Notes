@@ -1,0 +1,422 @@
+\chapter{Notation, Sums and Discrete Math}
+\label{mp:00}
+
+\begin{intuition}
+When you read papers or the Advanced parts of the notes, what stops you first is usually not a deep theorem but the notation: one line may contain $\sum$, $\prod$, $\log$, $\binom{n}{k}$ and $O(n^2)$ all at once. None of them is hard, but stacked together they are bewildering.
+
+Here is a concrete NLP example. Under a language model, the probability of a sentence $w_1w_2\cdots w_T$ is
+\[
+P(w_1,\dots,w_T)=\prod_{t=1}^{T}P(w_t\mid w_1,\dots,w_{t-1}),
+\]
+and after taking logs it becomes $\sum_{t=1}^{T}\log P(w_t\mid w_{<t})$. Why take logs? Because a product of 20 numbers of about $0.01$ is $10^{-40}$, which the computer cannot store. Another example: how many possible binary parse trees does a 10-word sentence have? The answer is 4862 (a Catalan number), so parsing must use ``dynamic programming'' instead of trying trees one by one. This chapter explains this ``grammar of the language of math'' once and for all: sets and functions, sums and products, exponents and logarithms, sequences, counting, induction, big-O notation, recurrences and dynamic programming, and rounding.
+\end{intuition}
+
+\section*{Where the notes use this}
+
+The table lists where the main book uses this chapter (``Chapter N'' means the beginner part, ``Chapter N, Advanced'' means the Advanced part at the end of that chapter).
+
+\begin{center}
+\small
+\begin{tabular}{p{0.30\textwidth}p{0.62\textwidth}}
+\toprule
+Item of this chapter & Where in the main book \\
+\midrule
+$\sum$, $\prod$, Kronecker $\delta_{ij}$, indicator $\mathbb 1[\cdot]$ & Chapters 1, 3; Chapters 3, 4, 7, 8, 9, 15, Advanced (products); Chapters 1, 5, 9, 10, 14, 22, Advanced ($\delta_{ij}$); Chapters 5, 6, 13, Advanced ($\mathbb 1[\cdot]$) \\
+Logarithms, log-sum-exp, geometric mean & Chapters 1, 3, 9; Chapters 1, 7, 19, Advanced (stable log-sum-exp, dynamic programming in log space); Chapter 3, Advanced (perplexity is a geometric mean), Chapter 9, Advanced (BLEU) \\
+Geometric series, decaying powers, harmonic numbers & Chapter 8, Advanced (gradients shrink like $(\gamma\sigma_{\max})^{t-k}$); Chapter 16, Advanced (discounted return $\sum\gamma^{t'-t}r_{t'}$); Chapter 24, Advanced (decay $\gamma^{i-j}$); Chapter 2, Advanced (Zipf's law and $H_N$) \\
+Binomial coefficients, Catalan numbers & Chapter 19 (Catalan numbers); Chapter 15, Advanced ($\binom K2$ comparison pairs); Chapter 17, Advanced (pass@$k$); Chapters 12, 18, 21, Advanced (binomial and hypergeometric distributions); Chapters 19, 23, Advanced (counting trees) \\
+Proof by induction & Chapter 19, Advanced (correctness of CKY); Chapter 21, Advanced (an induction proof in Lean); Chapter 24, Advanced (unrolling a state space model) \\
+Big-O notation & Chapter 19 ($O(n^3|R|)$ for CKY); Chapters 3, 9, 10, 11, 12, 13, 19, 20, 24, Advanced (complexity analysis) \\
+Recurrences and dynamic programming & Chapters 7, 19; Chapters 7, 19, 23, Advanced (Viterbi, forward algorithm, CKY, semirings) \\
+Rounding $\lceil\cdot\rceil$ & Chapter 24, Advanced (a parallel scan takes $\lceil\log_2L\rceil$ rounds) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Sets and functions}
+
+\subsection{Sets}
+
+A \textbf{set} is simply ``a collection of distinct things''. $x\in A$ reads ``$x$ is an element of $A$'', and $x\notin A$ means it is not. Some common notation:
+
+\begin{itemize}
+  \item $\{1,2,3\}$: list the elements; $\{x\in\R : x>0\}$: all elements satisfying a condition (read the colon as ``such that'').
+  \item $A\subseteq B$: every element of $A$ is in $B$ ($A$ is a subset of $B$).
+  \item $A\cup B$ (union), $A\cap B$ (intersection), $A\setminus B$ (difference), $\varnothing$ (the empty set).
+  \item $|A|$: the number of elements of $A$. The vocabulary is usually written $V$, and $|V|$ is the vocabulary size, for example $|V|=50000$.
+  \item $\mathbb N=\{0,1,2,\dots\}$ (natural numbers), $\mathbb Z$ (integers), $\R$ (real numbers). $\R^d$ is the set of lists of $d$ real numbers; Chapter 1 of this booklet treats it in detail.
+  \item $A\times B=\{(a,b):a\in A,\ b\in B\}$ (Cartesian product), and $|A\times B|=|A|\cdot|B|$.
+\end{itemize}
+
+\subsection{Functions}
+
+A \textbf{function} $f:A\to B$ is a rule that assigns to each element of $A$ \textbf{exactly one} element of $B$. $A$ is the domain and $B$ the codomain. For example, a tokenizer can be viewed as a function $\text{tok}:\{\text{strings}\}\to\{\text{token sequences}\}$, and a table of word vectors is a function $V\to\R^d$.
+
+Two functions can be \textbf{composed}: $(g\circ f)(x)=g(f(x))$, first apply $f$ and then $g$. A deep network is a composition of many layer functions, $f_L\circ\cdots\circ f_2\circ f_1$.
+
+\subsection{Some special notation}
+
+\begin{mathbox}[title={Math cheat sheet: $\argmax$, indicator functions and the Kronecker delta}]
+\begin{itemize}
+  \item $\max_{x\in A}f(x)$ is the largest \textbf{value} of $f$; $\argmax_{x\in A}f(x)$ is the \textbf{input} at which that value is reached. For example, if $f(\text{cat})=0.7$ and $f(\text{dog})=0.2$, then $\max f=0.7$ and $\argmax f=\text{cat}$. ``Pick the most probable word'' during decoding is an $\argmax$.
+  \item The indicator function $\mathbb 1[\text{condition}]$ is 1 if the condition holds and 0 otherwise. For example, accuracy $=\frac1n\sum_{i=1}^n\mathbb 1[\hat y_i=y_i]$.
+  \item The Kronecker delta: $\delta_{ij}=\mathbb 1[i=j]$. Its most useful property is ``sifting'': $\sum_j\delta_{ij}x_j=x_i$, because only the term with $j=i$ is nonzero. The derivative of softmax, $\partial\alpha_i/\partial e_j=\alpha_i(\delta_{ij}-\alpha_j)$, is written this way (Chapters 1 and 10, Advanced).
+\end{itemize}
+\end{mathbox}
+
+\section{Sums and products}
+
+\subsection{Summation notation}
+
+$\sum_{i=1}^{n}a_i=a_1+a_2+\cdots+a_n$. Here $i$ is the \textbf{summation index}; it is a ``dummy variable'': replacing it by $j$ or $k$ changes nothing. The range of the index can also be written as a condition, for example $\sum_{x\in V}$ (sum over every word in the vocabulary), $\sum_{j\le i}$ (over all $j$ not exceeding $i$), $\sum_{t'\ge t}$ (over all times from $t$ on).
+
+\begin{keyidea}[title={Key idea: four rules for manipulating sums}]
+\begin{enumerate}
+  \item \textbf{Linearity}: $\sum_i(c\,a_i+b_i)=c\sum_ia_i+\sum_ib_i$ (constants come out, sums split apart).
+  \item \textbf{Summing a constant}: $\sum_{i=1}^{n}c=nc$.
+  \item \textbf{Re-indexing}: setting $j=i-1$ gives $\sum_{i=1}^{n}a_{i-1}=\sum_{j=0}^{n-1}a_j$.
+  \item \textbf{Double sums can be swapped} (for finitely many terms): $\sum_i\sum_j a_{ij}=\sum_j\sum_i a_{ij}$; in particular, if $a_{ij}=x_iy_j$, then $\sum_i\sum_jx_iy_j=\big(\sum_ix_i\big)\big(\sum_jy_j\big)$.
+\end{enumerate}
+\end{keyidea}
+
+The intuition for the last rule: arrange $a_{ij}$ in a table. Adding each row and then adding the row totals gives the same result as adding each column and then adding the column totals.
+
+\begin{example}[title={Work it out: Gauss's sum and swapping the order}]
+(1) $\sum_{i=1}^{100}i$. Write the sum forwards and backwards and add them: each pair gives $i+(101-i)=101$, and there are 100 pairs, so twice the sum is $100\times101$, i.e.
+\[
+\sum_{i=1}^{n}i=\frac{n(n+1)}{2},\qquad \sum_{i=1}^{100}i=5050 .
+\]
+(2) $\sum_{i=1}^{2}\sum_{j=1}^{3}ij$. Expanding directly gives 6 terms: $1+2+3+2+4+6=18$. With rule 4: $(1+2)(1+2+3)=3\times6=18$. They agree.
+\end{example}
+
+\subsection{Product notation}
+
+$\prod_{i=1}^{n}a_i=a_1a_2\cdots a_n$. The factorial is $n!=\prod_{i=1}^{n}i$ (with $0!=1$ by convention). The bridge between products and sums is the logarithm:
+\begin{equation}
+\log\prod_{i=1}^{n}a_i=\sum_{i=1}^{n}\log a_i\qquad(a_i>0).
+\label{eq:mp-00-logprod}
+\end{equation}
+This is why the log-likelihood turns a product of probabilities into a sum of logs.
+
+\section{Exponents and logarithms}
+
+\subsection{The rules}
+
+For a positive number $a$ and any real $x,y$: $a^{x+y}=a^xa^y$, $(a^x)^y=a^{xy}$, $a^{-x}=1/a^x$, $a^0=1$. The logarithm is the inverse of exponentiation: $\log_a y=x$ exactly when $a^x=y$. Therefore
+\[
+\log(xy)=\log x+\log y,\quad \log\frac xy=\log x-\log y,\quad \log x^k=k\log x,\quad \log_a x=\frac{\ln x}{\ln a}.
+\]
+$e\approx2.71828$ is Euler's number and $\ln$ is the logarithm to base $e$. In the main book, $\log$ without a base usually means $\ln$; information theory often uses $\log_2$, measured in bits, while $\ln$ gives nats. The two differ only by the constant factor $\ln2\approx0.693$.
+
+Two facts used constantly in machine learning:
+\begin{itemize}
+  \item $\ln$ and $\exp$ are both \textbf{strictly increasing}, so $\argmax_xf(x)=\argmax_x\ln f(x)$ (when $f>0$). Maximizing the likelihood and maximizing the log-likelihood give the same answer.
+  \item $e^x>0$ always, so $e^{z_i}/\sum_je^{z_j}$ (softmax) always gives positive probabilities that add up to 1.
+\end{itemize}
+
+\begin{example}[title={Work it out: underflow and the geometric mean}]
+(1) In a 20-word sentence where each word has probability about $0.01$, the product is $0.01^{20}=10^{-40}$, smaller than the smallest positive normal single-precision float (about $1.2\times10^{-38}$). Taking natural logs: $20\ln0.01\approx20\times(-4.605)=-92.10$, an ordinary-sized number.
+
+(2) Three words have probabilities $\frac12,\frac14,\frac18$. The product is $\frac1{64}$ and the \textbf{geometric mean} is $(\frac1{64})^{1/3}=\frac14$. Using logs: the average of $\log_2$ is $-(1+2+3)/3=-2$, and $2^{-2}=\frac14$. Perplexity is the reciprocal of the geometric mean, $=4$: on average the model is as uncertain as a uniform guess among 4 words (Chapter 3, Advanced).
+\end{example}
+
+\subsection{Log-sum-exp: a ``soft'' maximum}
+
+Given numbers $z_1,\dots,z_n$, define
+\[
+\mathrm{LSE}(\bm z)=\ln\sum_{i=1}^{n}e^{z_i}.
+\]
+\textbf{Intuition}: the exponential magnifies large numbers enormously, so the sum is dominated by its largest term, and LSE is ``roughly the maximum''. Precisely, with $m=\max_iz_i$,
+\begin{equation}
+m\ \le\ \mathrm{LSE}(\bm z)\ \le\ m+\ln n .
+\label{eq:mp-00-lse-bound}
+\end{equation}
+Reason: the sum contains the term $e^m$, so $\sum_ie^{z_i}\ge e^m$; and no term exceeds $e^m$, so $\sum_ie^{z_i}\le ne^m$. Take logs of both bounds.
+
+\textbf{A numerically stable algorithm}: computing $e^{1000}$ directly overflows. But
+\[
+\mathrm{LSE}(\bm z)=m+\ln\sum_{i}e^{z_i-m},
+\]
+and now every $z_i-m\le0$, so the exponentials cannot overflow, and at least one term is $e^0=1$, so the sum cannot underflow to 0. This trick is derived in Chapter 1, Advanced, and the log-space forward and inside algorithms of Chapters 7 and 19, Advanced, rely on it.
+
+\begin{example}[title={Work it out: LSE}]
+$\bm z=(1,2,3)$: $\mathrm{LSE}=3+\ln(e^{-2}+e^{-1}+1)=3+\ln1.5032\approx3.4076$, between $m=3$ and $m+\ln3\approx4.0986$.
+
+$\bm z=(1000,1000)$: the naive algorithm overflows; the stable one gives $1000+\ln(1+1)=1000+\ln2\approx1000.6931$.
+\end{example}
+
+\section{Sequences and series}
+
+\subsection{Arithmetic and geometric}
+
+An \textbf{arithmetic sequence} adds the same number each time; the sum of its first $n$ terms generalizes Gauss's formula above. A \textbf{geometric sequence} multiplies by the same number $r$ each time: $1,r,r^2,\dots$. The sum of its first $n$ terms is
+\begin{equation}
+S_n=\sum_{k=0}^{n-1}r^k=\frac{1-r^n}{1-r}\qquad(r\ne1).
+\label{eq:mp-00-geom}
+\end{equation}
+Derivation: $S_n-rS_n=(1+r+\cdots+r^{n-1})-(r+r^2+\cdots+r^n)=1-r^n$, since all the middle terms cancel. If $|r|<1$, then $r^n\to0$ as $n\to\infty$, giving the infinite series $\sum_{k=0}^{\infty}r^k=\frac1{1-r}$.
+
+\begin{example}[title={Work it out: three faces of the geometric series}]
+(1) $1+\frac12+\frac14+\cdots+\frac1{2^9}=\frac{1-2^{-10}}{1-1/2}=2-2^{-9}=1.998046875$.
+
+(2) \textbf{Discounting}: in reinforcement learning the return is $G=\sum_{k\ge0}\gamma^kr_k$ (Chapter 16, Advanced). If every reward is 1 and $\gamma=0.9$, then $G=\frac1{1-0.9}=10$: $\frac1{1-\gamma}$ can be read as the ``effective horizon''.
+
+(3) \textbf{Exploding and vanishing}: $0.9^{50}\approx0.0052$ and $1.1^{50}\approx117.4$. During backpropagation through a recurrent network, the gradient is roughly multiplied by $(\gamma\sigma_{\max})^{t-k}$ (Chapter 8, Advanced): a base slightly below 1 makes it vanish, slightly above 1 makes it explode.
+\end{example}
+
+\subsection{Harmonic numbers}
+
+$H_N=\sum_{r=1}^{N}\frac1r$ is called a \textbf{harmonic number}. It grows very slowly, roughly like $\ln N$. Intuition: $\frac1r$ is decreasing; think of each term as a bar of width 1. The total area of the bars is close to the area under the curve $y=1/x$, and $\int_1^N\frac1x\,dx=\ln N$. Sandwiching carefully gives $\ln(N+1)\le H_N\le1+\ln N$, and more precisely $H_N\approx\ln N+0.5772$. For example $H_{10}\approx2.929$, while $\ln10+0.5772\approx2.880$. Chapter 2, Advanced, uses this to show that under Zipf's law ``the top 100 words cover almost half of the text''.
+
+\section{Counting}
+
+\subsection{The multiplication principle and permutations}
+
+\textbf{Multiplication principle}: if a task is done in $k$ steps and the steps have $n_1,\dots,n_k$ choices respectively, there are $n_1n_2\cdots n_k$ ways in total. Hence:
+\begin{itemize}
+  \item There are $|V|^T$ sequences of length $T$ with each position chosen from $|V|$ words. With $|V|=50000$ and $T=3$ that is already $1.25\times10^{14}$. This is what Chapter 9, Advanced, means by ``exact decoding must search for the maximum over $O(V^T)$ candidates''.
+  \item A hidden Markov model (Chapter 7) with $N$ hidden states has $N^T$ state paths of length $T$.
+  \item $n$ distinct objects can be arranged in a row in $n!=n(n-1)\cdots1$ ways.
+\end{itemize}
+
+\subsection{Binomial coefficients}
+
+The number of ways to choose $k$ of $n$ distinct objects, \textbf{ignoring order}, is
+\begin{equation}
+\binom nk=\frac{n!}{k!\,(n-k)!}.
+\label{eq:mp-00-binom}
+\end{equation}
+Reason: choosing in order gives $n(n-1)\cdots(n-k+1)=\frac{n!}{(n-k)!}$ ways; each group of $k$ objects has been counted once for each of its $k!$ orders, so divide by $k!$.
+
+Common properties: $\binom nk=\binom n{n-k}$ (choosing $k$ to take is choosing $n-k$ to leave); Pascal's rule $\binom nk=\binom{n-1}{k-1}+\binom{n-1}{k}$ (look at whether the $n$-th object was chosen); the binomial theorem $(a+b)^n=\sum_{k=0}^{n}\binom nka^kb^{n-k}$. The last one is exactly why the binomial probabilities $\binom nkp^k(1-p)^{n-k}$ add up to $(p+1-p)^n=1$ (Chapter 7 of this booklet covers this in detail; the main book uses it in Chapters 18 and 21, Advanced).
+
+\begin{example}[title={Work it out: comparison pairs and pass@$k$}]
+(1) When training a reward model, labelers rank $K$ responses to the same prompt, which yields $\binom K2$ pairwise comparisons (Chapter 15, Advanced). With $K=9$ that is $\binom92=36$ pairs.
+
+(2) The unbiased estimator of pass@$k$ (Chapter 17, Advanced) is $1-\binom{n-c}{k}\big/\binom nk$: when $k$ of $n$ samples are picked at random, the probability that ``no correct one is picked'' is $\binom{n-c}k/\binom nk$ (picking only among the $n-c$ wrong samples). With $n=10,\ c=2,\ k=3$: $1-\binom83/\binom{10}3=1-\frac{56}{120}\approx0.533$.
+\end{example}
+
+\subsection{Catalan numbers: how many binary trees does a sentence have}
+
+In how many ways can $n$ words be merged pairwise into one \textbf{binary tree} (every internal node has exactly two children)? Call the answer $c(n)$. The topmost merge splits the sentence into $k$ words on the left and $n-k$ on the right ($k=1,\dots,n-1$), and the two sides form trees independently. By the multiplication and addition principles,
+\begin{equation}
+c(1)=1,\qquad c(n)=\sum_{k=1}^{n-1}c(k)\,c(n-k).
+\label{eq:mp-00-catalan-rec}
+\end{equation}
+This gives $c(1),c(2),\dots=1,1,2,5,14,42,132,\dots$. These are the \textbf{Catalan numbers} $C_m=\frac1{m+1}\binom{2m}{m}$ ($C_0=1,C_1=1,C_2=2,C_3=5,\dots$), with
+\[
+c(n)=C_{n-1}:\quad \text{a sentence of } n \text{ words has } C_{n-1} \text{ binary trees}.
+\]
+Note the index shift: $n$ leaves correspond to $C_{n-1}$. When Chapter 19 of the main book says ``the number of ways to combine $n$ elements into a binary tree is the Catalan number'' and lists $1,1,2,5,14,\dots$, it means this sequence; take the precise index from here.
+
+\begin{example}[title={Work it out: 4 words}]
+The 5 binary trees of the sentence $a\,b\,c\,d$: $((ab)c)d$, $(a(bc))d$, $(ab)(cd)$, $a((bc)d)$, $a(b(cd))$. With the recurrence \eqref{eq:mp-00-catalan-rec}: $c(4)=c(1)c(3)+c(2)c(2)+c(3)c(1)=2+1+2=5=C_3$. Ten words have $C_9=4862$ trees, and twenty words have $C_{19}=1767263190$, about 1.8 billion.
+\end{example}
+
+\section{Proof by induction}
+
+To prove an infinite list of statements $P(1),P(2),P(3),\dots$, two steps suffice:
+\begin{enumerate}
+  \item \textbf{Base case}: prove that $P(1)$ holds;
+  \item \textbf{Inductive step}: assuming $P(n)$ holds (the induction hypothesis), prove that $P(n+1)$ holds.
+\end{enumerate}
+The intuition is a row of dominoes: the first one falls, and each falling domino knocks over the next, so all of them fall.
+
+\begin{example}[title={Work it out: proving Gauss's formula by induction}]
+Statement $P(n)$: $\sum_{i=1}^{n}i=\frac{n(n+1)}2$. Base case: for $n=1$ the left side is $1$ and the right side is $\frac{1\cdot2}{2}=1$. Inductive step: if $P(n)$ holds, then
+\[
+\sum_{i=1}^{n+1}i=\frac{n(n+1)}2+(n+1)=\frac{(n+1)(n+2)}2,
+\]
+which is exactly $P(n+1)$. Done.
+\end{example}
+
+\textbf{Strong induction}: in the inductive step you may assume that $P(1),\dots,P(n)$ \textbf{all} hold, and then prove $P(n+1)$. This form is the natural one when a big problem depends on several smaller subproblems. Chapter 19, Advanced, proves that the CKY algorithm is correct by strong induction on the span length $\ell$: a span of length $\ell$ is split into two shorter spans, which by the induction hypothesis are already computed correctly. Chapter 24, Advanced, uses ordinary induction to prove the unrolled form of a state space model, and Chapter 21, Advanced, shows an induction proof written in the theorem prover Lean.
+
+\section{Big-O notation and growth rates}
+
+For how many steps an algorithm takes or how many parameters a model needs, what we care about most is ``how it grows as the input grows'', not the exact constant.
+
+\begin{keyidea}[title={Key idea: big-O notation}]
+$f(n)=O(g(n))$ means: there are constants $C>0$ and $n_0$ such that $|f(n)|\le C\,g(n)$ for all $n\ge n_0$. In plain words: ``for large $n$, $f$ grows at most as fast as $g$ (up to a constant factor).''
+\end{keyidea}
+
+The practical rule: \textbf{drop constant factors and keep only the fastest-growing term}. For example $3n^2+100n+7=O(n^2)$, because $3n^2+100n+7\le110n^2$ for $n\ge1$. Common growth rates from slow to fast:
+\[
+1\ \ll\ \log n\ \ll\ n\ \ll\ n\log n\ \ll\ n^2\ \ll\ n^3\ \ll\ 2^n\ \ll\ n! .
+\]
+
+\begin{center}
+\small
+\begin{tabular}{rrrrrr}
+\toprule
+$n$ & $\log_2n$ & $n\log_2n$ & $n^2$ & $n^3$ & $2^n$ \\
+\midrule
+10 & 3.3 & 33 & 100 & 1000 & 1024 \\
+1000 & 10.0 & 9966 & $10^6$ & $10^9$ & $\approx1.07\times10^{301}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Examples from the main book: self-attention costs $O(n^2d)$ per layer ($n$ is the sequence length, $d$ the dimension), so doubling the sequence length makes this part 4 times as expensive (Chapter 10, Advanced); CKY is $O(n^3|R|)$ (Chapter 19); HNSW retrieval has about $O(\log N)$ layers (Chapter 20, Advanced). Big-O also describes \textbf{errors}: $H_N=\ln N+\gamma+O(1/N)$ says that the error is at most of the order of $1/N$, negligible for large $N$.
+
+\section{Recurrences and dynamic programming: counting paths}
+
+A \textbf{recurrence} defines ``a bigger case'' in terms of ``smaller cases'', like \eqref{eq:mp-00-catalan-rec}. A recursive program written straight from the recurrence often recomputes the same subproblem many times; the idea of \textbf{dynamic programming} (DP) is to solve the subproblems from small to large and \textbf{record each answer in a table}, so each is computed only once.
+
+\begin{example}[title={Work it out: paths on a grid}]
+On a $3\times3$ grid, walk from the bottom-left corner $(0,0)$ to the top-right corner $(3,3)$, each step going right or up. There are 6 steps, 3 of them to the right, so the number of paths is $\binom63=20$.
+
+Now block the point $(1,1)$. Let $P(i,j)$ be the number of paths reaching $(i,j)$. The last step comes either from the left or from below, so
+\[
+P(i,j)=P(i-1,j)+P(i,j-1),\qquad P(0,0)=1,\qquad P(1,1)=0 .
+\]
+Filling in the table point by point (the numbers next to the points below) gives $P(3,3)=8$. Check: there are $\binom21\cdot\binom42=2\times6=12$ paths through $(1,1)$, and $20-12=8$.
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+  \draw[gray!50] (0,0) grid (3,3);
+  \foreach \x/\y/\v in {0/0/1,1/0/1,2/0/1,3/0/1, 0/1/1,1/1/0,2/1/1,3/1/2, 0/2/1,1/2/1,2/2/2,3/2/4, 0/3/1,1/3/2,2/3/4,3/3/8}
+    {\fill (\x,\y) circle (1.5pt); \node[above right, font=\small] at (\x,\y) {\v};}
+  \draw[red, thick] (0.85,0.85) -- (1.15,1.15) (0.85,1.15) -- (1.15,0.85);
+\end{tikzpicture}
+\end{center}
+\end{example}
+
+\begin{keyidea}[title={Key idea: the same table with a different ``addition''}]
+All state paths of a hidden Markov model form a ``trellis'': $N^T$ paths, but each cell depends only on the previous column.
+\begin{itemize}
+  \item \textbf{Add up} the weights (products of probabilities) of all paths: the forward algorithm, giving $P(\text{observations})$;
+  \item replace ``add'' by ``take the maximum'': the Viterbi algorithm, giving the best path;
+  \item set all weights to 1: you are \textbf{counting paths} as above.
+\end{itemize}
+All three share one recurrence and cost $O(TN^2)$ instead of $O(N^T)$. For example, with $N=10,T=20$, $N^T=10^{20}$ while $TN^2=2000$. Chapter 23, Advanced, calls this unified view of ``swapping in another addition and multiplication'' a \textbf{semiring}; CKY with the counting semiring counts exactly the Catalan numbers (Chapter 19, Advanced).
+\end{keyidea}
+
+\section{Rounding}
+
+$\lfloor x\rfloor$ (floor) is the largest integer not exceeding $x$, and $\lceil x\rceil$ (ceiling) is the smallest integer not less than $x$. For example $\lfloor7.9\rfloor=7$, $\lceil7.1\rceil=8$, $\lfloor-1.2\rfloor=-2$, $\lceil-1.2\rceil=-1$. Properties: $x-1<\lfloor x\rfloor\le x\le\lceil x\rceil<x+1$, and $\lfloor x+n\rfloor=\lfloor x\rfloor+n$ for an integer $n$.
+
+Uses: splitting $N$ examples into batches of size $B$ takes $\lceil N/B\rceil$ batches ($313$ batches for $N=10000,B=32$, the last one not full); a parallel algorithm that doubles the ``already combined length'' each round takes $\lceil\log_2L\rceil$ rounds (the parallel scan of Chapter 24, Advanced; 10 rounds for $L=1000$).
+
+\section{A little code}
+
+The Python below counts trees by dynamic programming with the recurrence \eqref{eq:mp-00-catalan-rec}, compares with the Catalan formula, and then demonstrates the stable log-sum-exp.
+
+\begin{lstlisting}
+import math
+
+def count_trees(n):
+    # c[l] = number of binary trees over a span of l words
+    c = [0, 1]
+    for l in range(2, n + 1):
+        c.append(sum(c[k] * c[l - k] for k in range(1, l)))
+    return c[n]
+
+for n in [4, 10, 20]:
+    closed = math.comb(2 * (n - 1), n - 1) // n      # Catalan C_{n-1}
+    print(n, "words:", count_trees(n), "trees; formula:", closed)
+
+def logsumexp(z):
+    m = max(z)
+    return m + math.log(sum(math.exp(x - m) for x in z))
+
+print(logsumexp([1, 2, 3]))
+print(logsumexp([1000, 1000]))
+try:
+    print(math.log(sum(math.exp(x) for x in [1000, 1000])))
+except OverflowError as e:
+    print("naive:", e)
+\end{lstlisting}
+Output:
+\begin{lstlisting}[numbers=none]
+4 words: 5 trees; formula: 5
+10 words: 4862 trees; formula: 4862
+20 words: 1767263190 trees; formula: 1767263190
+3.4076059644443806
+1000.6931471805599
+naive: math range error
+\end{lstlisting}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Sets and functions are the foundation of all notation; $\argmax$ gives ``the thing at which the maximum is reached'', and $\mathbb 1[\cdot]$ and $\delta_{ij}$ write conditions as 0/1.
+  \item Sums are linear and double sums can be swapped; logarithms turn products into sums and so avoid underflow.
+  \item Log-sum-exp is a ``soft maximum'': $m\le\mathrm{LSE}\le m+\ln n$; compute it by first subtracting the maximum.
+  \item The geometric series $\sum r^k=\frac{1-r^n}{1-r}$ explains discounted returns and vanishing and exploding gradients; harmonic numbers satisfy $H_N\approx\ln N$.
+  \item The binomial coefficient $\binom nk$ counts unordered choices; a sentence of $n$ words has $C_{n-1}$ binary trees (Catalan numbers).
+  \item Induction: base case plus inductive step; strong induction suits ``big problems built from smaller ones''.
+  \item Big-O looks only at growth rates; dynamic programming turns the exponential $N^T$ into the polynomial $TN^2$.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+Compute $\sum_{i=1}^{5}(2i+1)$ and $\prod_{i=1}^{4}\frac{i+1}{i}$.
+\end{exercise}
+\begin{solution}
+$\sum_{i=1}^5(2i+1)=2\sum_{i=1}^5i+5=2\times15+5=35$. In the product $\frac21\cdot\frac32\cdot\frac43\cdot\frac54$ the numerators and denominators cancel in turn (it ``telescopes''), leaving $\frac51=5$.
+\end{solution}
+
+\begin{exercise}
+Let $\bm a=(1,2)$ and $\bm b=(3,4,5)$. Compute $\sum_{i=1}^{2}\sum_{j=1}^{3}a_ib_j$ both by ``expanding the 6 terms'' and as ``$(\sum_ia_i)(\sum_jb_j)$'', and use the sifting property of $\delta_{ij}$ to simplify $\sum_{j=1}^{3}\delta_{2j}b_j$.
+\end{exercise}
+\begin{solution}
+Expanding: $1\cdot(3+4+5)+2\cdot(3+4+5)=12+24=36$; formula: $(1+2)(3+4+5)=3\times12=36$. In $\sum_j\delta_{2j}b_j$ only the term $j=2$ survives, giving $b_2=4$.
+\end{solution}
+
+\begin{exercise}
+(a) Compute $\mathrm{LSE}(0,\ln3)$. (b) Use the stable algorithm to compute $\mathrm{LSE}(500,502)$ to 4 decimal places, and check that it satisfies the inequality \eqref{eq:mp-00-lse-bound}.
+\end{exercise}
+\begin{solution}
+(a) $\ln(e^0+e^{\ln3})=\ln(1+3)=\ln4\approx1.3863$. (b) $m=502$: $502+\ln(e^{-2}+1)=502+\ln1.1353\approx502.1269$. Indeed $502\le502.1269\le502+\ln2\approx502.6931$.
+\end{solution}
+
+\begin{exercise}
+The discount factor is $\gamma=0.95$ and every reward is 1. (a) What is the total discounted return over infinitely many steps? (b) Over the first 10 steps only ($k=0,\dots,9$)? (c) What percentage of the infinite sum do the first 10 steps make up?
+\end{exercise}
+\begin{solution}
+(a) $\frac1{1-0.95}=20$. (b) By \eqref{eq:mp-00-geom}, $\frac{1-0.95^{10}}{0.05}\approx\frac{1-0.5987}{0.05}\approx8.025$. (c) $8.025/20\approx40\%$, which is $1-0.95^{10}$.
+\end{solution}
+
+\begin{exercise}
+(a) Compute $\binom{10}3$. (b) Use Pascal's rule to check $\binom{5}{2}=\binom41+\binom42$. (c) Exactly 1 of 5 samples is correct; estimate pass@2.
+\end{exercise}
+\begin{solution}
+(a) $\frac{10\cdot9\cdot8}{3!}=\frac{720}{6}=120$. (b) $\binom52=10$ and $\binom41+\binom42=4+6=10$. (c) $1-\binom42/\binom52=1-\frac6{10}=0.4$: picking 2 at random, the chance of ``missing the single correct one'' is $\frac6{10}$.
+\end{solution}
+
+\begin{exercise}
+Use the recurrence \eqref{eq:mp-00-catalan-rec} to compute the number $c(5)$ of binary trees over 5 words, then check it with the formula $C_4=\frac15\binom84$.
+\end{exercise}
+\begin{solution}
+We know $c(1)=1,c(2)=1,c(3)=2,c(4)=5$. $c(5)=c(1)c(4)+c(2)c(3)+c(3)c(2)+c(4)c(1)=5+2+2+5=14$. Formula: $\binom84=70$ and $70/5=14$. They agree.
+\end{solution}
+
+\begin{exercise}
+Prove the geometric sum formula \eqref{eq:mp-00-geom} by induction: for all $n\ge1$ and $r\ne1$, $\sum_{k=0}^{n-1}r^k=\frac{1-r^n}{1-r}$.
+\end{exercise}
+\begin{solution}
+Base case $n=1$: the left side is $r^0=1$ and the right side is $\frac{1-r}{1-r}=1$. Inductive step: if it holds for $n$, then
+$\sum_{k=0}^{n}r^k=\frac{1-r^n}{1-r}+r^n=\frac{1-r^n+r^n-r^{n+1}}{1-r}=\frac{1-r^{n+1}}{1-r}$, i.e.\ it holds for $n+1$.
+\end{solution}
+
+\begin{exercise}
+(A scalar version of Chapter 24, Advanced) Let $h_{-1}=0$ and $h_k=a\,h_{k-1}+b\,x_k$ ($k\ge0$). (a) Prove by induction that $h_k=\sum_{j=0}^{k}a^{k-j}b\,x_j$. (b) With $a=0.5,\ b=1,\ x_0=x_1=x_2=1$, find $h_2$ both from the formula and by running the recurrence.
+\end{exercise}
+\begin{solution}
+(a) Base case $k=0$: $h_0=a\cdot0+bx_0=a^0bx_0$. Inductive step: if $h_{k-1}=\sum_{j=0}^{k-1}a^{k-1-j}bx_j$, then $h_k=a\sum_{j=0}^{k-1}a^{k-1-j}bx_j+bx_k=\sum_{j=0}^{k-1}a^{k-j}bx_j+a^0bx_k=\sum_{j=0}^{k}a^{k-j}bx_j$. (b) Formula: $0.25+0.5+1=1.75$. Recurrence: $h_0=1$, $h_1=0.5+1=1.5$, $h_2=0.75+1=1.75$. They agree. The farther an input lies in the past, the higher the power of $a$ it is multiplied by: this is ``exponentially decaying memory''.
+\end{solution}
+
+\begin{exercise}
+(a) Write $5n^3+2n^2\log n+10^6$ in big-O form. (b) Self-attention costs $\propto n^2d$ and the feed-forward layer $\propto nd^2$. When the sequence length $n$ doubles, by what factor does each grow? With $d=4096$, for what $n$ are they equal?
+\end{exercise}
+\begin{solution}
+(a) $O(n^3)$: $n^2\log n$ and the constant grow more slowly than $n^3$. (b) Attention grows 4 times and the feed-forward layer 2 times. $n^2d=nd^2$ exactly when $n=d=4096$; beyond this length, attention dominates. (Chapter 10, Advanced, gives the exact version with constants.)
+\end{solution}
+
+\begin{exercise}
+A hidden Markov model has $N=3$ states and the observation sequence has length $T=4$. (a) How many state paths are there? (b) Give every path weight 1 and count the paths by dynamic programming: let $\alpha_t$ be the number of paths of a length-$t$ prefix that end in a fixed state; write the recurrence and find the total. (c) Roughly how many multiply-adds does the dynamic program do?
+\end{exercise}
+\begin{solution}
+(a) $3^4=81$. (b) $\alpha_1=1$ (every state can be the first), $\alpha_{t}=\sum_{i=1}^{3}\alpha_{t-1}=3\alpha_{t-1}$, so $\alpha_4=27$, and the total is $3\times27=81$, matching (a). (c) At each step, for each target state, it adds up 3 sources, about $N^2=9$ operations, so about $T\cdot N^2=36$ in total (consistent with $O(TN^2)$), whereas enumeration handles 81 paths with 4 factors each. As $T$ grows, the gap widens exponentially.
+\end{solution}

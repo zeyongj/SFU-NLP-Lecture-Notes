@@ -1,0 +1,74 @@
+\chapter*{Preface: how to use this booklet}
+\addcontentsline{toc}{chapter}{Preface: how to use this booklet}
+
+This booklet is a companion to \emph{NLP from Scratch}. The ``Advanced'' sections at the end of Chapters 1 to 24 of the main book use a good deal of linear algebra, multivariable calculus, probability and statistics. This booklet gathers \textbf{all} of it, starting from the level of a high-school graduate and going as far as the Advanced parts actually need.
+
+\section*{How each chapter is built}
+\begin{itemize}
+  \item An ``Intuition first'' box opens with an NLP example of why the chapter matters;
+  \item A ``Where the notes use this'' table lists which chapters of the main book (beginner or Advanced) use which topic;
+  \item The text goes from simple to deep, with ``Work it out'' examples, each tied to a concrete use in NLP;
+  \item Most chapters have a short Python program; every number quoted comes from an actual run;
+  \item Each chapter ends with a summary and 9 or 10 exercises with full solutions. All numbers in the booklet were checked by program.
+\end{itemize}
+
+\section*{How to read it}
+\begin{itemize}
+  \item \textbf{Front to back}: Chapters 0 to 10 are in dependency order; an earlier chapter does not need a later one (in the few places where a fact is used early, the text says so and points ahead).
+  \item \textbf{As a reference}: when you get stuck in the Advanced part of a main-book chapter, find it in the second table below, go to the booklet chapter it lists, and use the ``Where the notes use this'' table at the start of that chapter to find the exact section.
+\end{itemize}
+``Chapter $k$ of this booklet'' refers to this booklet; ``Chapter $k$ of the main book'' refers to \emph{NLP from Scratch}.
+
+\section*{What each chapter covers and where the main book uses it}
+{\small
+\begin{longtable}{@{}c p{3cm} p{7.6cm} p{2.6cm}@{}}
+\toprule
+Ch. & Title & Main topics & Used in the Advanced parts of main-book chapters\\
+\midrule\endhead
+0 & Notation, sums and discrete math & sums and products, logs, log-sum-exp, geometric series, binomial coefficients, Catalan numbers, induction, big-O, dynamic programming & 1, 2, 3, 7, 8, 9, 15, 19, 21, 23, 24\\
+1 & Vectors & dot product, norms, cosine similarity, orthogonality and projection, Cauchy--Schwarz, basis and dimension, high-dimensional geometry and $1/\sqrt{d_k}$ & 1, 6, 10, 14, 20, 22\\
+2 & Matrices & matrix products and shapes, transpose, inverse, outer and Hadamard products, block matrices, trace, rank and low-rank factorization, tensors, causal masks & 1, 5, 8, 10, 13, 14, 22, 24\\
+3 & Eigenvalues, SVD and rotations & eigenvalues and diagonalization, spectral radius, positive definite matrices, spectral norm, SVD and Eckart--Young, rotation matrices, complex numbers and RoPE, the matrix exponential & 6, 8, 13, 14, 19, 24\\
+4 & Single-variable calculus & derivatives and the chain rule, derivatives of activations, convexity, Taylor approximation, integrals, $dx/dt=ax$ and zero-order-hold discretization & 1, 3, 4, 5, 8, 17, 21, 23, 24\\
+5 & Multivariable and matrix calculus & partial derivatives and gradients, Jacobians, backpropagation, the softmax Jacobian, $\bm p-\bm y$, the Hessian, convexity in several variables, gradient checking & 1, 5, 8, 10, 13, 14, 15, 16, 22\\
+6 & Optimization & gradient descent and step sizes, SGD, momentum and Adam/AdamW, learning-rate schedules, gradient clipping, convex optimization, Lagrange multipliers, KKT, regularization & 1, 3, 4, 5, 6, 7, 8, 13, 15, 17, 22\\
+7 & Probability basics & conditional probability and Bayes, common distributions, expectation and variance, LLN and CLT, Beta/Dirichlet priors, temperature sampling & 3, 4, 5, 7, 9, 10, 12, 13, 16, 18, 20, 21\\
+8 & Information theory & entropy, cross-entropy, KL divergence and Gibbs' inequality, Jensen's inequality, mutual information and PMI, perplexity, KL in RLHF/DPO/GRPO & 1, 2, 3, 6, 7, 11, 15, 16, 22, 23\\
+9 & Statistical inference & MLE and MAP, standard errors and confidence intervals, hypothesis tests, McNemar, permutation tests, bootstrap, multiple comparisons, Hoeffding, power-law fits, correlation & 3, 4, 12, 13, 17, 18, 21\\
+10 & Monte Carlo estimation and sampling & Monte Carlo error, pass@$k$, the score-function trick, baselines and variance reduction, importance sampling and the PPO ratio, top-$k$/top-$p$, majority votes & 9, 13, 16, 17, 20, 21\\
+\bottomrule
+\end{longtable}}
+
+\section*{Reading the Advanced part of a main-book chapter? Start here}
+{\small
+\begin{longtable}{@{}c p{8cm}@{}}
+\toprule
+Main-book ch. & Booklet chapters to read first\\
+\midrule\endhead
+1 & 0, 1, 2, 4, 5, 6, 8\\
+2 & 0, 8\\
+3 & 0, 4, 6, 7, 8, 9\\
+4 & 4, 6, 7, 9\\
+5 & 2, 4, 5, 6, 7\\
+6 & 1, 3, 6, 8\\
+7 & 0, 6, 7, 8\\
+8 & 0, 2, 3, 4, 5, 6\\
+9 & 0, 7, 10\\
+10 & 1, 2, 5, 7\\
+11 & 8\\
+12 & 7, 9\\
+13 & 2, 3, 5, 6, 7, 9, 10\\
+14 & 1, 2, 3, 5\\
+15 & 0, 5, 6, 8\\
+16 & 5, 7, 8, 10\\
+17 & 4, 6, 9, 10\\
+18 & 7, 9\\
+19 & 0, 3\\
+20 & 1, 7, 10\\
+21 & 0, 4, 7, 9, 10\\
+22 & 1, 2, 5, 6, 8\\
+23 & 0, 4, 8\\
+24 & 0, 2, 3, 4\\
+\bottomrule
+\end{longtable}}
+These tables follow the main uses; they are not a formula-by-formula index. The table at the start of each chapter gives the finer detail.

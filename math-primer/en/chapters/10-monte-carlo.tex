@@ -1,0 +1,322 @@
+\chapter{Monte Carlo Estimation and Sampling}
+\label{mp:10}
+
+\begin{intuition}
+A language model faces a math problem. What is the probability $p$ that it answers correctly? No formula gives it directly: the answer comes out of hundreds or thousands of randomly generated words. But we can \textbf{let it answer 40 times} and count how often it is right. This way of ``estimating an expectation by the average of random samples'' is called the \textbf{Monte Carlo} method, named after the city famous for its casino.
+
+Many core steps of modern NLP are random estimates of this kind: self-consistency voting estimates a marginal probability by answer frequencies; pass@$k$ estimates ``the probability of at least one success in $k$ tries'' from $n$ samples; REINFORCE, PPO and GRPO estimate the policy gradient by averaging over sampled responses; InfoNCE approximates a softmax denominator over a whole corpus with a few negatives. And ``generation'' itself is \textbf{sampling from a distribution}: temperature, top-$k$ and top-$p$ all decide which distribution we draw from. This chapter explains how to estimate, how large the error is, how to make it smaller, and how to sample.
+\end{intuition}
+
+This chapter uses the expectation, variance, unbiasedness, standard error and Hoeffding's inequality from the previous chapter (Chapter 9 of this booklet).
+
+\section*{Where the notes use this}
+
+\begin{center}
+\small
+\begin{tabular}{p{0.36\textwidth}p{0.56\textwidth}}
+\toprule
+Item in this chapter & Where the main book uses it \\
+\midrule
+Monte Carlo estimation and its $O(1/\sqrt N)$ error & Chapter 13, Advanced (self-consistency's frequency estimate $\hat p(y)$, variance $p(1-p)/N$); Chapter 16, Advanced (REINFORCE is a Monte Carlo gradient estimate; residual noise of ``2000 Monte Carlo draws'' in the experiment); Chapter 20, Advanced (InfoNCE approximates the corpus-wide denominator with $K$ samples); Chapter 21, Advanced (experimental differences within the sampling error of 100 trials) \\
+Plug-in bias, unbiased pass@$k$ & Chapter 17, Advanced (unbiased pass@$k$ estimator; plugging in $\hat p$ is biased); Chapter 21, Advanced (the same estimator); Chapter 16, Advanced (comparing pass@$k$ curves) \\
+The log-derivative (score function) trick & Chapter 16, Advanced (derivation of the policy gradient, softmax score-function exercise, policy gradient theorem) \\
+Baselines and variance reduction & Chapter 16 (the advantage function); Chapter 16, Advanced (baseline lemma, optimal baseline $b^\star$, leave-one-out RLOO, GRPO group mean) \\
+Importance sampling and probability ratios & Chapter 16 (PPO's probability ratio $\omega$ and clipping); Chapter 16, Advanced (importance sampling, PPO's clipped objective, unbiasedness of GRPO's KL estimator) \\
+Categorical sampling, temperature, top-$k$/top-$p$ & Chapter 9 (temperature, top-$k$, top-$p$) and Chapter 9, Advanced (truncate and renormalize, \texttt{torch.multinomial}); Chapter 6, Advanced (drawing negatives from the unigram$^{0.75}$ noise distribution); Chapter 8, Advanced and Chapter 11, Advanced (character-by-character / word-by-word sampled generation); Chapter 16, Advanced (sampling $G$ responses per question) \\
+Binomial tails and majority votes & Chapter 13, Advanced (majority-vote exercise); Chapter 17, Advanced (best-of-$N$ coverage $1-(1-p)^N$); Chapter 21, Advanced (failure probability of SmoothLLM's majority vote, hypergeometric distribution) \\
+Gumbel-max trick (optional) & Not used directly in the notes; it is the standard trick for ``sampling via $\argmax$'' \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Monte Carlo estimation}
+
+\begin{keyidea}
+We want the expectation $\mu=\mathbb E_{x\sim p}[f(x)]$. Draw $x_1,\dots,x_N$ independently from $p$ and estimate it by
+\begin{equation}
+\hat\mu_N=\frac1N\sum_{i=1}^Nf(x_i).
+\label{eq:mp-10-mc}
+\end{equation}
+Then $\mathbb E[\hat\mu_N]=\mu$ (unbiased) and $\operatorname{Var}(\hat\mu_N)=\sigma_f^2/N$, where $\sigma_f^2=\operatorname{Var}(f(x))$. So the standard error is $\sigma_f/\sqrt N$: \textbf{the error shrinks like $1/\sqrt N$}.
+\end{keyidea}
+
+Two consequences. First, precision is ``expensive'': to make the error 10 times smaller you need 100 times as many samples. Second, this rate is \textbf{independent of dimension}: whether $x$ is a single number or a 500-word text, the error is $\sigma_f/\sqrt N$. That is exactly why it is so useful in NLP: summing over ``all possible responses'' is impossible, but sampling is always possible.
+
+A probability is also an expectation: $P(A)=\mathbb E[\mathbb 1[x\in A]]$, where $\mathbb 1[\cdot]$ is the indicator function (1 if the condition holds, 0 otherwise). So ``the frequency of correct answers'' is a Monte Carlo estimate, with $\sigma_f^2=p(1-p)$.
+
+\begin{example}
+Roll a fair die and estimate $\mathbb E[X^2]$. The true value is $(1+4+9+16+25+36)/6=91/6\approx15.167$. $\mathbb E[X^4]=2275/6\approx379.17$, so $\sigma_f^2=379.17-15.167^2\approx149.14$ and $\sigma_f\approx12.21$. Estimating from $N=100$ rolls gives a standard error of about $1.22$; with $N=10000$, about $0.122$. 100 times the samples, one tenth the error.
+\end{example}
+
+\begin{example}
+Self-consistency voting (Chapter 13, Advanced): an answer has true probability $p=0.6$; with $N=40$ samples the standard error of the frequency $\hat p$ is $\sqrt{0.6\times0.4/40}\approx0.077$. So 40 samples only pin this probability down to roughly $\pm0.15$ ($\pm2$ standard errors).
+\end{example}
+
+\paragraph{Rare events.} When $p$ is small, a small absolute error is useless; what matters is the \textbf{relative error} $\text{SE}/p=\sqrt{(1-p)/(Np)}$. Keeping it below $\varepsilon$ requires $N\ge(1-p)/(p\varepsilon^2)$. Example: $p=0.001$ (a one-in-a-thousand jailbreak success rate) with 10\% relative error needs $N\approx99{,}900$. Estimating the probability of rare events is costly; importance sampling, below, is one of the tools made for this.
+
+\section{Estimating a function of an expectation: plug-in bias and pass@$k$}
+
+The Monte Carlo average is unbiased for $\mu$, but if we want $g(\mu)$, substituting $\hat\mu$ into $g$ (the \textbf{plug-in} estimate) is in general \textbf{biased}, unless $g$ is linear.
+
+\paragraph{pass@$k$.} If one attempt succeeds with probability $p$, the probability that at least one of $k$ independent attempts succeeds is $\text{pass@}k=1-(1-p)^k$ (Chapters 17 and 21, Advanced). Sampling $n\ge k$ times for one question with $c$ correct, the plug-in estimate is $1-(1-\hat p)^k$ with $\hat p=c/n$. Take $k=2$: $\mathbb E[(1-\hat p)^2]=(1-p)^2+\operatorname{Var}(\hat p)=(1-p)^2+p(1-p)/n$, so the plug-in estimate has expectation $\text{pass@}2-p(1-p)/n$: systematically too low.
+
+\paragraph{Building an unbiased estimator.} From the $n$ samples, \textbf{pick $k$ at random without replacement}. Since the $n$ samples are i.i.d., any $k$ of them are $k$ independent samples, so the indicator ``at least one of these $k$ is correct'' has expectation exactly pass@$k$. Average over all $\binom nk$ choices (same expectation, smaller variance): the fraction of choices in which all $k$ are wrong is $\binom{n-c}k/\binom nk$, hence
+\begin{equation}
+\widehat{\text{pass@}k}=1-\frac{\binom{n-c}{k}}{\binom{n}{k}} .
+\label{eq:mp-10-passk}
+\end{equation}
+Numerically, the binomial coefficients overflow when $n,c$ are large; rewrite the ratio as a product $\frac{\binom{n-c}k}{\binom nk}=\prod_{i=n-c+1}^{n}\big(1-\frac ki\big)$ (when $n-c<k$ the ratio is 0 and the estimate is 1).
+
+\begin{example}
+$n=5$ samples, $c=1$ correct, $k=2$. The unbiased estimate is $1-\binom42/\binom52=1-6/10=0.4$; the plug-in estimate is $1-0.8^2=0.36$. If the true $p=0.2$, the true pass@2 is $0.36$, but the plug-in estimate has expectation $0.36-0.2\times0.8/5=0.328$. The simulation below confirms this.
+\end{example}
+
+\begin{lstlisting}
+import numpy as np
+from math import comb
+rng = np.random.default_rng(0)
+# 1) Monte Carlo error shrinks like 1/sqrt(N): estimate E[X^2] for a fair die (true 91/6)
+for N in [100, 10000]:
+    est = [(rng.integers(1, 7, N) ** 2).mean() for _ in range(2000)]
+    print("N=%6d  mean of estimates %.3f  spread (std) %.3f" % (N, np.mean(est), np.std(est)))
+# 2) pass@k from n=5 samples, true p=0.2, k=2 (true pass@2 = 0.36)
+p, n, k = 0.2, 5, 2
+c = rng.binomial(n, p, size=200000)                  # correct samples per "question"
+unbiased = 1 - np.array([comb(n - ci, k) / comb(n, k) for ci in c])
+plugin = 1 - (1 - c / n) ** k
+print("unbiased mean %.4f   plug-in mean %.4f" % (unbiased.mean(), plugin.mean()))
+\end{lstlisting}
+Actual output:
+\begin{lstlisting}[numbers=none]
+N=   100  mean of estimates 15.166  spread (std) 1.222
+N= 10000  mean of estimates 15.165  spread (std) 0.121
+unbiased mean 0.3600   plug-in mean 0.3280
+\end{lstlisting}
+Both sets of estimates average close to the true $15.167$ (unbiased), while the spread falls from $1.22$ to $0.121$, matching the theoretical $1.221$ and $0.122$. The unbiased pass@2 estimate averages $0.3600$ and the plug-in one $0.3280$, exactly the bias computed above.
+
+\section{The log-derivative trick (score function)}
+
+Reinforcement learning maximizes the expected reward $J(\theta)=\mathbb E_{y\sim\pi_\theta}[R(y)]$ (Chapter 16, Advanced). The difficulty: $y$ is a \textbf{sampled} discrete text and $R$ is just a ``right/wrong'' verdict, which cannot be differentiated. The way out is to differentiate the probabilities rather than the samples. When $y$ takes finitely many values,
+\begin{align}
+\nabla_\theta J
+&=\nabla_\theta\sum_y\pi_\theta(y)R(y)=\sum_yR(y)\nabla_\theta\pi_\theta(y)\notag\\
+&=\sum_yR(y)\,\pi_\theta(y)\nabla_\theta\log\pi_\theta(y)=\mathbb E_{y\sim\pi_\theta}\big[R(y)\nabla_\theta\log\pi_\theta(y)\big].
+\label{eq:mp-10-score}
+\end{align}
+The key step is the identity $\nabla\pi=\pi\nabla\log\pi$ (chain rule: $\nabla\log\pi=\nabla\pi/\pi$). $\nabla_\theta\log\pi_\theta(y)$ is called the \textbf{score function}. Equation \eqref{eq:mp-10-score} writes the gradient as an expectation, so it can be estimated by Monte Carlo: draw $y^{(1)},\dots,y^{(G)}$ and use $\frac1G\sum_iR(y^{(i)})\nabla\log\pi_\theta(y^{(i)})$. This is REINFORCE, an unbiased estimate of $\nabla J$. $R$ is never differentiated, so the reward can be any black-box program (a compiler, unit tests, a proof checker). For an autoregressive model $\log\pi(y)=\sum_t\log\pi(y_t\mid y_{<t})$, and the score function is the sum of the per-token score functions.
+
+\begin{example}
+The simplest ``policy'': output 1 with probability $\pi(1)=\sigma(\theta)$ and 0 with probability $1-\sigma(\theta)$, where $\sigma$ is the sigmoid. Since $\sigma'=\sigma(1-\sigma)$, the score functions are $\frac{d}{d\theta}\log\pi(1)=1-\sigma$ and $\frac{d}{d\theta}\log\pi(0)=-\sigma$. Let $R(1)=1$, $R(0)=0$ and $\theta=0$ ($\sigma=0.5$).
+\begin{itemize}
+  \item Directly: $J=\sigma$, $J'=\sigma(1-\sigma)=0.25$.
+  \item Single-sample estimate: $1\times0.5=0.5$ when 1 is drawn, $0\times(-0.5)=0$ when 0 is drawn, each half the time, average $0.25$. Unbiased.
+  \item But the single-sample estimate has variance $0.5\times0.5^2+0.5\times0^2-0.25^2=0.0625$.
+\end{itemize}
+\end{example}
+
+\paragraph{The score function has mean zero.} For any distribution, $\mathbb E_{y\sim\pi_\theta}[\nabla\log\pi_\theta(y)]=\sum_y\nabla\pi_\theta(y)=\nabla\sum_y\pi_\theta(y)=\nabla1=0$. For a softmax policy $\pi_k=e^{\theta_k}/\sum_je^{\theta_j}$, $\partial\log\pi_a/\partial\theta_k=\mathbb 1[a=k]-\pi_k$ (Exercise 2 checks that its mean is 0). This ``zero mean'' is the foundation of everything in the next section.
+
+\section{Baselines: reducing variance without adding bias}
+
+\begin{keyidea}
+\textbf{Baseline lemma}: if $b$ does not depend on the sampled $y$, then $\mathbb E[b\,\nabla\log\pi_\theta(y)]=b\cdot0=0$. Therefore
+\[
+\mathbb E\big[(R(y)-b)\nabla\log\pi_\theta(y)\big]=\nabla J ,
+\]
+and subtracting any such \textbf{baseline} leaves the expectation unchanged and only changes the variance. $R-b$ is ``how much better than usual'', i.e.\ the \textbf{advantage} of Chapter 16.
+\end{keyidea}
+
+\begin{example}
+Same as above, but every response gets an extra 10 points (say, a format bonus everyone earns): $R(1)=11$, $R(0)=10$. The gradient is unchanged, still $0.25$.
+\begin{itemize}
+  \item No baseline: the single-sample estimate takes values $11\times0.5=5.5$ and $10\times(-0.5)=-5$, mean $0.25$, variance $0.5\times5.5^2+0.5\times5^2-0.25^2\approx27.56$, over 400 times the original.
+  \item Baseline $b=10.5$ (the mean reward): values $(0.5)(0.5)=0.25$ and $(-0.5)(-0.5)=0.25$, variance 0.
+\end{itemize}
+A baseline makes the estimator immune to a ``shift of all rewards'': the shift $c$ cancels in $R-b$, whereas without a baseline the variance grows like $c^2$.
+\end{example}
+
+\paragraph{The optimal baseline.} Write $g=\nabla\log\pi_\theta(y)$. The total variance of the estimator $(R-b)g$ is $\mathbb E[(R-b)^2\|g\|^2]-\|\nabla J\|^2$, and the second term does not depend on $b$. Differentiating in $b$ and setting to 0:
+\[
+-2\,\mathbb E\big[(R-b)\|g\|^2\big]=0\quad\Longrightarrow\quad b^\star=\frac{\mathbb E[R\|g\|^2]}{\mathbb E[\|g\|^2]} ,
+\]
+the average reward weighted by the gradient size, not necessarily the plain average $\mathbb E[R]$ (Chapter 16, Advanced). In the example above both outcomes have $\|g\|^2=0.25$, so $b^\star=\mathbb E[R]=10.5$. Exercise 3 gives a case where they differ and where ``using the mean reward as baseline actually increases the variance'', the very phenomenon observed in the experiment of Chapter 16, Advanced.
+
+\paragraph{Control variates in general.} A baseline is a special case of a \textbf{control variate}: if $\mathbb E h$ is known, then $f-c\,(h-\mathbb Eh)$ has the same expectation as $f$, and a good choice of $c$ makes the variance smaller (the more $f$ and $h$ are correlated, the better).
+
+\paragraph{Group baselines.} Sample $G$ responses for the same question, with rewards $r_1,\dots,r_G$. The \textbf{leave-one-out} (RLOO) baseline $b_i=\frac1{G-1}\sum_{j\ne i}r_j$ uses only the other samples and is independent of $y^{(i)}$, so it is exactly unbiased. The group mean $\bar r$ used by GRPO includes $r_i$ itself, and the expectation becomes $(1-\frac1G)\nabla J$: the same direction, only shorter, like multiplying the learning rate by $1-1/G$ (Chapter 16, Advanced, Exercise 3).
+
+\section{Importance sampling and probability ratios}
+
+\paragraph{The key identity.} We want $\mathbb E_{y\sim p}[f(y)]$, but the samples come from another distribution $q$. As long as $q(y)>0$ wherever $p(y)f(y)\ne0$,
+\begin{equation}
+\mathbb E_{y\sim p}[f(y)]=\sum_yp(y)f(y)=\sum_yq(y)\frac{p(y)}{q(y)}f(y)=\mathbb E_{y\sim q}\big[w(y)f(y)\big],\qquad w(y)=\frac{p(y)}{q(y)} .
+\label{eq:mp-10-is}
+\end{equation}
+$w$ is called the \textbf{importance weight}, which is just a \textbf{probability ratio}. So $\frac1N\sum_iw(y_i)f(y_i)$ with $y_i\sim q$ is an unbiased estimate. Note that $\mathbb E_q[w]=\sum_yp(y)=1$.
+
+\begin{example}
+An old policy $q$ puts probabilities $(0.5,0.3,0.2)$ on three answers, a new policy $p$ puts $(0.6,0.3,0.1)$, and only the first answer has reward 1. The target is $\mathbb E_p[R]=0.6$. The weights are $w=(1.2,1.0,0.5)$, $\mathbb E_q[w]=0.6+0.3+0.1=1$ and $\mathbb E_q[wR]=0.5\times1.2=0.6$: unbiased. Single-sample variance: $\mathbb E_q[(wR)^2]-0.6^2=0.5\times1.44-0.36=0.36$, larger than the $0.6\times0.4=0.24$ of sampling from $p$ directly. The price of importance sampling is variance: the further $p$ is from $q$, the more uneven the weights and the larger the variance.
+\end{example}
+
+\paragraph{Effective sample size and self-normalization.} A common measure of how uneven the weights are is the \textbf{effective sample size} $N_{\text{eff}}=(\sum_iw_i)^2/\sum_iw_i^2$: it is $N$ when all weights are equal and close to 1 when one weight dominates. When $p$ is known only up to a constant, use the \textbf{self-normalized} estimate $\sum_iw_if(y_i)/\sum_iw_i$, slightly biased but often more stable.
+
+\paragraph{Why PPO clips.} PPO generates a batch with the old policy $\pi_{\text{old}}$ and then updates $\theta$ for several steps, with objective $\mathbb E_{\pi_{\text{old}}}[\rho A]$, $\rho=\pi_\theta/\pi_{\text{old}}$: this is \eqref{eq:mp-10-is}. For a whole response, $\rho$ is the \textbf{product} of the per-token ratios: if each of 100 tokens has ratio just $1.05$, the product is $1.05^{100}\approx131.5$; if each is $0.95$, about $0.0059$. Extreme weights, exploding variance. That is why PPO and GRPO compute the ratio per token and clip it to $[1-\epsilon,1+\epsilon]$ (Chapter 16, Advanced): a little bias in exchange for bounded variance.
+
+\paragraph{The KL estimator.} GRPO estimates $\mathrm{KL}(\pi_\theta\|\pi_{\text{ref}})$ by $u-\log u-1$ ($u=\pi_{\text{ref}}/\pi_\theta$, $y\sim\pi_\theta$). It is unbiased precisely because $\mathbb E_{\pi_\theta}[u]=1$: the ``probability ratio has mean 1'' fact used in the other direction (Exercise 9).
+
+\section{Sampling from a distribution}
+
+Chapter 7 of this booklet already introduced sampling from a categorical distribution and temperature; here we complete the toolkit and say what top-$k$/top-$p$ are mathematically. The basic random number a computer produces is a uniform $U$ on $[0,1)$. Every other distribution is obtained by transforming it.
+
+\paragraph{The inverse CDF method.} Let $F(x)=P(X\le x)$ be a continuous, strictly increasing cumulative distribution function. Set $X=F^{-1}(U)$; then $P(X\le x)=P(U\le F(x))=F(x)$, so $X$ follows $F$ exactly. Example: the exponential distribution $F(x)=1-e^{-\lambda x}$ gives $X=-\ln(1-U)/\lambda$; with $\lambda=2$ and $U=0.5$, $X\approx0.347$.
+
+\paragraph{The categorical distribution.} The discrete version: list the probabilities, take cumulative sums, draw $U$, and pick \textbf{the first position whose cumulative sum exceeds $U$}. Each word owns an interval whose length is its probability, and the word whose interval $U$ falls into is chosen.
+
+\begin{example}
+Five words have probabilities $(0.5,0.2,0.15,0.1,0.05)$, with cumulative sums $(0.5,0.7,0.85,0.95,1.0)$. For $U=0.62$ the first cumulative sum above 0.62 is 0.7, so word 2 is chosen. For $U=0.97$, word 5. With binary search each draw costs $O(\log V)$. PyTorch's \texttt{torch.multinomial} does exactly this (the code in Chapters 6, 8, 9, 11 and 16, Advanced all uses it).
+\end{example}
+
+\begin{center}
+\begin{tikzpicture}[x=10cm,y=1cm]
+\foreach \a/\b/\c/\t in {0/0.5/blue!15/1,0.5/0.7/green!20/2,0.7/0.85/orange!25/3,0.85/0.95/red!20/4,0.95/1/gray!25/5}
+  {\fill[\c] (\a,0) rectangle (\b,0.6); \draw (\a,0) rectangle (\b,0.6); \node at ({(\a+\b)/2},0.3) {\small \t};}
+\draw[->,thick] (0.62,1.1)--(0.62,0.65);
+\node[above] at (0.62,1.1) {\small $U=0.62$};
+\node[below] at (0,0) {\small 0}; \node[below] at (1,0) {\small 1};
+\end{tikzpicture}
+\end{center}
+
+\paragraph{Temperature.} $p_\tau(w)\propto p(w)^{1/\tau}$: $\tau<1$ makes the distribution sharper, $\tau>1$ flatter (Chapter 9, Advanced). The sampling method is unchanged; only the distribution changes.
+
+\paragraph{Truncated distributions: top-$k$ and top-$p$.} Both first choose a set $S$ and then sample from the \textbf{conditional distribution}
+\[
+\tilde p(w)=p(w\mid w\in S)=\frac{p(w)\,\mathbb 1[w\in S]}{\sum_{w'\in S}p(w')} .
+\]
+For top-$k$, $S$ is the $k$ most probable words; for top-$p$ (nucleus sampling), $S$ is the smallest prefix whose cumulative probability first reaches $p$ (the rule: keep a word if the cumulative probability before adding it is still $<p$). An equivalent view is \textbf{rejection sampling}: draw from $p$ and redraw if the word is not in $S$; the accepted samples follow $\tilde p$ exactly, and the average acceptance rate is $p(S)$.
+
+\begin{example}
+Again $(0.5,0.2,0.15,0.1,0.05)$. Top-$2$: $S$ is the first two words, $\tilde p=(0.5,0.2)/0.7\approx(0.714,0.286)$. Top-$p$ with $p=0.9$: the cumulative sums before adding each word are $0,0.5,0.7,0.85,0.95$; the first four are $<0.9$, so 4 words are kept and $\tilde p=(0.5,0.2,0.15,0.1)/0.95\approx(0.526,0.211,0.158,0.105)$.
+\end{example}
+
+\paragraph{Optional: the Gumbel-max trick.} For each word draw an independent $U_w$ and set $G_w=-\log(-\log U_w)$ (Gumbel distributed). Then
+\[
+\argmax_w\big(\log p(w)+G_w\big)\ \text{follows}\ p\ \text{exactly}.
+\]
+\textbf{Proof}: let $E_w=-\log U_w$, which is exponential with rate 1 ($P(E_w>t)=P(U_w<e^{-t})=e^{-t}$). Maximizing $\log p(w)-\log E_w$ is the same as minimizing $E_w/p(w)$, and $P(E_w/p(w)>t)=e^{-p(w)t}$, i.e.\ $E_w/p(w)$ is exponential with rate $p(w)$. For independent exponential variables $T_w$ with rates $\lambda_w$,
+\[
+P(T_w\text{ is the smallest})=\int_0^\infty\lambda_we^{-\lambda_wt}\prod_{v\ne w}e^{-\lambda_vt}\,dt=\frac{\lambda_w}{\sum_v\lambda_v},
+\]
+and $\lambda_w=p(w)$ gives $p(w)$. In the proof $\log p(w)$ can be replaced by an unnormalized logit $z_w$ (then $\lambda_w=e^{z_w}$), so one can sample without computing the softmax. Keeping the $k$ largest noisy values even gives a sample of $k$ items drawn without replacement.
+
+\section{Binomial tails and majority votes}
+
+\paragraph{The exact failure probability of a majority vote.} $N$ independent ``voters'' (sampled responses, perturbed copies) are each wrong with probability $\alpha$. The number of wrong votes is $T\sim\mathrm{Bin}(N,\alpha)$; with $N$ odd, the probability that the majority is wrong is the binomial \textbf{tail probability}
+\begin{equation}
+P_{\text{fail}}=P\Big(T>\frac N2\Big)=\sum_{t>N/2}\binom Nt\alpha^t(1-\alpha)^{N-t}
+\label{eq:mp-10-vote}
+\end{equation}
+(Chapter 21, Advanced). The Hoeffding bound of Chapter 9 of this booklet is $\exp(-2N(\frac12-\alpha)^2)$.
+
+\begin{example}
+$\alpha=0.2$:
+\begin{center}
+\small
+\begin{tabular}{ccccc}
+\toprule
+$N$ & 1 & 5 & 9 & 15\\
+\midrule
+Exact \eqref{eq:mp-10-vote} & 0.200 & 0.0579 & 0.0196 & 0.0042\\
+Hoeffding bound & 0.835 & 0.407 & 0.198 & 0.067\\
+\bottomrule
+\end{tabular}
+\end{center}
+For $N=5$: $P(T\ge3)=\binom53(0.2)^3(0.8)^2+\binom54(0.2)^4(0.8)+(0.2)^5=0.0512+0.0064+0.00032=0.05792$. Hoeffding captures the right ``exponential decay'' trend but is much looser numerically.
+
+Conversely, if $\alpha=0.6>\frac12$, the probability of a wrong majority \textbf{rises} with $N$: $0.6,0.683,0.733,0.787$ for $N=1,5,9,15$. Voting only amplifies the existing tendency of a single voter (the two faces of Condorcet's jury theorem). This is exactly what Chapter 13, Advanced stresses: if the model's most common answer is itself wrong, more votes make it more certain to be wrong.
+\end{example}
+
+\paragraph{Survival of a single copy: the hypergeometric distribution.} SmoothLLM changes $m$ distinct random positions in an input of length $L$, and the attack suffix occupies $M$ characters. The number $H$ of changed positions that land in the suffix is \textbf{hypergeometric}: choosing $m$ of $L$ positions without replacement, the probability that exactly $h$ land in the suffix is $\binom Mh\binom{L-M}{m-h}/\binom Lm$ (``good choices'' divided by ``all choices''). If changing any one suffix character breaks the attack, survival requires $H=0$:
+\[
+\alpha=\frac{\binom{L-M}{m}}{\binom{L}{m}} .
+\]
+A small example: $L=20$, $M=4$, $m=3$, $\alpha=\binom{16}3/\binom{20}3=560/1140\approx0.491$.
+
+\paragraph{Coverage.} With a reliable verifier, best-of-$N$ only needs at least one of $N$ attempts to be correct: $1-(1-p)^N$ (Chapter 17, Advanced). This is an ``at least one'' event, while a majority vote is a ``more than half'' event, and their tails behave completely differently: the former goes to 1 for any $p>0$, the latter only when $p>\frac12$ (or when the correct answer is the most likely one).
+
+\begin{summarybox}
+\begin{itemize}
+  \item Monte Carlo: estimate an expectation by a sample average; unbiased, standard error $\sigma_f/\sqrt N$, independent of dimension; rare events need $N\approx(1-p)/(p\varepsilon^2)$.
+  \item Plugging an estimate into a nonlinear function of an expectation is biased; the unbiased pass@$k$ estimator is $1-\binom{n-c}k/\binom nk$.
+  \item The log-derivative trick: $\nabla\mathbb E_{\pi_\theta}[R]=\mathbb E[R\nabla\log\pi_\theta]$, and the reward need not be differentiable; the score function has mean zero.
+  \item Baselines: subtracting a $b$ that does not depend on the current sample adds no bias but can greatly reduce variance; the optimal baseline is the reward averaged with weights $\|g\|^2$; RLOO is unbiased, and GRPO's group mean shrinks the gradient by $1-1/G$.
+  \item Importance sampling: $\mathbb E_p[f]=\mathbb E_q[(p/q)f]$, and the probability ratio has mean 1; the further apart the distributions, the larger the variance; a sequence-level ratio is a product, which is why PPO computes it per token and clips it.
+  \item Sampling: inverse CDF, cumulative sums with binary search; temperature changes the distribution, top-$k$/top-$p$ are truncated conditional distributions; Gumbel-max samples via $\argmax$.
+  \item The failure probability of a majority vote is a binomial tail; for $\alpha<\frac12$ it decays exponentially in $N$, for $\alpha>\frac12$ it grows.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+(How many samples) (a) A question's true accuracy is about 0.3. How many samples make the standard error of the Monte Carlo estimate at most 0.01? (b) If an event has probability about 0.001, how many samples keep the relative error at most 10\%?
+\end{exercise}
+\begin{solution}
+(a) $\sqrt{0.21/N}\le0.01\Rightarrow N\ge0.21/0.0001=2100$. (b) $N\ge(1-0.001)/(0.001\times0.1^2)=99{,}900$. The rare event needs nearly 50 times as many samples.
+\end{solution}
+
+\begin{exercise}
+(The softmax score function) A three-class softmax policy currently has $\pi=(0.5,0.3,0.2)$. Write the score vectors $\nabla_{\bm\theta}\log\pi_a$ for $a=1,2,3$ (using $\mathbb 1[a=k]-\pi_k$) and check that their expectation is the zero vector.
+\end{exercise}
+\begin{solution}
+$a=1$: $(0.5,-0.3,-0.2)$; $a=2$: $(-0.5,0.7,-0.2)$; $a=3$: $(-0.5,-0.3,0.8)$. Expectation: first component $0.5(0.5)+0.3(-0.5)+0.2(-0.5)=0.25-0.15-0.1=0$; second $0.5(-0.3)+0.3(0.7)+0.2(-0.3)=-0.15+0.21-0.06=0$; third $0.5(-0.2)+0.3(-0.2)+0.2(0.8)=-0.1-0.06+0.16=0$.
+\end{solution}
+
+\begin{exercise}
+(The ``average'' baseline is not always best) A Bernoulli policy has $\pi(1)=\sigma=0.8$, $R(1)=1$, $R(0)=0$. The score functions are $g(1)=1-\sigma=0.2$ and $g(0)=-\sigma=-0.8$. Compute the variance of the single-sample estimate $(R-b)g$ for the baselines $b=0$, $b=\mathbb E[R]=0.8$ and $b=b^\star$.
+\end{exercise}
+\begin{solution}
+The true gradient is $\sigma(1-\sigma)=0.16$. Variance $=\mathbb E[(R-b)^2g^2]-0.16^2$. $b=0$: $0.8\times1\times0.04-0.0256=0.0064$. $b=0.8$: $0.8\times0.2^2\times0.04+0.2\times0.8^2\times0.64-0.0256=0.00128+0.08192-0.0256=0.0576$, 9 times the no-baseline value. $b^\star=\mathbb E[Rg^2]/\mathbb E[g^2]=0.8\times0.04/(0.8\times0.04+0.2\times0.64)=0.032/0.16=0.2$: both outcomes give the estimate $0.16$ ($0.8\times0.2$ and $(-0.2)(-0.8)$), so the variance is 0. The reason: at high accuracy the rare wrong response has a large $\|g\|^2$, so the optimal baseline should lean toward its reward 0, not toward the mean reward 0.8. (With two outcomes and one parameter the optimal baseline always brings the variance to 0; that is a special case.)
+\end{solution}
+
+\begin{exercise}
+(Importance sampling) Four samples from $q$ have importance weights $(2.0,0.5,0.5,0.6)$ and $f$ values $(1,0,1,1)$. Find the ordinary importance-sampling estimate, the self-normalized estimate and the effective sample size.
+\end{exercise}
+\begin{solution}
+Ordinary: $(2.0+0+0.5+0.6)/4=3.1/4=0.775$. Self-normalized: $3.1/(2.0+0.5+0.5+0.6)=3.1/3.6\approx0.861$. Effective sample size: $3.6^2/(4+0.25+0.25+0.36)=12.96/4.86\approx2.67$: the 4 samples are worth only about 2.7 ``equally weighted'' ones.
+\end{solution}
+
+\begin{exercise}
+(Unbiased pass@$k$) (a) For $n=3$, $k=2$, write the value of \eqref{eq:mp-10-passk} for $c=0,1,2,3$ and prove that its expectation is $1-(1-p)^2$. (b) With $n=10$ samples of which $c=3$ are correct, find $\widehat{\text{pass@}1}$ and $\widehat{\text{pass@}5}$.
+\end{exercise}
+\begin{solution}
+(a) $c=0$: $1-\binom32/\binom32=0$; $c=1$: $1-\binom22/\binom32=1-\frac13=\frac23$; $c=2$: $1-\binom12/3=1$ (as $\binom12=0$); $c=3$: 1. The expectation is $3p(1-p)^2\cdot\frac23+3p^2(1-p)+p^3=2p(1-p)^2+3p^2(1-p)+p^3$. Expanding: $2p-4p^2+2p^3+3p^2-3p^3+p^3=2p-p^2=1-(1-p)^2$.
+(b) pass@1: $1-\binom71/\binom{10}1=1-0.7=0.3$ (just $c/n$). pass@5: $1-\binom75/\binom{10}5=1-21/252\approx0.917$.
+\end{solution}
+
+\begin{exercise}
+(Sampling) (a) Use the inverse CDF method to sample from an exponential distribution with $\lambda=1$; what do $U=0.1,0.5,0.9$ give? (b) Word probabilities are $(0.4,0.3,0.2,0.1)$; which word does the cumulative-sum method choose for $U=0.75$? (c) For the same distribution, what is the truncated distribution of top-$p$ with $p=0.7$?
+\end{exercise}
+\begin{solution}
+(a) $X=-\ln(1-U)$: $0.105$, $0.693$, $2.303$. (b) The cumulative sums are $(0.4,0.7,0.9,1.0)$; the first one above 0.75 is 0.9, so word 3. (c) The cumulative sums before adding each word are $0,0.4,0.7,\dots$: the first two are $<0.7$ and are kept; before the third the sum is already $0.7$, so it is dropped. The truncated distribution is $(0.4,0.3)/0.7\approx(0.571,0.429)$.
+\end{solution}
+
+\begin{exercise}
+(The exponential race) Let $T_1,\dots,T_K$ be independent, with $T_w$ exponential of rate $\lambda_w$ ($P(T_w>t)=e^{-\lambda_wt}$). (a) Prove that $\min_wT_w$ is exponential with rate $\sum_w\lambda_w$. (b) Use this to explain why the Gumbel-max trick also works with unnormalized logits $z_w$.
+\end{exercise}
+\begin{solution}
+(a) $P(\min_wT_w>t)=\prod_wP(T_w>t)=e^{-(\sum_w\lambda_w)t}$. (b) The text proved $P(T_w\text{ is the smallest})=\lambda_w/\sum_v\lambda_v$. $\argmax_w(z_w-\log E_w)=\argmin_w E_we^{-z_w}$, and $E_we^{-z_w}$ is exponential with rate $e^{z_w}$, so $w$ is chosen with probability $e^{z_w}/\sum_ve^{z_v}=\softmax(\bm z)_w$, regardless of any normalizing constant.
+\end{solution}
+
+\begin{exercise}
+(Majority votes) (a) With $\alpha=0.3$, find the exact failure probability of a majority vote for $N=3$ and $N=7$, and compare with the Hoeffding bound. (b) What about $\alpha=0.55$, $N=7$?
+\end{exercise}
+\begin{solution}
+(a) $N=3$: $3(0.3)^2(0.7)+(0.3)^3=0.189+0.027=0.216$; Hoeffding $\exp(-2\cdot3\cdot0.04)\approx0.787$. $N=7$: $P(T\ge4)\approx0.126$; Hoeffding $\exp(-0.56)\approx0.571$. (b) $P(T\ge4)\approx0.608$, higher than a single voter's $0.55$: when the error rate exceeds one half, voting makes things worse.
+\end{solution}
+
+\begin{exercise}
+(The KL estimator) $\pi_\theta=(0.5,0.5)$ and $\pi_{\text{ref}}=(0.25,0.75)$. (a) Compute the true $\mathrm{KL}(\pi_\theta\|\pi_{\text{ref}})$. (b) Under $y\sim\pi_\theta$, compute the two values of $u-\log u-1$ ($u=\pi_{\text{ref}}/\pi_\theta$) and its expectation. (c) Is the simple estimator $-\log u$ also unbiased? What is its drawback?
+\end{exercise}
+\begin{solution}
+(a) $0.5\ln2+0.5\ln(2/3)\approx0.3466-0.2027=0.1438$. (b) For $u=0.5$: $0.5+0.6931-1=0.1931$; for $u=1.5$: $1.5-0.4055-1=0.0945$; expectation $0.1438$, the same as (a). (c) $-\log u$ takes the values $0.693$ and $-0.405$, also with expectation $0.1438$, so it is unbiased too; but a single sample can be negative (KL never is), and its variance is larger. $u-\log u-1$ equals $-\log u$ plus the zero-mean control variate $u-1$, and every value of it is $\ge0$.
+\end{solution}

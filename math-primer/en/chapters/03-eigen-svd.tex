@@ -1,0 +1,604 @@
+\chapter{Eigenvalues, SVD and Rotations}
+\label{mp:03}
+
+\begin{intuition}
+Chapter 8 says: at every step an RNN multiplies the gradient by the same matrix $W_h$, just as multiplying $0.9$ by itself 50 times gives about $0.00515$ and multiplying $1.1$ by itself 50 times gives about $117.4$. But $W_h$ is a matrix, not a number: what does ``the size of a matrix'' even mean? The answer is the subject of this chapter: \textbf{eigenvalues} tell us by what number a matrix ``multiplies'' along certain special directions, and \textbf{singular values} tell us how much a matrix can stretch a vector at most.
+
+The same tools explain several other things: why LoRA gets away with a low-rank matrix (the singular values decay quickly); why RoPE encodes position with ``rotations'' (a rotation does not change length, and the angle between two rotated vectors depends only on the difference of positions); why state space models such as Mamba do not blow up (the eigenvalues of the matrix exponential $e^{\Delta A}$ lie inside the unit circle). This chapter starts from $2\times2$ matrices and works its way up to these conclusions.
+\end{intuition}
+
+\section{Where the notes use this}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.32\textwidth}X}
+\toprule
+Item of this chapter & Use in the main book\\
+\midrule
+Eigenvalues, diagonalization, matrix powers & Chapter 8 (intuition for vanishing and exploding gradients); Chapter 8, Advanced ($W_h^{t-k}=Q\Lambda^{t-k}Q^{-1}$); Chapter 24, Advanced (eigenvalues decide the stability of an SSM)\\
+Spectral radius, matrix series & Chapter 8, Advanced (spectral radius $\le$ spectral norm); Chapter 19, Advanced ($(I-U)^{-1}$ converges when the spectral radius is below 1)\\
+Symmetric matrices, quadratic forms, positive semidefiniteness & Chapter 1, Advanced (the softmax Jacobian is PSD, LSE is convex); Chapter 5, Advanced (the logistic-regression Hessian is PSD, $H+\lambda I$ is positive definite)\\
+Spectral norm, submultiplicativity & Chapter 8, Advanced ($\|\partial\bm h_t/\partial\bm h_k\|\le(\gamma\sigma_{\max})^{t-k}$)\\
+SVD, truncated SVD, Eckart--Young & Chapter 6 and Chapter 6, Advanced (PPMI + SVD word vectors); Chapter 13 and Chapter 13, Advanced (why low rank suffices for LoRA; AdaLoRA allocates rank by singular values)\\
+Orthogonal matrices, 2-D rotations & Chapter 14 and Chapter 14, Advanced (RoPE, $R(a)^\top R(b)=R(b-a)$, length preservation)\\
+Complex numbers and $e^{i\theta}$ & Chapter 14 and Chapter 14, Advanced (deriving RoPE by viewing 2-D vectors as complex numbers); Chapter 24, Advanced (the real part of a complex eigenvalue sets the decay)\\
+Matrix exponential $e^{At}$ & Chapter 24, Advanced (zero-order-hold discretization $\bar A=e^{\Delta A}$, ``discretization is gating'')\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+This chapter uses matrix multiplication, transposes, inverses, diagonal matrices, outer products and rank from Chapter 2 of this booklet.
+
+\section{Eigenvalues and eigenvectors}
+
+\subsection{Definition and geometric meaning}
+
+In general a matrix $A$ changes both the length and the direction of a vector. But along some special directions, $A$ only stretches:
+\begin{equation}
+A\bm v=\lambda\bm v,\qquad \bm v\neq\bm 0 .
+\label{eq:mp-03-eig}
+\end{equation}
+Such a nonzero vector $\bm v$ is an \textbf{eigenvector} of $A$, and the number $\lambda$ is the corresponding \textbf{eigenvalue}. $\lambda>1$ means stretching along this direction, $0<\lambda<1$ shrinking, $\lambda<0$ also flipping, and $\lambda=0$ squashing to $\bm 0$ (then $A$ is not invertible). Any nonzero multiple of an eigenvector is still an eigenvector, so what we really care about is the ``direction''.
+
+\subsection{Finding the eigenvalues of a $2\times2$ matrix}
+
+\eqref{eq:mp-03-eig} can be rewritten as $(A-\lambda I)\bm v=\bm 0$. A nonzero solution $\bm v$ means that $A-\lambda I$ is not invertible, i.e.\ its determinant is 0 (Chapter 2 of this booklet). For $A=\begin{pmatrix}a&b\\c&d\end{pmatrix}$:
+\[
+\det(A-\lambda I)=(a-\lambda)(d-\lambda)-bc=\lambda^2-(a+d)\lambda+(ad-bc)=0 .
+\]
+This quadratic equation is called the \textbf{characteristic equation}. Notice that the linear coefficient is the trace $\operatorname{tr}A=a+d$ and the constant term is the determinant $\det A$. By Vieta's formulas:
+\begin{equation}
+\lambda_1+\lambda_2=\operatorname{tr}A,\qquad \lambda_1\lambda_2=\det A .
+\label{eq:mp-03-vieta}
+\end{equation}
+(Both also hold for $n\times n$ matrices: the eigenvalues sum to the trace and multiply to the determinant.)
+
+\begin{example}
+$A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$. The characteristic equation is $\lambda^2-4\lambda+3=0$, so $\lambda_1=3$ and $\lambda_2=1$.
+\begin{itemize}
+  \item $\lambda=3$: $(A-3I)\bm v=\begin{pmatrix}-1&1\\1&-1\end{pmatrix}\bm v=\bm 0$ gives $\bm v_1=(1,1)^\top$. Check: $A\bm v_1=(3,3)^\top=3\bm v_1$.
+  \item $\lambda=1$: $\begin{pmatrix}1&1\\1&1\end{pmatrix}\bm v=\bm 0$ gives $\bm v_2=(1,-1)^\top$, and $A\bm v_2=(1,-1)^\top$.
+\end{itemize}
+Geometrically: $A$ stretches the diagonal direction $(1,1)$ by a factor 3 and leaves the anti-diagonal direction $(1,-1)$ unchanged. Check \eqref{eq:mp-03-vieta}: $3+1=4=\operatorname{tr}A$ and $3\times1=3=\det A$.
+\end{example}
+
+\begin{example}
+The triangular matrix $N=\begin{pmatrix}1&2\\0&3\end{pmatrix}$: the characteristic equation is $(1-\lambda)(3-\lambda)=0$, so the eigenvalues are the diagonal entries 1 and 3. The eigenvectors are $(1,0)^\top$ and $(1,1)^\top$ (check $N(1,1)^\top=(3,3)^\top$). Notice that these two directions are \textbf{not perpendicular}; we will see that this cannot happen for symmetric matrices.
+\end{example}
+
+Eigenvalues can also be complex. The matrix $\begin{pmatrix}0&-1\\1&0\end{pmatrix}$, which rotates counter-clockwise by $90^\circ$, changes the direction of every nonzero vector and has no real eigenvector; its characteristic equation $\lambda^2+1=0$ has the roots $\pm i$. Section~\ref{sec:mp-03-complex} of this chapter explains this.
+
+\section{Diagonalization, matrix powers and the spectral radius}
+
+\subsection{Diagonalization}
+
+If an $n\times n$ matrix $A$ has $n$ linearly independent eigenvectors $\bm v_1,\dots,\bm v_n$ (eigenvalues $\lambda_1,\dots,\lambda_n$), put them in a matrix $Q=[\bm v_1\ \cdots\ \bm v_n]$ and let $\Lambda=\operatorname{diag}(\lambda_1,\dots,\lambda_n)$. Column by column, $AQ=[\lambda_1\bm v_1\ \cdots\ \lambda_n\bm v_n]=Q\Lambda$, and $Q$ is invertible, so
+\begin{equation}
+A=Q\Lambda Q^{-1}.
+\label{eq:mp-03-diag}
+\end{equation}
+This is called \textbf{diagonalization}. It says: switch to the ``eigenvector coordinate system'' (multiply by $Q^{-1}$), where $A$ just multiplies each coordinate axis by a number (multiply by $\Lambda$), then switch back (multiply by $Q$). When the $n$ eigenvalues are all different, diagonalization is always possible; a few matrices cannot be diagonalized, such as $\begin{pmatrix}0.9&1\\0&0.9\end{pmatrix}$ later in this chapter.
+
+\subsection{Matrix powers}
+
+The biggest benefit of diagonalization is that powers become trivial:
+\[
+A^t=(Q\Lambda Q^{-1})(Q\Lambda Q^{-1})\cdots(Q\Lambda Q^{-1})=Q\Lambda^tQ^{-1},\qquad \Lambda^t=\operatorname{diag}(\lambda_1^t,\dots,\lambda_n^t),
+\]
+since all the inner $Q^{-1}Q$ cancel. So if we write a vector as a combination of eigenvectors, $\bm x=\sum_ic_i\bm v_i$, then
+\begin{equation}
+A^t\bm x=\sum_{i}c_i\lambda_i^t\,\bm v_i .
+\label{eq:mp-03-power}
+\end{equation}
+\textbf{Each eigendirection changes by its own factor $\lambda_i^t$}: directions with $|\lambda_i|<1$ decay exponentially, and directions with $|\lambda_i|>1$ grow exponentially.
+
+\begin{example}
+Again take $A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$ and compute $A^{10}$. Since $(1,0)^\top=\tfrac12(1,1)^\top+\tfrac12(1,-1)^\top$, we get $A^{10}(1,0)^\top=\tfrac12\cdot3^{10}(1,1)^\top+\tfrac12\cdot1^{10}(1,-1)^\top=(29525,29524)^\top$. Likewise the second column is $(29524,29525)^\top$, i.e.\ $A^{10}=\begin{pmatrix}29525&29524\\29524&29525\end{pmatrix}$. Dozens of multiplications have become one power.
+\end{example}
+
+\subsection{The spectral radius}
+
+The \textbf{spectral radius} is the largest absolute value (modulus, for complex numbers) of the eigenvalues: $\rho(A)=\max_i|\lambda_i|$.
+
+\begin{keyidea}
+$A^t\to0$ (as $t\to\infty$) if and only if $\rho(A)<1$. For diagonalizable matrices this follows directly from \eqref{eq:mp-03-power}; it holds for all matrices (the proof uses the Jordan normal form and is omitted here).
+\end{keyidea}
+
+\paragraph{The geometric series for matrices.} The geometric series of numbers, $1+u+u^2+\cdots=\frac{1}{1-u}$ for $|u|<1$, has a matrix version: when $\rho(U)<1$,
+\begin{equation}
+I+U+U^2+\cdots=(I-U)^{-1}.
+\label{eq:mp-03-neumann}
+\end{equation}
+Reason: $(I-U)(I+U+\cdots+U^{t-1})=I-U^t$ (the middle terms cancel in pairs), and $U^t\to0$. This is called the Neumann series; Chapter 19, Advanced uses it to add up, in one go, the probabilities of chains of unary rules of any length.
+
+\begin{example}
+$U=\begin{pmatrix}0&0.5\\0.5&0\end{pmatrix}$ has eigenvalues $\pm0.5$, so $\rho(U)=0.5<1$. Notice $U^2=0.25I$, so the series is $(I+U)(1+0.25+0.25^2+\cdots)=\tfrac43(I+U)=\begin{pmatrix}4/3&2/3\\2/3&4/3\end{pmatrix}$. Inverting directly: $I-U=\begin{pmatrix}1&-0.5\\-0.5&1\end{pmatrix}$, $\det=0.75$, and the inverse is $\frac1{0.75}\begin{pmatrix}1&0.5\\0.5&1\end{pmatrix}$, exactly the same.
+\end{example}
+
+\section{Orthogonal matrices}
+
+A square matrix $Q$ with
+\[
+Q^\top Q=I
+\]
+is called an \textbf{orthogonal matrix}. In the ``row times column'' view, $(Q^\top Q)_{ij}=\bm q_i^\top\bm q_j$, so the condition says: \textbf{the columns of $Q$ have length 1 and are pairwise perpendicular} (they are orthonormal).
+
+\begin{mathbox}
+\begin{itemize}
+  \item The inverse is the transpose: $Q^{-1}=Q^\top$. (Inversion for free!)
+  \item Dot products are preserved: $(Q\bm x)^\top(Q\bm y)=\bm x^\top Q^\top Q\bm y=\bm x^\top\bm y$. Hence lengths $\|Q\bm x\|=\|\bm x\|$ and angles are preserved.
+  \item The product of two orthogonal matrices is orthogonal: $(Q_1Q_2)^\top Q_1Q_2=Q_2^\top Q_2=I$. A block-diagonal matrix whose blocks are all orthogonal is orthogonal.
+  \item A real eigenvalue can only be $\pm1$ (lengths do not change); complex eigenvalues all have modulus 1.
+\end{itemize}
+\end{mathbox}
+
+Geometrically, orthogonal matrices are ``rigid motions'': rotations, or rotations combined with one mirror reflection. The 2-D rotation matrix of Section~\ref{sec:mp-03-rot} is the most important example.
+
+\section{Symmetric matrices and the spectral theorem}
+
+\begin{keyidea}[title={The spectral theorem}]
+A real symmetric matrix $A=A^\top$ has only real eigenvalues, and we can choose unit eigenvectors that are \textbf{pairwise perpendicular}. That is, there is an orthogonal matrix $Q$ and a real diagonal matrix $\Lambda$ with
+\begin{equation}
+A=Q\Lambda Q^\top=\sum_{i=1}^{n}\lambda_i\,\bm q_i\bm q_i^\top .
+\label{eq:mp-03-spectral}
+\end{equation}
+\end{keyidea}
+
+\paragraph{Intuition.} A symmetric matrix does something very ``clean'': it picks a set of mutually perpendicular axes and stretches along axis $i$ by $\lambda_i$, with no ``twisting'' at all. The second form says that it is a weighted sum of $n$ rank-1 projections $\bm q_i\bm q_i^\top$ (outer products and projections, Chapter 2 of this booklet). Compare the triangular matrix $N$ above: it is not symmetric, and its eigendirections are not perpendicular.
+
+\paragraph{Why are eigenvectors for different eigenvalues perpendicular?} Let $A\bm v_1=\lambda_1\bm v_1$, $A\bm v_2=\lambda_2\bm v_2$ with $\lambda_1\ne\lambda_2$. Compute $\bm v_1^\top A\bm v_2$ twice:
+\[
+\bm v_1^\top(A\bm v_2)=\lambda_2\,\bm v_1^\top\bm v_2,\qquad
+\bm v_1^\top A\bm v_2=(A^\top\bm v_1)^\top\bm v_2=(A\bm v_1)^\top\bm v_2=\lambda_1\,\bm v_1^\top\bm v_2 .
+\]
+Subtracting, $(\lambda_1-\lambda_2)\bm v_1^\top\bm v_2=0$, so $\bm v_1^\top\bm v_2=0$. (The proof that the eigenvalues are real is similar: compute the same quantity for a possibly complex eigenvector using the conjugate transpose; when eigenvalues repeat one can still choose perpendicular eigenvectors. See a linear algebra textbook for the full proof.)
+
+The matrix $A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$ from before is an example: $(1,1)$ and $(1,-1)$ are perpendicular; after normalization $Q=\frac1{\sqrt2}\begin{pmatrix}1&1\\1&-1\end{pmatrix}$ and $A=3\bm q_1\bm q_1^\top+1\cdot\bm q_2\bm q_2^\top$.
+
+\section{Quadratic forms and positive definite matrices}
+
+\subsection{Quadratic forms}
+
+For a symmetric matrix $A$, the function $\bm x\mapsto\bm x^\top A\bm x=\sum_{i,j}A_{ij}x_ix_j$ is called a \textbf{quadratic form}. For example, with $A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$, $\bm x^\top A\bm x=2x_1^2+2x_1x_2+2x_2^2$. It is the multi-dimensional version of ``which way a parabola opens'': the one-variable function $ax^2$ opens upwards when $a>0$; what makes a quadratic form ``open upwards in every direction''?
+
+\subsection{Positive definite and positive semidefinite}
+
+\begin{mathbox}
+A symmetric matrix $A$ is
+\begin{itemize}
+  \item \textbf{positive semidefinite} (PSD, written $A\succeq0$) if $\bm x^\top A\bm x\ge0$ for all $\bm x$;
+  \item \textbf{positive definite} (written $A\succ0$) if $\bm x^\top A\bm x>0$ for all $\bm x\neq\bm 0$.
+\end{itemize}
+$A\succeq B$ means $A-B\succeq0$.
+
+\textbf{Test}: $A\succeq0$ $\iff$ all eigenvalues are $\ge0$; $A\succ0$ $\iff$ all eigenvalues are $>0$.
+
+Proof: by the spectral theorem, let $\bm y=Q^\top\bm x$ (the coordinates of $\bm x$ in the eigenvector system); then
+\[
+\bm x^\top A\bm x=\bm x^\top Q\Lambda Q^\top\bm x=\bm y^\top\Lambda\bm y=\sum_i\lambda_iy_i^2 .
+\]
+If all $\lambda_i\ge0$ this is clearly $\ge0$; conversely, if some $\lambda_i<0$, taking $\bm x=\bm q_i$ gives the value $\lambda_i<0$.
+\end{mathbox}
+
+\begin{example}
+$\begin{pmatrix}2&1\\1&2\end{pmatrix}$ has eigenvalues 3 and 1, both positive: positive definite. $\begin{pmatrix}1&2\\2&1\end{pmatrix}$ has eigenvalues 3 and $-1$: it is \textbf{indefinite}. With $\bm x=(1,-1)^\top$, $\bm x^\top A\bm x=1-4+1=-2<0$; the surface looks like a saddle.
+\end{example}
+
+\paragraph{Common sources of PSD matrices.}
+\begin{itemize}
+  \item \textbf{$X^\top X$ is always PSD}: $\bm v^\top X^\top X\bm v=\|X\bm v\|^2\ge0$.
+  \item \textbf{Covariance matrices}: $\bm v^\top\Sigma\bm v=\operatorname{Var}(\bm v^\top\bm x)\ge0$. The trace is the sum of the variances of the components (the ``total variance'' of Chapter 16, Advanced).
+  \item \textbf{The softmax Jacobian} $J=\operatorname{diag}(\bm p)-\bm p\bm p^\top$ (Chapter 1, Advanced): $\bm v^\top J\bm v=\sum_ip_iv_i^2-\big(\sum_ip_iv_i\big)^2$, which is exactly ``the variance of $v_i$ when $i$ is drawn with probabilities $\bm p$'', hence $\ge0$.
+\end{itemize}
+
+\begin{example}
+$\bm p=(0.5,0.3,0.2)$.
+\[
+J=\operatorname{diag}(\bm p)-\bm p\bm p^\top=\begin{pmatrix}0.25&-0.15&-0.10\\-0.15&0.21&-0.06\\-0.10&-0.06&0.16\end{pmatrix}.
+\]
+Every row sums to 0, so $J\bm 1=\bm 0$ and one eigenvalue is 0; a numerical computation gives the other two eigenvalues as about $0.2319$ and $0.3881$, both nonnegative, so $J$ is PSD but not positive definite. With $\bm v=(1,0,0)^\top$: $\bm v^\top J\bm v=0.25$, and ``the variance of $v_i$'' is $E[v^2]-E[v]^2=0.5-0.25=0.25$, in agreement.
+\end{example}
+
+\paragraph{NLP connection: convexity and regularization.} The shape of a function of several variables near a point is governed by the quadratic form of its Hessian (the matrix of second derivatives): $f(\bm w+\bm v)\approx f(\bm w)+\nabla f^\top\bm v+\tfrac12\bm v^\top H\bm v$. If $H\succeq0$ everywhere, the function is \textbf{convex}, and every local minimum is a global minimum. Chapter 5, Advanced proves that the logistic-regression Hessian $\frac1N\sum_n\sigma_n(1-\sigma_n)\bm x_n\bm x_n^\top$ is PSD. Adding the L2 term $\frac\lambda2\|\bm w\|^2$ turns the Hessian into $H+\lambda I$: if $H\bm q=\mu\bm q$ then $(H+\lambda I)\bm q=(\mu+\lambda)\bm q$, so \textbf{every eigenvalue goes up by $\lambda$}. All eigenvalues are then $\ge\lambda>0$, the matrix is positive definite, and the minimizer is unique.
+
+\section{Matrix norms and vanishing or exploding gradients}
+
+\subsection{The spectral norm}
+
+Everyone knows the length of a vector, $\|\bm x\|=\sqrt{\bm x^\top\bm x}$. The most natural definition of the ``size'' of a matrix is \textbf{the largest factor by which it can stretch a vector}:
+\begin{equation}
+\|A\|=\max_{\bm x\neq\bm 0}\frac{\|A\bm x\|}{\|\bm x\|}.
+\label{eq:mp-03-specnorm}
+\end{equation}
+This is the \textbf{spectral norm}, also called the operator 2-norm. The next section shows that it equals the largest singular value $\sigma_{\max}(A)$.
+
+\begin{mathbox}
+\begin{itemize}
+  \item \textbf{Submultiplicativity}: $\|AB\|\le\|A\|\,\|B\|$. Proof: $\|AB\bm x\|\le\|A\|\,\|B\bm x\|\le\|A\|\,\|B\|\,\|\bm x\|$.
+  \item Diagonal matrices: $\|\operatorname{diag}(\bm v)\|=\max_i|v_i|$; orthogonal matrices: $\|Q\|=1$.
+  \item Symmetric matrices: $\|A\|=\max_i|\lambda_i|=\rho(A)$ (by the spectral theorem, $\|A\bm x\|^2=\sum_i\lambda_i^2y_i^2$).
+  \item General matrices: $\rho(A)\le\|A\|$. Proof: if $A\bm v=\lambda\bm v$ then $|\lambda|\,\|\bm v\|=\|A\bm v\|\le\|A\|\,\|\bm v\|$.
+  \item Relation to the Frobenius norm (Chapter 2 of this booklet): $\|A\|\le\|A\|_F$.
+\end{itemize}
+\end{mathbox}
+
+\begin{example}
+\textbf{Spectral radius below 1, but the norm can grow first.} $T=\begin{pmatrix}0.9&1\\0&0.9\end{pmatrix}$ has the eigenvalue $0.9$ twice, so $\rho(T)=0.9<1$ and eventually $T^t\to0$. But $T$ is not symmetric, and $\|T\|\approx1.530>1$. One can check that $T^t=\begin{pmatrix}0.9^t&t\cdot0.9^{t-1}\\0&0.9^t\end{pmatrix}$; numerically
+\[
+\|T^{10}\|\approx3.905,\qquad \|T^{50}\|\approx0.286,\qquad \|T^{100}\|\approx0.00295 .
+\]
+It first grows to almost 4 and only then decays. This is why Chapter 8, Advanced says the eigenvalue criterion is ``tighter but harder to use'': short-term behaviour is controlled by the norm, long-term behaviour by the spectral radius. (This $T$ has only one eigendirection and cannot be diagonalized.)
+\end{example}
+
+\subsection{NLP connection: vanishing and exploding gradients in RNNs}
+
+In Chapter 8, Advanced the gradient from step $k$ to step $t$ contains a product of Jacobian matrices, each factor being $\operatorname{diag}(1-\bm h_j^2)\,W_h$. Bounding factor by factor with submultiplicativity, and noting that the diagonal factor has norm at most $\gamma=\sup|\tanh'|=1$,
+\[
+\Big\|\frac{\partial\bm h_t}{\partial\bm h_k}\Big\|\le\big(\gamma\,\sigma_{\max}(W_h)\big)^{t-k}.
+\]
+For example, with $\sigma_{\max}(W_h)=0.9$ the bound is $0.9^{20}\approx0.122$ at a distance of 20 steps and about $0.00515$ at 50 steps: distant signals barely get back. Without the nonlinearity, $\partial\bm h_t/\partial\bm h_k=W_h^{t-k}=Q\Lambda^{t-k}Q^{-1}$, and by \eqref{eq:mp-03-power} eigendirections with modulus below 1 vanish and those above 1 explode. The LSTM cell path replaces ``multiply by the same matrix again and again'' with ``multiply by the diagonal matrix $\operatorname{diag}(\bm f_t)$'': the dimensions do not interfere, and when the forget gate is close to 1 the product stays close to 1.
+
+\section{The singular value decomposition (SVD)}
+
+\subsection{The theorem and its geometry}
+
+The eigendecomposition works only for (diagonalizable) square matrices, and the eigenvectors need not be perpendicular. The \textbf{singular value decomposition} (SVD) holds for matrices of \textbf{any} shape, and both outer factors are orthogonal.
+
+\begin{keyidea}[title={Singular value decomposition}]
+Every $A\in\R^{m\times n}$ can be written as
+\begin{equation}
+A=U\Sigma V^\top=\sum_{i=1}^{p}\sigma_i\,\bm u_i\bm v_i^\top,\qquad p=\min(m,n),
+\label{eq:mp-03-svd}
+\end{equation}
+where $U\in\R^{m\times m}$ and $V\in\R^{n\times n}$ are orthogonal, and $\Sigma\in\R^{m\times n}$ has nonnegative entries $\sigma_1\ge\sigma_2\ge\cdots\ge\sigma_p\ge0$ on its diagonal and zeros elsewhere. The $\sigma_i$ are the \textbf{singular values}; $\bm u_i$ and $\bm v_i$ are the left and right singular vectors.
+\end{keyidea}
+
+\paragraph{Geometry: rotate, stretch, rotate.} Read $A\bm x=U\big(\Sigma(V^\top\bm x)\big)$: first rotate (or reflect) with $V^\top$, then stretch along the coordinate axes by $\sigma_i$, finally rotate again with $U$. So $A$ turns the unit circle into an ellipse whose semi-axes have lengths equal to the singular values and directions $\bm u_i$.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8]
+  \draw[->,gray] (-1.5,0)--(1.5,0); \draw[->,gray] (0,-1.5)--(0,1.5);
+  \draw[thick,blue] (0,0) circle (1);
+  \draw[->,thick] (0,0)--(0.707,0.707) node[above right] {$\bm v_1$};
+  \draw[->,thick] (0,0)--(0.707,-0.707) node[below right] {$\bm v_2$};
+  \node at (0,-1.9) {unit circle};
+  \draw[->,thick] (2.2,0)--(3.6,0) node[midway,above] {$A$};
+  \begin{scope}[xshift=6.2cm]
+    \draw[->,gray] (-2.2,0)--(2.2,0); \draw[->,gray] (0,-2.4)--(0,2.4);
+    \draw[thick,red,rotate=71.57] (0,0) ellipse (2.236 and 0.745);
+    \draw[->,thick] (0,0)--(0.707,2.121) node[above] {$\sigma_1\bm u_1$};
+    \draw[->,thick] (0,0)--(0.707,-0.236) node[right] {$\sigma_2\bm u_2$};
+    \node at (0,-2.8) {ellipse (sketch, lengths scaled by $1/3$)};
+  \end{scope}
+\end{tikzpicture}
+\end{center}
+
+\subsection{How to compute it: through $A^\top A$}
+
+From \eqref{eq:mp-03-svd}, $A^\top A=V\Sigma^\top U^\top U\Sigma V^\top=V(\Sigma^\top\Sigma)V^\top$. This is exactly the spectral decomposition of the symmetric PSD matrix $A^\top A$! Therefore:
+\begin{itemize}
+  \item the right singular vectors $\bm v_i$ are the unit eigenvectors of $A^\top A$;
+  \item the singular values are the square roots of the eigenvalues of $A^\top A$: $\sigma_i=\sqrt{\lambda_i(A^\top A)}$;
+  \item the left singular vectors (for $\sigma_i>0$) are $\bm u_i=A\bm v_i/\sigma_i$.
+\end{itemize}
+
+\begin{example}
+$A=\begin{pmatrix}3&0\\4&5\end{pmatrix}$. $A^\top A=\begin{pmatrix}25&20\\20&25\end{pmatrix}$ has eigenvalues 45 and 5, with eigenvectors $\bm v_1=\frac1{\sqrt2}(1,1)^\top$ and $\bm v_2=\frac1{\sqrt2}(1,-1)^\top$. So $\sigma_1=\sqrt{45}=3\sqrt5\approx6.708$ and $\sigma_2=\sqrt5\approx2.236$.
+\[
+\bm u_1=\frac{A\bm v_1}{\sigma_1}=\frac{(3,9)^\top/\sqrt2}{3\sqrt5}=\frac{(1,3)^\top}{\sqrt{10}},\qquad
+\bm u_2=\frac{A\bm v_2}{\sigma_2}=\frac{(3,-1)^\top/\sqrt2}{\sqrt5}=\frac{(3,-1)^\top}{\sqrt{10}}.
+\]
+$\bm u_1\perp\bm u_2$ ($3-3=0$). Check with the outer-product form:
+\[
+\sigma_1\bm u_1\bm v_1^\top=\frac32\begin{pmatrix}1&1\\3&3\end{pmatrix}=\begin{pmatrix}1.5&1.5\\4.5&4.5\end{pmatrix},\quad
+\sigma_2\bm u_2\bm v_2^\top=\frac12\begin{pmatrix}3&-3\\-1&1\end{pmatrix}=\begin{pmatrix}1.5&-1.5\\-0.5&0.5\end{pmatrix},
+\]
+which add up to exactly $A$. Also: $\sigma_1\sigma_2=15=|\det A|$ and $\sigma_1^2+\sigma_2^2=50=3^2+4^2+5^2=\|A\|_F^2$.
+\end{example}
+
+\begin{mathbox}
+\begin{itemize}
+  \item $\operatorname{rank}(A)=$ the number of nonzero singular values (the number of nonzero terms in the outer-product form).
+  \item $\|A\|=\sigma_1$ (spectral norm) and $\|A\|_F^2=\sum_i\sigma_i^2$.
+  \item The singular values of a symmetric matrix are the absolute values of its eigenvalues; for a symmetric PSD matrix the SVD is the spectral decomposition.
+  \item The ``compact SVD'' keeps only the nonzero singular values: $A=U_r\Sigma_rV_r^\top$ with $U_r\in\R^{m\times r}$, $\Sigma_r\in\R^{r\times r}$, $V_r\in\R^{n\times r}$.
+\end{itemize}
+\end{mathbox}
+
+\section{Truncated SVD and the Eckart--Young theorem}
+
+The outer-product form \eqref{eq:mp-03-svd} splits $A$ into rank-1 layers sorted by ``importance'': $\sigma_1\bm u_1\bm v_1^\top$ matters most, then $\sigma_2\bm u_2\bm v_2^\top$, and so on. Keeping only the first $r$ layers gives the \textbf{truncated SVD}
+\[
+A_r=\sum_{i=1}^{r}\sigma_i\bm u_i\bm v_i^\top=U_r\Sigma_rV_r^\top,\qquad \operatorname{rank}(A_r)\le r .
+\]
+
+\begin{keyidea}[title={The Eckart--Young(--Mirsky) theorem}]
+Among all matrices of rank at most $r$, $A_r$ is the closest to $A$:
+\begin{equation}
+\min_{\operatorname{rank}(M)\le r}\|A-M\|_F=\|A-A_r\|_F=\Big(\sum_{i>r}\sigma_i^2\Big)^{1/2},\qquad
+\min_{\operatorname{rank}(M)\le r}\|A-M\|=\sigma_{r+1}.
+\label{eq:mp-03-ey}
+\end{equation}
+\end{keyidea}
+
+\paragraph{Why (proof of the spectral-norm version).} $A-A_r=\sum_{i>r}\sigma_i\bm u_i\bm v_i^\top$ is itself an SVD whose largest singular value is $\sigma_{r+1}$, so $\|A-A_r\|=\sigma_{r+1}$. Now show that no $M$ of rank $\le r$ does better: the null space of $M$ (the $\bm w$ with $M\bm w=\bm 0$) has dimension at least $n-r$, while $\bm v_1,\dots,\bm v_{r+1}$ span an $(r+1)$-dimensional space; the two dimensions add up to more than $n$, so the spaces share a nonzero vector $\bm w=\sum_{i\le r+1}c_i\bm v_i$. Then
+\[
+\|(A-M)\bm w\|=\|A\bm w\|=\Big(\sum_{i\le r+1}\sigma_i^2c_i^2\Big)^{1/2}\ge\sigma_{r+1}\|\bm w\|,
+\]
+that is, $\|A-M\|\ge\sigma_{r+1}$. The Frobenius version is proved along similar lines; here we only use the result.
+
+\begin{example}
+Continuing the example, the best rank-1 approximation of $A=\begin{pmatrix}3&0\\4&5\end{pmatrix}$ is $A_1=\begin{pmatrix}1.5&1.5\\4.5&4.5\end{pmatrix}$. The error matrix $A-A_1=\begin{pmatrix}1.5&-1.5\\-0.5&0.5\end{pmatrix}$ has Frobenius norm $\sqrt{2.25+2.25+0.25+0.25}=\sqrt5=\sigma_2$, as the theorem says. $A_1$ keeps $\sigma_1^2/(\sigma_1^2+\sigma_2^2)=45/50=90\%$ of the ``energy'' (sum of squares).
+\end{example}
+
+The program below builds a $50\times40$ matrix ``rank-3 signal + small noise'', checks that the truncation error equals the square root of the sum of the squared discarded singular values, and compares with a random rank-3 matrix:
+\begin{lstlisting}
+import numpy as np
+rng = np.random.default_rng(0)
+# a 50x40 matrix = rank-3 "signal" + small noise
+M = rng.normal(size=(50, 3)) @ rng.normal(size=(3, 40)) + 0.1 * rng.normal(size=(50, 40))
+U, s, Vt = np.linalg.svd(M, full_matrices=False)
+print("top singular values:", s[:5].round(2))
+for r in (1, 3, 10):
+    Mr = U[:, :r] * s[:r] @ Vt[:r]              # truncated SVD, rank r
+    err = np.linalg.norm(M - Mr)                # Frobenius error
+    print(r, round(err, 4), round(np.sqrt((s[r:] ** 2).sum()), 4))
+# a random rank-3 matrix of the same kind does much worse
+R = rng.normal(size=(50, 3)) @ rng.normal(size=(3, 40))
+print("random rank-3 error:", round(np.linalg.norm(M - R), 2))
+\end{lstlisting}
+Actual output:
+\begin{lstlisting}
+top singular values: [55.12 40.24 38.19  1.32  1.21]
+1 55.6287 55.6287
+3 4.1533 4.1533
+10 2.9219 2.9219
+random rank-3 error: 103.34
+\end{lstlisting}
+The first 3 singular values are large and from the 4th on they drop to about 1 (the noise): the rank-3 truncation captures almost all of the signal.
+
+\paragraph{NLP connection.}
+\begin{itemize}
+  \item \textbf{PPMI + SVD word vectors} (Chapter 6): take the truncated SVD of the $|V|\times|V|$ PPMI matrix and use row $w$ of $U_d\Sigma_d$ (or of $U_d\Sigma_d^{1/2}$ or $U_d$; all are used in practice) as the $d$-dimensional vector of word $w$. By Eckart--Young, this is the best rank-$d$ approximation in the squared-error sense. A full SVD costs $O(|V|^3)$, so in practice one computes only the top $d$ singular vectors with a sparse truncated SVD (the complexity table of Chapter 6, Advanced).
+  \item \textbf{Why LoRA is enough} (Chapter 13, Advanced): if the singular values of the ideal full fine-tuning update $\Delta W^\star$ decay quickly, then the smallest error a rank-$r$ $BA$ can reach, $\big(\sum_{i>r}\sigma_i^2\big)^{1/2}$, is small. In the program of Chapter 13, Advanced, the singular values of the learned update are $[3.239,1.537,0,0,0]$: exactly rank 2, matching the target. AdaLoRA goes further and allocates rank to each layer according to singular values.
+\end{itemize}
+
+\section{2-D rotations and RoPE}
+\label{sec:mp-03-rot}
+
+\subsection{The rotation matrix}
+
+Rotating vectors in the plane counter-clockwise by an angle $\theta$ is a linear map (rotation preserves addition and scaling). By ``column $j$ is the image of the $j$-th basis vector'' from Chapter 2 of this booklet: $\bm e_1=(1,0)^\top$ goes to $(\cos\theta,\sin\theta)^\top$ and $\bm e_2=(0,1)^\top$ goes to $(-\sin\theta,\cos\theta)^\top$, so
+\begin{equation}
+R(\theta)=\begin{pmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{pmatrix}.
+\label{eq:mp-03-rot}
+\end{equation}
+
+\begin{center}
+\begin{tikzpicture}[scale=1.6]
+  \draw[->,gray] (-0.3,0)--(1.4,0); \draw[->,gray] (0,-0.3)--(0,1.3);
+  \draw[->,thick,blue] (0,0)--(1,0.25) node[right] {$\bm x$};
+  \draw[->,thick,red] (0,0)--({cos(50)*1-sin(50)*0.25},{sin(50)*1+cos(50)*0.25}) node[above] {$R(\theta)\bm x$};
+  \draw[->] ({0.5*cos(14)},{0.5*sin(14)}) arc (14:64:0.5);
+  \node at (0.62,0.42) {$\theta$};
+\end{tikzpicture}
+\end{center}
+
+\begin{mathbox}
+\begin{itemize}
+  \item \textbf{Orthogonal}: both columns have unit length and are perpendicular ($-\cos\theta\sin\theta+\sin\theta\cos\theta=0$), so $R(\theta)^\top R(\theta)=I$: rotation does not change length.
+  \item \textbf{Angles add}: $R(a)R(b)=R(a+b)$. Multiplying out, the top-left entry is $\cos a\cos b-\sin a\sin b=\cos(a+b)$ and the bottom-left entry is $\sin a\cos b+\cos a\sin b=\sin(a+b)$, and similarly for the rest (these are the angle-addition formulas). So rotations by different angles commute.
+  \item \textbf{Transpose = rotate backwards}: $R(a)^\top=\begin{pmatrix}\cos a&\sin a\\-\sin a&\cos a\end{pmatrix}=R(-a)$.
+  \item Together: $R(a)^\top R(b)=R(b-a)$.
+\end{itemize}
+\end{mathbox}
+
+\subsection{RoPE: where the position difference comes from}
+
+RoPE rotates the query $\bm q$ at position $m$ by $m\theta$ and the key $\bm k$ at position $n$ by $n\theta$, then takes the dot product:
+\[
+\big(R(m\theta)\bm q\big)^\top\big(R(n\theta)\bm k\big)=\bm q^\top R(m\theta)^\top R(n\theta)\bm k=\bm q^\top R\big((n-m)\theta\big)\bm k .
+\]
+The result \textbf{depends only on the position difference $n-m$}: shifting both words by the same number of positions does not change the attention score. In $d$ dimensions the vector is split into $d/2$ pairs, pair $i$ uses the frequency $\theta_i=b^{-2(i-1)/d}$, and the whole map is the block-diagonal matrix $R_m=\operatorname{diag}\big(R(m\theta_1),\dots,R(m\theta_{d/2})\big)$. Each block is orthogonal, so $R_m$ is orthogonal; block-diagonal matrices multiply block by block, so $R_m^\top R_n=R_{n-m}$ (Chapter 14, Advanced).
+
+\begin{example}
+Take $\theta=30^\circ$, $\bm q=\bm k=(1,0)^\top$, with the query at position $m=1$ and the key at position $n=3$. $R(30^\circ)\bm q=(\cos30^\circ,\sin30^\circ)\approx(0.866,0.5)$ and $R(90^\circ)\bm k=(0,1)$, so the dot product is $0.5$. By the formula it should equal $\bm q^\top R(60^\circ)\bm k=\cos60^\circ=0.5$. Adding 1 to both positions ($m=2$, $n=4$) still gives $0.5$.
+\end{example}
+
+\section{Complex numbers and $e^{i\theta}$}
+\label{sec:mp-03-complex}
+
+\subsection{Basic operations}
+
+Introduce a new number $i$ with $i^2=-1$. Numbers of the form $z=x+iy$ ($x,y$ real) are \textbf{complex numbers}; $x=\operatorname{Re}z$ is the real part and $y=\operatorname{Im}z$ the imaginary part. Drawing $z$ as the point $(x,y)$ in the plane puts complex numbers in one-to-one correspondence with 2-D vectors.
+\begin{itemize}
+  \item Addition is vector addition; multiplication expands with the distributive law and uses $i^2=-1$: $(1+2i)(3-i)=3-i+6i-2i^2=5+5i$.
+  \item The \textbf{modulus} $|z|=\sqrt{x^2+y^2}$ is the length of the vector; the \textbf{conjugate} $\bar z=x-iy$ is the mirror image in the real axis, and $z\bar z=|z|^2$.
+  \item \textbf{Polar form}: $z=r(\cos\varphi+i\sin\varphi)$ with $r=|z|$ and $\varphi$ the angle with the real axis (the argument).
+\end{itemize}
+
+\subsection{Euler's formula}
+
+\begin{keyidea}[title={Euler's formula}]
+\[
+e^{i\theta}=\cos\theta+i\sin\theta .
+\]
+\end{keyidea}
+
+\paragraph{Why.} Use the series of the exponential function, $e^x=1+x+\frac{x^2}{2!}+\frac{x^3}{3!}+\cdots$, replace $x$ by $i\theta$, and use $i^2=-1,\ i^3=-i,\ i^4=1$:
+\[
+e^{i\theta}=\Big(1-\frac{\theta^2}{2!}+\frac{\theta^4}{4!}-\cdots\Big)+i\Big(\theta-\frac{\theta^3}{3!}+\frac{\theta^5}{5!}-\cdots\Big),
+\]
+and the two brackets are exactly the series of $\cos\theta$ and $\sin\theta$. Another intuition: $\frac{d}{d\theta}e^{i\theta}=ie^{i\theta}$, and multiplying by $i$ turns by $90^\circ$, so the ``velocity'' is always perpendicular to the ``position'' and the point can only move around the unit circle at constant speed. Special case: $e^{i\pi}=-1$.
+
+So the polar form can be written $z=re^{i\varphi}$, and
+\[
+\big(r_1e^{i\varphi_1}\big)\big(r_2e^{i\varphi_2}\big)=r_1r_2\,e^{i(\varphi_1+\varphi_2)}:\qquad \textbf{moduli multiply, angles add.}
+\]
+
+\subsection{Multiplying by $e^{i\theta}$ is a rotation}
+
+$e^{i\theta}$ has modulus 1, so multiplying by it does not change length; it just adds $\theta$ to the angle. Checking term by term:
+\[
+(x+iy)(\cos\theta+i\sin\theta)=(x\cos\theta-y\sin\theta)+i(x\sin\theta+y\cos\theta),
+\]
+whose real and imaginary parts are exactly the two entries of $R(\theta)\binom{x}{y}$. For example, multiplying by $i=e^{i\pi/2}$: $(3+4i)i=-4+3i$, i.e.\ $(3,4)$ turned by $90^\circ$ to $(-4,3)$. ``Angles add'' is the complex version of $R(a)R(b)=R(a+b)$.
+
+\paragraph{The dot product in complex form.} For $q=q_1+iq_2$ and $k=k_1+ik_2$,
+\[
+q\bar k=(q_1k_1+q_2k_2)+i(q_2k_1-q_1k_2),\qquad \operatorname{Re}(q\bar k)=\bm q\cdot\bm k .
+\]
+Example: $q=1+2i$, $k=3-i$, $q\bar k=(1+2i)(3+i)=1+7i$, with real part $1=1\cdot3+2\cdot(-1)$.
+
+\paragraph{NLP connection: 2-D RoPE in one line.} Chapter 14 writes the query at position $m$ as $qe^{im\theta}$ and the key at position $n$ as $ke^{in\theta}$; then
+\[
+\operatorname{Re}\Big(qe^{im\theta}\,\overline{ke^{in\theta}}\Big)=\operatorname{Re}\big(q\bar k\,e^{i(m-n)\theta}\big),
+\]
+because $\overline{e^{in\theta}}=e^{-in\theta}$. Chapter 14, Advanced goes the other way and proves that requiring ``the result depends only on $m-n$ and length is preserved'' forces the solution $f(q,m)=qe^{im\theta}$.
+
+\paragraph{Eigenvalues of a rotation matrix.} The first section said that $R(\theta)$ (for $\theta$ not a multiple of $\pi$) has no real eigenvector. Over the complex numbers, its characteristic equation $\lambda^2-2\cos\theta\,\lambda+1=0$ has roots $\lambda=\cos\theta\pm i\sin\theta=e^{\pm i\theta}$, both of modulus 1: a rotation neither enlarges nor shrinks.
+
+\paragraph{Complex exponentials and decay.} For $z=a+ib$, $e^{z}=e^ae^{ib}$, so $|e^{z}|=e^{a}$, \textbf{determined by the real part alone}. This is exactly what Chapter 24, Advanced uses: if an SSM eigenvalue $\lambda$ has $\operatorname{Re}\lambda<0$, then $|e^{\Delta\lambda}|=e^{\Delta\operatorname{Re}\lambda}<1$, so the state can only decay; the imaginary part only adds an oscillation, ``turning while decaying''.
+
+\section{The matrix exponential}
+
+\subsection{Starting from a number}
+
+The differential equation $\dot h(t)=a\,h(t)$ ($\dot h$ is the derivative with respect to time) has the solution $h(t)=e^{at}h(0)$: exponential decay for $a<0$ and exponential growth for $a>0$. State space models (Chapter 24) deal with the vector version
+\[
+\dot{\bm h}(t)=A\bm h(t),\qquad A\in\R^{N\times N}.
+\]
+
+\subsection{The diagonal case}
+
+If $A=\operatorname{diag}(\lambda_1,\dots,\lambda_N)$, the equation splits into $N$ unrelated one-dimensional equations $\dot h_n=\lambda_nh_n$, with solutions $h_n(t)=e^{\lambda_nt}h_n(0)$. In matrix form:
+\[
+\bm h(t)=e^{At}\bm h(0),\qquad e^{At}=\operatorname{diag}\big(e^{\lambda_1t},\dots,e^{\lambda_Nt}\big).
+\]
+For example, with $A=\operatorname{diag}(-1,-2)$ and $t=1$: $e^{A}=\operatorname{diag}(e^{-1},e^{-2})\approx\operatorname{diag}(0.3679,0.1353)$. Models such as Mamba use a diagonal $A$ precisely so that everything is element-wise.
+
+\subsection{General definition and properties}
+
+For a general square matrix, the \textbf{matrix exponential} is defined by imitating the series of $e^x$:
+\begin{equation}
+e^{A}=I+A+\frac{A^2}{2!}+\frac{A^3}{3!}+\cdots=\sum_{k=0}^{\infty}\frac{A^k}{k!}.
+\label{eq:mp-03-expm}
+\end{equation}
+The series converges for every square matrix. All powers of a diagonal matrix are diagonal, so plugging one in gives back the previous subsection.
+
+\begin{mathbox}
+\begin{itemize}
+  \item $e^{\bm 0}=I$; $\frac{d}{dt}e^{At}=Ae^{At}=e^{At}A$ (differentiate the series term by term), so $\bm h(t)=e^{At}\bm h(0)$ does satisfy $\dot{\bm h}=A\bm h$.
+  \item If $A$ is diagonalizable: $e^{At}=Qe^{\Lambda t}Q^{-1}$ (because $A^k=Q\Lambda^kQ^{-1}$). So the eigenvalues of $e^{At}$ are $e^{\lambda_it}$, with the same eigenvectors as $A$.
+  \item If $AB=BA$ then $e^{A+B}=e^Ae^B$; \textbf{this generally fails when they do not commute} (Exercise 10). In particular $e^{At}$ is always invertible, with inverse $e^{-At}$.
+  \item The integral formula (for invertible $A$): $\int_0^{\Delta}e^{A\sigma}d\sigma=A^{-1}\big(e^{A\Delta}-I\big)$, which you can check by integrating the series term by term; in one dimension it is $\int_0^\Delta e^{\lambda\sigma}d\sigma=\frac{e^{\lambda\Delta}-1}{\lambda}$.
+\end{itemize}
+\end{mathbox}
+
+\begin{example}
+\textbf{A rotation is a matrix exponential.} Let $J=\begin{pmatrix}0&-1\\1&0\end{pmatrix}$. Then $J^2=-I$, $J^3=-J$, $J^4=I$, exactly like the powers of $i$. Plugging into \eqref{eq:mp-03-expm}:
+\[
+e^{\theta J}=\Big(1-\frac{\theta^2}{2!}+\cdots\Big)I+\Big(\theta-\frac{\theta^3}{3!}+\cdots\Big)J=\cos\theta\,I+\sin\theta\,J=R(\theta).
+\]
+This is the matrix version of Euler's formula, with $J$ playing the role of $i$.
+\end{example}
+
+\subsection{NLP connection: discretizing an SSM}
+
+Chapter 24, Advanced turns the continuous system $\dot{\bm h}=A\bm h+Bx$ into a discrete recurrence with one time step $\Delta$ per token. Assuming the input is constant within a step (zero-order hold, ZOH), the properties above give
+\[
+\bm h_k=\bar A\bm h_{k-1}+\bar Bx_k,\qquad \bar A=e^{\Delta A},\qquad \bar B=(\Delta A)^{-1}\big(e^{\Delta A}-I\big)\Delta B .
+\]
+For diagonal $A$, element-wise: $\bar A_n=e^{\Delta\lambda_n}$ and $\bar B_n=\frac{e^{\Delta\lambda_n}-1}{\lambda_n}B_n$.
+
+\begin{example}
+$\lambda=-1$, $B=1$, $\Delta=0.1$: $\bar A=e^{-0.1}\approx0.904837$ and $\bar B=\frac{e^{-0.1}-1}{-1}=1-e^{-0.1}\approx0.095163$. The crude Euler approximation gives $\bar A\approx1+\Delta\lambda=0.9$ and $\bar B\approx\Delta B=0.1$, not far off because $\Delta$ is small (Chapter 24, Advanced mentions that Mamba uses this first-order approximation for $\bar B$).
+
+\textbf{Discretization is gating.} In general, with $\lambda=-1$ and $B=1$, $\bar A=e^{-\Delta}$ and $\bar B=1-e^{-\Delta}$. Writing $g=1-e^{-\Delta}$, the recurrence becomes $h_k=(1-g)h_{k-1}+gx_k$. If $\Delta=\operatorname{softplus}(z)=\log(1+e^z)$ then $g=\sigma(z)$; for example $z=0$ gives $\Delta=\ln2\approx0.6931$, $e^{-\Delta}=0.5$ and $g=0.5=\sigma(0)$.
+\end{example}
+
+\paragraph{Stability.} The eigenvalues of $\bar A$ are $e^{\Delta\lambda_n}$. As long as every $\operatorname{Re}\lambda_n<0$, we have $|e^{\Delta\lambda_n}|<1$, i.e.\ $\rho(\bar A)<1$, and the state cannot blow up: exactly the guarantee that the RNNs of Chapter 8 lack.
+
+\begin{summarybox}
+\begin{itemize}
+  \item $A\bm v=\lambda\bm v$: eigenvectors are the directions that are only stretched. For $2\times2$, solve $\lambda^2-(\operatorname{tr}A)\lambda+\det A=0$; the eigenvalues sum to the trace and multiply to the determinant.
+  \item If diagonalizable, $A=Q\Lambda Q^{-1}$ and $A^t=Q\Lambda^tQ^{-1}$: each eigendirection changes by $\lambda_i^t$. $A^t\to0\iff\rho(A)<1$; then $(I-U)^{-1}=\sum_kU^k$.
+  \item Orthogonal matrices $Q^\top Q=I$: the inverse is the transpose; lengths and dot products are preserved.
+  \item Spectral theorem: symmetric $A=Q\Lambda Q^\top$ with real eigenvalues and perpendicular eigenvectors. $\bm x^\top A\bm x=\sum\lambda_iy_i^2$, so PSD $\iff$ eigenvalues $\ge0$. $X^\top X$, covariance matrices and the softmax Jacobian are PSD; $H+\lambda I$ raises every eigenvalue by $\lambda$.
+  \item Spectral norm $\|A\|=\sigma_{\max}$, submultiplicative, $\rho(A)\le\|A\|$. RNN gradient $\le(\gamma\sigma_{\max})^{t-k}$.
+  \item SVD: every matrix $A=U\Sigma V^\top=\sum\sigma_i\bm u_i\bm v_i^\top$; the $\sigma_i^2$ are the eigenvalues of $A^\top A$. Eckart--Young: the truncated SVD is the best low-rank approximation, with error $\big(\sum_{i>r}\sigma_i^2\big)^{1/2}$. Used for PPMI-SVD word vectors and to explain LoRA.
+  \item $R(a)R(b)=R(a+b)$ and $R(a)^\top R(b)=R(b-a)$: RoPE scores depend only on the position difference. In complex numbers, multiplying by $e^{i\theta}$ is rotation, and $|e^{a+ib}|=e^a$.
+  \item Matrix exponential $e^{A}=\sum A^k/k!$; for diagonal $A$ take exponentials element-wise; $e^{\theta J}=R(\theta)$. ZOH discretization $\bar A=e^{\Delta A}$; $\operatorname{Re}\lambda<0$ guarantees stability, and discretization amounts to gating.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+Find the eigenvalues and eigenvectors of $A=\begin{pmatrix}4&1\\2&3\end{pmatrix}$, and check them with ``sum = trace, product = determinant''.
+\end{exercise}
+\begin{solution}
+The characteristic equation is $\lambda^2-7\lambda+10=0$, so $\lambda_1=5$ and $\lambda_2=2$. $\lambda=5$: $A-5I=\begin{pmatrix}-1&1\\2&-2\end{pmatrix}$ gives $\bm v_1=(1,1)^\top$ ($A\bm v_1=(5,5)^\top$). $\lambda=2$: $A-2I=\begin{pmatrix}2&1\\2&1\end{pmatrix}$ gives $\bm v_2=(1,-2)^\top$ ($A\bm v_2=(2,-4)^\top$). Check: $5+2=7=\operatorname{tr}A$ and $5\times2=10=12-2=\det A$. $A$ is not symmetric, and the dot product of the two eigenvectors is $1-2=-1\ne0$: they are not perpendicular.
+\end{solution}
+
+\begin{exercise}
+A linear RNN $\bm h_t=W\bm h_{t-1}$ has $W=\begin{pmatrix}0.6&0.2\\0.2&0.6\end{pmatrix}$ and $\bm h_0=(1,0)^\top$. Find $\bm h_{20}$ and say which direction decays faster.
+\end{exercise}
+\begin{solution}
+$W$ is symmetric with eigenvalues $0.8$ (vector $(1,1)$) and $0.4$ (vector $(1,-1)$). $\bm h_0=\frac12(1,1)^\top+\frac12(1,-1)^\top$, so $\bm h_{20}=\frac12\cdot0.8^{20}(1,1)^\top+\frac12\cdot0.4^{20}(1,-1)^\top$. $0.8^{20}\approx0.011529$ and $0.4^{20}\approx1.0995\times10^{-8}$, hence $\bm h_{20}\approx(0.005765,0.005765)^\top$. The $(1,-1)$ direction decays much faster; after 20 steps only the $(1,1)$ direction is left, and overall only about $1\%$ remains.
+\end{solution}
+
+\begin{exercise}
+Decide whether each symmetric matrix is positive definite, positive semidefinite or indefinite: $\begin{pmatrix}2&-1\\-1&2\end{pmatrix}$, $\begin{pmatrix}1&1\\1&1\end{pmatrix}$, $\begin{pmatrix}1&3\\3&1\end{pmatrix}$. For the indefinite one, find an $\bm x$ with $\bm x^\top A\bm x<0$; for the PSD one, say what it becomes after adding $0.1I$.
+\end{exercise}
+\begin{solution}
+First: trace 4, determinant 3, eigenvalues 3 and 1, positive definite. Second: trace 2, determinant 0, eigenvalues 2 and 0, PSD but not positive definite (the quadratic form is 0 at $\bm x=(1,-1)$). Third: trace 2, determinant $-8$, eigenvalues 4 and $-2$, indefinite; $\bm x=(1,-1)^\top$ gives $1-6+1=-4$. Adding $0.1I$ to the second moves its eigenvalues to 2.1 and 0.1: positive definite.
+\end{solution}
+
+\begin{exercise}
+(a) Use \eqref{eq:mp-03-specnorm} to prove $\|AB\|\le\|A\|\,\|B\|$. (b) A tanh RNN has $\sigma_{\max}(W_h)=0.8$. What is the upper bound on the Jacobian norm across 30 steps? (c) If the activation is the sigmoid instead ($\gamma=1/4$) and $\sigma_{\max}(W_h)=3$, what is the bound across 30 steps? Can the gradient explode in this case?
+\end{exercise}
+\begin{solution}
+(a) For any $\bm x$, $\|AB\bm x\|\le\|A\|\,\|B\bm x\|\le\|A\|\,\|B\|\,\|\bm x\|$; divide by $\|\bm x\|$ and take the maximum. (b) $(1\times0.8)^{30}\approx0.00124$. (c) $(\tfrac14\times3)^{30}=0.75^{30}\approx1.79\times10^{-4}$. Since $\gamma\sigma_{\max}=0.75<1$, the bound itself decays exponentially, so the gradient \textbf{cannot} explode, only vanish, even though $\sigma_{\max}=3>1$. This matches the conclusion of Chapter 8, Advanced: $\sigma_{\max}>1/\gamma$ is a necessary condition for explosion.
+\end{solution}
+
+\begin{exercise}
+Find the singular values of $A=\begin{pmatrix}1&2\\2&1\end{pmatrix}$, write down its best rank-1 approximation $A_1$, and check that $\|A-A_1\|_F=\sigma_2$.
+\end{exercise}
+\begin{solution}
+$A$ is symmetric with eigenvalues 3 ($\bm q_1=\frac1{\sqrt2}(1,1)$) and $-1$ ($\bm q_2=\frac1{\sqrt2}(1,-1)$); the singular values are the absolute values, $\sigma_1=3$ and $\sigma_2=1$. (For $\sigma_2$, take $\bm v_2=\bm q_2$ and $\bm u_2=-\bm q_2$ to absorb the minus sign.) $A_1=3\bm q_1\bm q_1^\top=\begin{pmatrix}1.5&1.5\\1.5&1.5\end{pmatrix}$. $A-A_1=\begin{pmatrix}-0.5&0.5\\0.5&-0.5\end{pmatrix}$, with $\|\cdot\|_F=\sqrt{4\times0.25}=1=\sigma_2$.
+\end{solution}
+
+\begin{exercise}
+Suppose the nonzero singular values of the ideal full fine-tuning update $\Delta W^\star$ are $10,6,3,1,0.5$. (a) With a LoRA of rank $r=2$, what is the smallest possible Frobenius error? What percentage of $\|\Delta W^\star\|_F$ is that, and how much energy is kept? (b) What is the smallest $r$ that brings the error down to at most $1.2$?
+\end{exercise}
+\begin{solution}
+By Eckart--Young: (a) the error is $\sqrt{3^2+1^2+0.5^2}=\sqrt{10.25}\approx3.202$; $\|\Delta W^\star\|_F=\sqrt{146.25}\approx12.093$, so the error is about $26.5\%$ of the norm; the kept energy is $(100+36)/146.25\approx93.0\%$. (b) For $r=2$, $3.202>1.2$; for $r=3$ the error is $\sqrt{1+0.25}\approx1.118\le1.2$. So $r=3$. (Note that ``error as a fraction of the norm'' looks much larger than ``fraction of energy lost'', because the former takes a square root.)
+\end{solution}
+
+\begin{exercise}
+(a) Prove $R(a)^\top R(b)=R(b-a)$. (b) Take $\theta=45^\circ$, $\bm q=(1,1)^\top$ at position $m=2$ and $\bm k=(1,0)^\top$ at position $n=1$. First rotate and take the dot product directly, then compute $\bm q^\top R((n-m)\theta)\bm k$, and check that the two agree.
+\end{exercise}
+\begin{solution}
+(a) $R(a)^\top=R(-a)$ (transposing flips the sign of the sine terms, and $\cos(-a)=\cos a$, $\sin(-a)=-\sin a$); then add angles: $R(-a)R(b)=R(b-a)$. (b) Directly: $R(90^\circ)\bm q=(-1,1)^\top$ and $R(45^\circ)\bm k=(0.7071,0.7071)^\top$, dot product $-0.7071+0.7071=0$. Formula: $n-m=-1$, $\bm q^\top R(-45^\circ)\bm k=(1,1)\cdot(\cos45^\circ,-\sin45^\circ)=0$. They agree.
+\end{solution}
+
+\begin{exercise}
+(a) Compute $(2+i)(1-3i)$ and check that moduli multiply: $|2+i|\cdot|1-3i|=|(2+i)(1-3i)|$. (b) With $q=1+2i$, $k=3-i$, $\theta=30^\circ$, $m=5$, $n=2$, compute the RoPE score $\operatorname{Re}\big(q\bar k\,e^{i(m-n)\theta}\big)$.
+\end{exercise}
+\begin{solution}
+(a) $(2+i)(1-3i)=2-6i+i-3i^2=5-5i$. $|2+i|=\sqrt5$ and $|1-3i|=\sqrt{10}$, product $\sqrt{50}=5\sqrt2$; $|5-5i|=\sqrt{50}$, equal. (b) $q\bar k=(1+2i)(3+i)=1+7i$; $(m-n)\theta=90^\circ$ and $e^{i\pi/2}=i$; $(1+7i)i=-7+i$, with real part $-7$. (Rotating $(1,2)$ by $150^\circ$ and $(3,-1)$ by $60^\circ$ with rotation matrices and taking the dot product also gives $-7$.)
+\end{solution}
+
+\begin{exercise}
+A diagonal SSM: $A=\operatorname{diag}(-0.5,-2)$, $B=(1,1)^\top$, step size $\Delta=0.2$. (a) Use ZOH to find $\bar A$ and $\bar B$. (b) Compare with the Euler approximation $I+\Delta A$, $\Delta B$. (c) Which dimension ``forgets faster''?
+\end{exercise}
+\begin{solution}
+(a) $\bar A=\operatorname{diag}(e^{-0.1},e^{-0.4})\approx\operatorname{diag}(0.9048,0.6703)$; $\bar B_n=\frac{e^{\Delta\lambda_n}-1}{\lambda_n}$: $\frac{1-e^{-0.1}}{0.5}\approx0.1903$ and $\frac{1-e^{-0.4}}{2}\approx0.1648$. (b) Euler gives $\bar A\approx\operatorname{diag}(0.9,0.6)$ and $\bar B\approx(0.2,0.2)$; the second dimension has the larger $|\Delta\lambda|=0.4$, and its approximation error is clearly larger. (c) The second dimension is multiplied by $0.6703$ per step, much less than the first dimension's $0.9048$, so it forgets faster; correspondingly the new input weight $\bar B$ matters more relative to the old state.
+\end{solution}
+
+\begin{exercise}
+(a) Use the series to prove $e^{\theta J}=R(\theta)$, where $J=\begin{pmatrix}0&-1\\1&0\end{pmatrix}$. (b) Let $A=\begin{pmatrix}0&1\\0&0\end{pmatrix}$ and $B=\begin{pmatrix}0&0\\1&0\end{pmatrix}$. Compute $e^A$, $e^B$, $e^Ae^B$, and compare with $e^{A+B}$ (hint: $A+B=\begin{pmatrix}0&1\\1&0\end{pmatrix}$ squares to $I$).
+\end{exercise}
+\begin{solution}
+(a) See the worked example in the text: $J^2=-I$, so the even powers give $\cos\theta\,I$ and the odd powers give $\sin\theta\,J$. (b) $A^2=\bm 0$, so $e^A=I+A=\begin{pmatrix}1&1\\0&1\end{pmatrix}$; likewise $e^B=\begin{pmatrix}1&0\\1&1\end{pmatrix}$; $e^Ae^B=\begin{pmatrix}2&1\\1&1\end{pmatrix}$. Let $S=A+B$; $S^2=I$, so $e^{S}=(1+\frac1{2!}+\frac1{4!}+\cdots)I+(1+\frac1{3!}+\cdots)S=\cosh1\,I+\sinh1\,S\approx\begin{pmatrix}1.5431&1.1752\\1.1752&1.5431\end{pmatrix}$. The two differ because $AB\ne BA$. The lesson: the ``law of exponents'' for matrix exponentials holds only for commuting matrices; diagonal matrices always commute, so diagonal SSMs avoid this trouble.
+\end{solution}

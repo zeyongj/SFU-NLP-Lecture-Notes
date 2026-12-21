@@ -1,0 +1,490 @@
+\chapter{矩阵}
+\label{mp:02}
+
+\begin{intuition}
+在神经网络里，几乎每一步计算都是“拿一个矩阵去乘一个向量”。一个词进入模型时是一个 $d$ 维向量（词向量，见本册第 1 章）；Transformer 把它乘上矩阵 $W_Q$、$W_K$、$W_V$ 得到查询、键和值；注意力分数是一个 $n\times n$ 的表格；输出层再乘一个矩阵，把向量变成整个词表上的打分。所以，读懂矩阵，就读懂了模型里数据是怎么流动的。
+
+举一个最小的例子：假设一个情感分类器把一句话表示成 3 维向量 $\bm x$，要给“负面、中性、正面”三类各打一个分。把三类的权重向量各放一行，组成一个 $3\times3$ 的矩阵 $W$，那么三个分数就是 $W\bm x$ 的三个分量：一次矩阵乘法同时算完三个点积。本章从“矩阵是一张表”讲起，一直讲到进阶部分用到的低秩分解（LoRA）、张量形状和因果掩码。
+\end{intuition}
+
+\section{在笔记中的用处}
+
+下表列出主书哪些章节用到了本章的哪些内容（“第 N 章”指入门部分，“第 N 章进阶”指该章的进阶部分）。
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.32\textwidth}X}
+\toprule
+本章内容 & 主书中的用处\\
+\midrule
+矩阵乘向量、线性层 & 第 1 章（矩阵一节）；第 5 章进阶（反向传播 $W_2^\top\bm\delta_2$）；第 8 章进阶（RNN 的 $W_h\bm h_{t-1}$）\\
+矩阵乘法与计算量 $O(mnk)$ & 第 10 章进阶（每个 Transformer 块的 FLOPs $24nd^2+4n^2d$）；第 13 章进阶（LoRA 的额外计算）；第 22 章进阶（CLIP 相似度矩阵 $O(N^2d)$）；第 24 章进阶（线性注意力靠结合律降低复杂度）\\
+转置 & 第 1 章；第 5 章进阶（$X^\top\Delta_1$）；第 10 章进阶代码（\texttt{transpose(-2,-1)}）；第 14 章进阶（$R_m^\top R_n$）；第 22 章进阶（相似度矩阵转置）\\
+逆矩阵 & 第 8 章进阶（$Q\Lambda Q^{-1}$）；第 19 章进阶（$(I-U)^{-1}$）；第 24 章进阶（$A^{-1}(e^{A\Delta}-I)$、双线性离散化）\\
+对角矩阵、逐元素积 $\odot$ & 第 1 章进阶（$\operatorname{diag}(\bm p)-\bm p\bm p^\top$）；第 8 章进阶（LSTM 的门）；第 14 章进阶（RMSNorm）；第 22 章进阶（低秩双线性融合）；第 24 章进阶（$(\Phi_Q\Phi_K^\top)\odot M$）\\
+外积 & 第 5 章进阶（梯度 $=\bm\delta\bm h^\top$）；第 8 章进阶；第 14 章进阶（RMSNorm 雅可比中的 $\bm x\bm x^\top$）；第 22 章进阶（$\bm a_r\bm b_r^\top$）；第 24 章进阶（$S_i=S_{i-1}+\phi(\bm k_i)\bm v_i^\top$）\\
+分块矩阵 & 第 10 章进阶（多头拼接）；第 13 章进阶（合并两个 LoRA 的练习）；第 14 章进阶（分块对角旋转 $R_m$）\\
+迹 & 第 13 章进阶（Frobenius 范数）；第 16 章进阶（协方差矩阵的迹 = 总方差）\\
+秩、低秩分解 & 第 6 章入门与进阶（PPMI 的低秩近似）；第 13 章入门与进阶（LoRA）；第 14 章进阶（MLA 的低秩压缩）；第 22 章进阶（低秩双线性池化）；第 24 章（Linformer 等低秩方法）\\
+张量与形状 & 第 5 章进阶（小批量）；第 10 章进阶代码（多头注意力的形状变换）；第 22 章进阶（$B\times B$ 的 logits）\\
+掩码矩阵 & 第 10 章入门与进阶（因果掩码、填充掩码）；第 11 章进阶代码；第 24 章进阶（下三角掩码 $M$）\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\section{矩阵是一张数表}
+
+一个 \textbf{矩阵}（matrix）就是排成长方形的一张数表。$A\in\R^{m\times n}$ 表示 $A$ 有 $m$ 行、$n$ 列，元素都是实数；第 $i$ 行第 $j$ 列的元素记作 $A_{ij}$（也常写成 $a_{ij}$）。$m\times n$ 叫作矩阵的 \textbf{形状}（shape）。例如
+\[
+A=\begin{pmatrix}1&2&0\\0&1&3\end{pmatrix}\in\R^{2\times3},\qquad A_{12}=2,\quad A_{23}=3 .
+\]
+向量是矩阵的特例：本书约定向量 $\bm x\in\R^n$ 是 \textbf{列向量}，也就是 $n\times1$ 的矩阵；$1\times n$ 的矩阵叫行向量。我们常用 $\bm a_j$ 表示 $A$ 的第 $j$ 列，用 $\bm a_i^\top$（读作“$\bm a_i$ 转置”，见下文）表示第 $i$ 行。
+
+在 NLP 里，表格随处可见：词--文档计数矩阵（行是词、列是文档）、共现矩阵（第 6 章）、把每个词向量当作一行叠起来的嵌入矩阵 $E\in\R^{|V|\times d}$，以及注意力权重矩阵（第 10 章）。
+
+\section{矩阵乘向量：两种看法}
+
+设 $A\in\R^{m\times n}$，$\bm x\in\R^n$。乘积 $A\bm x\in\R^m$ 的定义是
+\begin{equation}
+(A\bm x)_i=\sum_{j=1}^{n}A_{ij}x_j,\qquad i=1,\dots,m.
+\label{eq:mp-02-matvec}
+\end{equation}
+注意形状：$A$ 的列数必须等于 $\bm x$ 的长度，结果的长度是 $A$ 的行数。
+
+\paragraph{看法一：行乘列（点积）。} 第 $i$ 个分量就是“$A$ 的第 $i$ 行”与 $\bm x$ 的点积。所以 $W\bm x$ 就是同时算 $m$ 个点积，前面情感分类器的例子正是这样。
+
+\paragraph{看法二：列的组合。} 把 \eqref{eq:mp-02-matvec} 按列重新整理，
+\begin{equation}
+A\bm x=x_1\bm a_1+x_2\bm a_2+\cdots+x_n\bm a_n ,
+\label{eq:mp-02-colview}
+\end{equation}
+即 $\bm x$ 的分量告诉我们“每一列取多少份”。例如嵌入矩阵的转置 $E^\top$ 乘一个独热向量 $\bm e_w$（第 $w$ 个分量为 1，其余为 0），结果就是第 $w$ 个词的词向量：只取了一列。
+
+\begin{example}
+取上面的 $A$ 和 $\bm x=(2,1,1)^\top$。
+\[
+\text{行看法：}\ A\bm x=\begin{pmatrix}1\cdot2+2\cdot1+0\cdot1\\0\cdot2+1\cdot1+3\cdot1\end{pmatrix}=\begin{pmatrix}4\\4\end{pmatrix};\qquad
+\text{列看法：}\ 2\begin{pmatrix}1\\0\end{pmatrix}+1\begin{pmatrix}2\\1\end{pmatrix}+1\begin{pmatrix}0\\3\end{pmatrix}=\begin{pmatrix}4\\4\end{pmatrix}.
+\]
+两种算法结果相同，只是加法的顺序不同。
+\end{example}
+
+\paragraph{矩阵就是线性映射。} 从 \eqref{eq:mp-02-matvec} 立刻得到两条性质：对任意向量 $\bm x,\bm y$ 和实数 $c$，
+\[
+A(\bm x+\bm y)=A\bm x+A\bm y,\qquad A(c\bm x)=c\,A\bm x .
+\]
+满足这两条的函数叫 \textbf{线性映射}（linear map）。反过来，任何一个从 $\R^n$ 到 $\R^m$ 的线性映射 $f$ 都是某个矩阵：因为 $\bm x=\sum_jx_j\bm e_j$（$\bm e_j$ 是第 $j$ 个标准基向量），所以 $f(\bm x)=\sum_jx_jf(\bm e_j)$，这正是列看法 \eqref{eq:mp-02-colview}，其中第 $j$ 列 $=f(\bm e_j)$。\textbf{一句话：矩阵的第 $j$ 列就是第 $j$ 个基向量被送到的地方。} 本册第 3 章会用这句话直接写出旋转矩阵。
+
+神经网络的“线性层”是 $\bm y=W\bm x+\bm b$，严格地说加上偏置 $\bm b$ 后叫仿射映射（affine map），但习惯上仍叫线性层。
+
+\section{矩阵乘矩阵}
+
+\subsection{定义与形状规则}
+
+设 $A\in\R^{m\times k}$，$B\in\R^{k\times n}$。乘积 $AB\in\R^{m\times n}$ 定义为
+\begin{equation}
+(AB)_{ij}=\sum_{l=1}^{k}A_{il}B_{lj}.
+\label{eq:mp-02-matmul}
+\end{equation}
+形状规则是“$(m\times k)(k\times n)=m\times n$”：中间的 $k$ 必须相同并被“消掉”。
+
+\begin{center}
+\begin{tikzpicture}[scale=0.55]
+  \draw[fill=blue!10] (0,0) rectangle (2,3); \node at (1,1.5) {$A$};
+  \node[below] at (1,0) {$m\times k$};
+  \node at (2.7,1.5) {$\times$};
+  \draw[fill=green!10] (3.4,0.5) rectangle (7.4,2.5); \node at (5.4,1.5) {$B$};
+  \node[below] at (5.4,0.5) {$k\times n$};
+  \node at (8.1,1.5) {$=$};
+  \draw[fill=orange!15] (8.8,0) rectangle (12.8,3); \node at (10.8,1.5) {$AB$};
+  \node[below] at (10.8,0) {$m\times n$};
+\end{tikzpicture}
+\end{center}
+
+矩阵乘法有四种互相等价的看法，后面的内容会轮流用到：
+\begin{enumerate}
+  \item \textbf{行乘列}：$(AB)_{ij}$ 是 $A$ 的第 $i$ 行与 $B$ 的第 $j$ 列的点积。注意力分数 $QK^\top$ 的第 $(i,j)$ 个元素就是 $\bm q_i\cdot\bm k_j$。
+  \item \textbf{按列}：$AB$ 的第 $j$ 列 $=A\times(B$ 的第 $j$ 列$)$。也就是把 $A$ 分别作用在 $B$ 的每一列上。
+  \item \textbf{按行}：$AB$ 的第 $i$ 行 $=(A$ 的第 $i$ 行$)\times B$。代码里“每个词一行”的 $XW$ 就是每行各乘一次 $W$。
+  \item \textbf{外积之和}：$AB=\sum_{l=1}^{k}\bm a_l\,\bm b_l^\top$，其中 $\bm a_l$ 是 $A$ 的第 $l$ 列，$\bm b_l^\top$ 是 $B$ 的第 $l$ 行（外积见 \ref{sec:mp-02-outer} 节）。
+\end{enumerate}
+
+\begin{example}
+$A=\begin{pmatrix}1&2&0\\0&1&3\end{pmatrix}$，$B=\begin{pmatrix}1&0\\2&1\\0&1\end{pmatrix}$。按行乘列：
+\[
+AB=\begin{pmatrix}1+4+0&0+2+0\\0+2+0&0+1+3\end{pmatrix}=\begin{pmatrix}5&2\\2&4\end{pmatrix}\in\R^{2\times2}.
+\]
+用外积之和验证：$\binom10(1\ 0)+\binom21(2\ 1)+\binom03(0\ 1)=\begin{pmatrix}1&0\\0&0\end{pmatrix}+\begin{pmatrix}4&2\\2&1\end{pmatrix}+\begin{pmatrix}0&0\\0&3\end{pmatrix}=\begin{pmatrix}5&2\\2&4\end{pmatrix}$。
+
+反过来乘，$BA=\begin{pmatrix}1&2&0\\2&5&3\\0&1&3\end{pmatrix}\in\R^{3\times3}$，连形状都不一样。
+\end{example}
+
+\subsection{运算规律}
+
+\begin{mathbox}
+\begin{itemize}
+  \item \textbf{一般不交换}：$AB\neq BA$（上例连形状都不同；即使都是方阵，通常也不相等）。
+  \item \textbf{结合律}：$(AB)C=A(BC)$。理由：矩阵就是线性映射，矩阵乘积就是映射的复合“先做 $C$，再做 $B$，再做 $A$”，而函数复合本来就满足结合律。也可以直接展开：两边的 $(i,j)$ 元素都等于 $\sum_{l,p}A_{il}B_{lp}C_{pj}$。
+  \item \textbf{分配律}：$A(B+C)=AB+AC$，$(A+B)C=AC+BC$。
+  \item 与数相乘可以随意挪动：$A(cB)=c(AB)$。
+\end{itemize}
+\end{mathbox}
+
+结合律看起来平淡，却是 LoRA 合并（第 13 章进阶：$W_0\bm x+sBA\bm x=(W_0+sBA)\bm x$）和线性注意力（第 24 章进阶）背后的关键。
+
+\subsection{计算量：$O(mnk)$}
+
+按 \eqref{eq:mp-02-matmul}，$AB$ 有 $mn$ 个元素，每个元素要做 $k$ 次乘法和加法，所以总共约 $mnk$ 次“乘加”（multiply-add）。习惯上一次乘加记作 2 次浮点运算（FLOPs），于是 $(m\times k)(k\times n)$ 的矩阵乘法约需 $2mnk$ FLOPs，记作 $O(mnk)$。矩阵乘向量是 $n=1$ 的特例，$O(mk)$。
+
+\begin{keyidea}
+因为结合律成立，同一个乘积可以按不同顺序算，\textbf{结果一样，但计算量可能差几个数量级}。总是先算“让中间结果变小”的那一步。
+\end{keyidea}
+
+\begin{example}
+\textbf{LoRA 的两种算法。} $B\in\R^{d\times r}$，$A\in\R^{r\times k}$，取 $d=k=4096$，$r=8$，输入 $\bm x\in\R^{k}$。
+\begin{itemize}
+  \item 先算 $BA$（$4096\times4096$ 的矩阵），再乘 $\bm x$：$drk+dk=134{,}217{,}728+16{,}777{,}216$ 次乘加。
+  \item 先算 $A\bm x$（只有 8 维），再乘 $B$：$rk+dr=32{,}768+32{,}768=65{,}536$ 次乘加。
+\end{itemize}
+训练时 LoRA 用第二种顺序；推理时则干脆把 $BA$ 一次性加进 $W_0$，之后不再有额外开销。
+
+\textbf{线性注意力。} 设 $n=4096$ 个词，每个查询、键、值都是 $d=64$ 维，$Q,K,V\in\R^{n\times d}$。$(QK^\top)V$ 先得到 $n\times n$ 的矩阵，约 $2n^2d=2{,}147{,}483{,}648$ 次乘加；$Q(K^\top V)$ 先得到 $d\times d$ 的小矩阵，约 $2nd^2=33{,}554{,}432$ 次乘加，少了 $n/d=64$ 倍。（标准注意力中间夹着逐行的 softmax，不能这样换顺序；第 24 章进阶的线性注意力正是去掉 softmax、换成可分解的核函数，才得以利用结合律。）
+\end{example}
+
+\section{转置}
+
+$A\in\R^{m\times n}$ 的 \textbf{转置}（transpose）$A^\top\in\R^{n\times m}$ 是把行和列对调：$(A^\top)_{ij}=A_{ji}$。列向量转置后变成行向量，所以两个向量的点积可以写成矩阵乘积 $\bm x\cdot\bm y=\bm x^\top\bm y$。
+
+\begin{mathbox}
+\textbf{乘积的转置要倒序}：$(AB)^\top=B^\top A^\top$。
+
+证明：$\big((AB)^\top\big)_{ij}=(AB)_{ji}=\sum_lA_{jl}B_{li}=\sum_l(B^\top)_{il}(A^\top)_{lj}=(B^\top A^\top)_{ij}$。
+
+推广：$(ABC)^\top=C^\top B^\top A^\top$；$(A^\top)^\top=A$；$(A+B)^\top=A^\top+B^\top$。
+\end{mathbox}
+
+满足 $A^\top=A$ 的方阵叫 \textbf{对称矩阵}（symmetric matrix）。一个常见来源：对任何矩阵 $X$，$X^\top X$ 都是对称的，因为 $(X^\top X)^\top=X^\top(X^\top)^\top=X^\top X$。协方差矩阵、Hessian 矩阵、softmax 的雅可比矩阵 $\operatorname{diag}(\bm p)-\bm p\bm p^\top$ 都是对称矩阵；本册第 3 章会看到对称矩阵有特别好的性质。
+
+\paragraph{NLP 联系：反向传播里的转置。} 前向传播是 $\bm z=W\bm h$，反向传播把误差信号传回去时乘的是 $W^\top$：$\partial L/\partial\bm h=W^\top\bm\delta$（第 5 章进阶）。直觉是：前向时 $h_j$ 通过 $W$ 的第 $j$ 列影响了所有 $z_i$，反向时就要把 $\bm\delta$ 与这一列做点积收回来，“按列收集”正是 $W^\top$ 的“按行”。
+
+\section{单位矩阵、对角矩阵与逆矩阵}
+
+\subsection{单位矩阵与对角矩阵}
+
+$n\times n$ 的 \textbf{单位矩阵}（identity matrix）$I$ 对角线上是 1，其余是 0。它满足 $I\bm x=\bm x$，$AI=IA=A$，相当于数字里的 1。
+
+\textbf{对角矩阵}（diagonal matrix）只有对角线上可能非零。记 $\operatorname{diag}(\bm v)$ 为把向量 $\bm v$ 放在对角线上的矩阵。它乘向量就是逐元素相乘：
+\[
+\operatorname{diag}(\bm v)\,\bm x=\bm v\odot\bm x,\qquad
+\begin{pmatrix}v_1&0\\0&v_2\end{pmatrix}\begin{pmatrix}x_1\\x_2\end{pmatrix}=\begin{pmatrix}v_1x_1\\v_2x_2\end{pmatrix}.
+\]
+对角矩阵相乘就是对角元相乘，所以 $\operatorname{diag}(\bm v)^t=\operatorname{diag}(v_1^t,\dots,v_n^t)$。第 8 章进阶里 $\operatorname{diag}(1-\bm h_j\odot\bm h_j)$ 和 LSTM 的 $\operatorname{diag}(\bm f_t)$ 都是这种矩阵。
+
+\subsection{逆矩阵}
+
+对方阵 $A\in\R^{n\times n}$，如果存在 $B$ 使 $AB=BA=I$，就称 $A$ \textbf{可逆}（invertible），$B=A^{-1}$ 叫它的 \textbf{逆矩阵}（inverse）。它的意义是“撤销”：若 $\bm y=A\bm x$，则 $\bm x=A^{-1}\bm y$。
+
+\begin{mathbox}
+\textbf{$2\times2$ 的逆}：若 $ad-bc\neq0$，
+\[
+\begin{pmatrix}a&b\\c&d\end{pmatrix}^{-1}=\frac{1}{ad-bc}\begin{pmatrix}d&-b\\-c&a\end{pmatrix}.
+\]
+$ad-bc$ 叫 \textbf{行列式}（determinant），记作 $\det A$；它为 0 时矩阵不可逆。直接相乘即可验证。
+
+\textbf{其他规律}：$(AB)^{-1}=B^{-1}A^{-1}$（同样倒序）；$(A^\top)^{-1}=(A^{-1})^\top$；对角矩阵的逆是把对角元取倒数（要求都不为 0）。
+\end{mathbox}
+
+\begin{example}
+$A=\begin{pmatrix}2&1\\1&1\end{pmatrix}$，$\det A=2-1=1$，所以 $A^{-1}=\begin{pmatrix}1&-1\\-1&2\end{pmatrix}$。验证：$\begin{pmatrix}2&1\\1&1\end{pmatrix}\begin{pmatrix}1&-1\\-1&2\end{pmatrix}=\begin{pmatrix}1&0\\0&1\end{pmatrix}$。
+\end{example}
+
+\paragraph{不可逆的矩阵（奇异矩阵）。} 如果有非零向量 $\bm v$ 使 $A\bm v=\bm 0$，$A$ 就不可逆：$A$ 把 $\bm v$ 和 $\bm 0$ 送到同一处，无法“撤销”。这样的矩阵叫 \textbf{奇异的}（singular）。第 1 章进阶里 softmax 的雅可比矩阵满足 $J\bm 1=\bm 0$，所以它是奇异的，对应“所有 logit 同加一个常数，softmax 不变”。
+
+\paragraph{NLP 联系。} 第 19 章进阶用 $(I-U)^{-1}=I+U+U^2+\cdots$ 把任意多步一元规则的概率加起来；第 24 章进阶的离散化公式里出现 $A^{-1}(e^{A\Delta}-I)$ 和 $(I-\tfrac{\Delta}{2}A)^{-1}$。何时这种无穷级数收敛，要用到本册第 3 章的谱半径。实际编程时很少显式求逆，通常改为解线性方程组，更快也更稳定。
+
+\section{外积与投影}
+\label{sec:mp-02-outer}
+
+两个列向量 $\bm u\in\R^m$，$\bm v\in\R^n$ 的 \textbf{外积}（outer product）是 $m\times n$ 矩阵 $\bm u\bm v^\top$，$(\bm u\bm v^\top)_{ij}=u_iv_j$。对比：内积 $\bm u^\top\bm v$ 是 $1\times1$，外积 $\bm u\bm v^\top$ 是一整张表。
+
+\begin{example}
+$\bm u=(1,2)^\top$，$\bm v=(3,0,-1)^\top$：
+$\bm u\bm v^\top=\begin{pmatrix}3&0&-1\\6&0&-2\end{pmatrix}$。每一行都是 $\bm v^\top$ 的倍数，每一列都是 $\bm u$ 的倍数。
+\end{example}
+
+外积乘向量有一个很好用的公式：$(\bm u\bm v^\top)\bm x=\bm u\,(\bm v^\top\bm x)$，即“先和 $\bm v$ 做点积得到一个数，再乘 $\bm u$”。
+
+\paragraph{NLP 联系：梯度是外积。} 对线性层 $\bm z=W\bm h$，有 $\partial L/\partial W=\bm\delta\bm h^\top$（第 5 章进阶），其中 $\bm\delta=\partial L/\partial\bm z$：权重 $W_{ij}$ 的梯度是“输出端误差 $\delta_i$ × 输入 $h_j$”。RNN 的梯度 $\sum_t\bm\delta_t\bm h_{t-1}^\top$（第 8 章进阶）是外积之和；线性注意力的状态 $S_i=\sum_{j\le i}\phi(\bm k_j)\bm v_j^\top$（第 24 章进阶）也是外积之和。
+
+\paragraph{投影矩阵。} 设 $\bm u$ 是单位向量（$\|\bm u\|=1$）。矩阵 $\bm u\bm u^\top$ 把 $\bm x$ 送到 $\bm u(\bm u^\top\bm x)$，即 $\bm x$ 在 $\bm u$ 方向上的分量；$P=I-\bm u\bm u^\top$ 则去掉这个分量，把 $\bm x$ 投影到与 $\bm u$ 垂直的子空间上。容易验证 $P\bm u=\bm u-\bm u(\bm u^\top\bm u)=\bm 0$，并且 $P^2=P$（投影两次等于投影一次）。
+
+\begin{example}
+$\bm u=(0.6,0.8)^\top$。$P=I-\bm u\bm u^\top=\begin{pmatrix}0.64&-0.48\\-0.48&0.36\end{pmatrix}$。$P\bm u=(0.384-0.384,\,-0.288+0.288)^\top=\bm 0$；$P(1,0)^\top=(0.64,-0.48)^\top$，它与 $\bm u$ 的点积 $0.384-0.384=0$，确实垂直。
+\end{example}
+
+第 14 章进阶中 RMSNorm 的雅可比 $J=\frac1\rho\big(I-\frac{\bm x\bm x^\top}{\|\bm x\|^2}\big)$ 正是“$1/\rho$ 乘以投影到与 $\bm x$ 垂直方向的投影矩阵”（取 $\bm u=\bm x/\|\bm x\|$）。
+
+\section{逐元素积（Hadamard 积）与广播}
+
+两个同形状矩阵的 \textbf{逐元素积}（element-wise product，也叫 Hadamard 积）记作 $A\odot B$，$(A\odot B)_{ij}=A_{ij}B_{ij}$。它和矩阵乘法完全不同：没有求和，形状必须相同。它满足交换律，且 $\operatorname{diag}(\bm v)\bm x=\bm v\odot\bm x$。
+
+LSTM 的 $\bm c_t=\bm f_t\odot\bm c_{t-1}+\bm i_t\odot\bm g_t$ 用 $\odot$ 实现“门”：每个维度各自决定保留多少（第 8 章）。第 22 章进阶的低秩双线性融合 $P^\top\big((A^\top\bm x)\odot(B^\top\bm y)\big)$ 也用到它。
+
+\textbf{广播}（broadcasting）是代码中的约定：形状不同但兼容时，自动把较小的那个沿缺失的维度复制。例如批量矩阵 $Z\in\R^{B\times m}$ 加偏置 $\bm b\in\R^{m}$，数学上写作 $Z+\bm 1\bm b^\top$（$\bm 1$ 是全 1 列向量，$\bm 1\bm b^\top$ 把 $\bm b^\top$ 复制成 $B$ 行），代码里直接写 \texttt{Z + b}。第 5 章进阶的 $Z_1=XW_1+\bm 1\bm b_1^\top$ 就是这个写法。
+
+\section{分块矩阵}
+
+把矩阵用横线、竖线切成若干小块，每一块当作一个“元素”，只要各块形状匹配，乘法规则照旧：
+\[
+\begin{pmatrix}A_{11}&A_{12}\\A_{21}&A_{22}\end{pmatrix}\begin{pmatrix}B_{11}\\B_{21}\end{pmatrix}=\begin{pmatrix}A_{11}B_{11}+A_{12}B_{21}\\A_{21}B_{11}+A_{22}B_{21}\end{pmatrix}.
+\]
+（唯一要小心的是块之间仍不能交换顺序，比如要写 $A_{12}B_{21}$ 而不是 $B_{21}A_{12}$。）
+
+两个特别有用的情形：
+\begin{itemize}
+  \item \textbf{横着拼乘竖着拼}：$[\,B_1\ \ B_2\,]\begin{pmatrix}A_1\\A_2\end{pmatrix}=B_1A_1+B_2A_2$。多头注意力把 $h$ 个头的输出横着拼成 $[H_1\ \cdots\ H_h]$ 再乘 $W_O$，等于每个头各乘 $W_O$ 的一段再相加（练习 8）；第 13 章进阶用同一个式子把两个 LoRA 合成一个。
+  \item \textbf{分块对角矩阵}：$\operatorname{diag}(R_1,\dots,R_k)$ 只有对角线上的块非零。它乘向量时，各块分别作用在向量的对应片段上，互不干扰；两个分块方式相同的分块对角矩阵相乘，就是对应块相乘。第 14 章进阶的 RoPE 矩阵 $R_m=\operatorname{diag}\big(R(m\theta_1),\dots,R(m\theta_{d/2})\big)$ 就是由 $2\times2$ 旋转块组成的分块对角矩阵。
+\end{itemize}
+
+\section{迹}
+
+方阵的 \textbf{迹}（trace）是对角元之和：$\operatorname{tr}(A)=\sum_iA_{ii}$。它是线性的：$\operatorname{tr}(A+B)=\operatorname{tr}A+\operatorname{tr}B$，$\operatorname{tr}(cA)=c\operatorname{tr}A$，且 $\operatorname{tr}(A^\top)=\operatorname{tr}A$。
+
+\begin{mathbox}
+\textbf{循环性质}：只要乘积有意义（$A\in\R^{m\times n}$，$B\in\R^{n\times m}$），
+\[
+\operatorname{tr}(AB)=\operatorname{tr}(BA).
+\]
+证明：$\operatorname{tr}(AB)=\sum_i\sum_jA_{ij}B_{ji}=\sum_j\sum_iB_{ji}A_{ij}=\operatorname{tr}(BA)$。
+
+推广到三个：$\operatorname{tr}(ABC)=\operatorname{tr}(BCA)=\operatorname{tr}(CAB)$，即可以把最后一个挪到最前（“循环移位”），但\textbf{不能任意交换}，$\operatorname{tr}(ABC)$ 一般不等于 $\operatorname{tr}(BAC)$。
+\end{mathbox}
+
+\begin{example}
+$A=\begin{pmatrix}1&2\\3&4\end{pmatrix}$，$B=\begin{pmatrix}0&1\\1&0\end{pmatrix}$，$C=\begin{pmatrix}1&0\\0&0\end{pmatrix}$。$AB=\begin{pmatrix}2&1\\4&3\end{pmatrix}$，$BA=\begin{pmatrix}3&4\\1&2\end{pmatrix}$：两者不同，但迹都是 5。进一步，$\operatorname{tr}(ABC)=\operatorname{tr}(BCA)=\operatorname{tr}(CAB)=2$，而 $\operatorname{tr}(BAC)=3$。
+\end{example}
+
+\paragraph{两个常用技巧。}
+(1) 一个数的迹就是它自己，所以二次型可以写成迹：$\bm x^\top A\bm x=\operatorname{tr}(\bm x^\top A\bm x)=\operatorname{tr}(A\bm x\bm x^\top)$。
+(2) \textbf{Frobenius 范数}（所有元素平方和再开方）可以用迹表示：$\|A\|_F^2=\sum_{i,j}A_{ij}^2=\operatorname{tr}(A^\top A)$。例如 $\|\begin{pmatrix}1&2\\3&4\end{pmatrix}\|_F^2=1+4+9+16=30$，而 $A^\top A=\begin{pmatrix}10&14\\14&20\end{pmatrix}$，迹也是 30。
+
+\paragraph{NLP 联系。} 第 13 章进阶用 Frobenius 范数衡量 LoRA 近似的误差；第 16 章进阶说的“估计量的总方差 = 协方差矩阵的迹”，就是把每个分量的方差（协方差矩阵的对角元）加起来，代码里写作 \texttt{gs.var(0).sum()}。
+
+\section{秩与低秩分解}
+
+\subsection{线性无关与秩}
+
+一组向量 $\bm v_1,\dots,\bm v_k$ 中，如果没有任何一个能写成其余向量的线性组合，就称它们 \textbf{线性无关}（linearly independent）。矩阵 $A$ 的 \textbf{秩}（rank）$\operatorname{rank}(A)$ 是它的列中最多能挑出多少个线性无关的列；等价地，它是列向量的所有线性组合（即所有 $A\bm x$）所张成的空间——\textbf{列空间}（column space）——的维数。一个不显然但重要的事实是：行的最大无关个数等于列的最大无关个数（“行秩 = 列秩”），所以 $\operatorname{rank}(A)=\operatorname{rank}(A^\top)\le\min(m,n)$。
+
+\begin{example}
+$M=\begin{pmatrix}1&2&3\\2&4&6\\1&0&1\end{pmatrix}$。第 2 行是第 1 行的 2 倍，第 1、3 行不成比例，所以行秩 $=2$，$\operatorname{rank}(M)=2$。从列看：第 3 列 $=$ 第 1 列 $+$ 第 2 列，前两列不成比例，同样得到 2。
+\end{example}
+
+\begin{mathbox}
+\textbf{秩的几条规律}
+\begin{itemize}
+  \item 非零外积的秩为 1：$\bm u\bm v^\top$ 的每一列都是 $\bm u$ 的倍数。
+  \item $\operatorname{rank}(AB)\le\min\big(\operatorname{rank}A,\operatorname{rank}B\big)$：$AB\bm x=A(B\bm x)$ 只能落在 $A$ 的列空间里；对称地，$AB$ 的行都是 $B$ 的行的组合。
+  \item $\operatorname{rank}(A+B)\le\operatorname{rank}A+\operatorname{rank}B$：$A+B$ 的列空间包含在两个列空间之和里。
+  \item $n\times n$ 方阵可逆 $\iff$ 秩为 $n$（满秩）。
+\end{itemize}
+\end{mathbox}
+
+\subsection{低秩分解}
+
+如果 $M\in\R^{d\times k}$ 的秩是 $r$，就能把它写成两个“瘦”矩阵的乘积
+\begin{equation}
+M=BA,\qquad B\in\R^{d\times r},\ A\in\R^{r\times k},
+\label{eq:mp-02-lowrank}
+\end{equation}
+取 $B$ 的列为列空间的一组基，$A$ 的第 $j$ 列就是 $M$ 的第 $j$ 列在这组基下的坐标。反过来，任何形如 $BA$ 的矩阵秩都不超过 $r$。等价地，$M=\sum_{l=1}^{r}\bm b_l\bm a_l^\top$ 是 $r$ 个秩 1 矩阵之和（外积之和的看法）。
+
+\begin{example}
+上例的 $M$ 秩为 2，取 $B=\begin{pmatrix}1&0\\2&0\\0&1\end{pmatrix}$，$A=\begin{pmatrix}1&2&3\\1&0&1\end{pmatrix}$，直接相乘得 $BA=M$。存储量从 9 个数变成 $6+6=12$ 个——这么小的矩阵不划算；但对大矩阵，$r(d+k)$ 远小于 $dk$。
+\end{example}
+
+\begin{keyidea}
+\textbf{低秩 = 少参数 + 少计算}。$d\times k$ 的矩阵有 $dk$ 个参数；秩 $r$ 的分解只要 $r(d+k)$ 个。$d=k=4096$，$r=8$ 时是 $65{,}536$ 对 $16{,}777{,}216$，只占 $0.390625\%$。
+\end{keyidea}
+
+\paragraph{NLP 联系。}
+\begin{itemize}
+  \item \textbf{LoRA}（第 13 章）：把微调的改变量写成 $\Delta W=BA$，秩不超过 $r$；由于 $\operatorname{rank}(B_1A_1+B_2A_2)\le r_1+r_2$，两个 LoRA 之和仍是一个秩不超过 $r_1+r_2$ 的 LoRA（第 13 章进阶的练习）。“为什么低秩就够”要用本册第 3 章的奇异值分解和 Eckart--Young 定理来回答。
+  \item \textbf{词向量}（第 6 章）：PPMI 矩阵很大，用秩 $d$ 的矩阵去近似它，每个词就得到一个 $d$ 维稠密向量。
+  \item \textbf{低秩双线性融合}（第 22 章进阶）：把每个 $W_k$ 限制为 $d$ 个外积之和，参数从 $omn$ 降到 $(m+n)d+do$。
+\end{itemize}
+
+\section{张量、批次与形状记账}
+
+\subsection{张量}
+
+在深度学习代码里，“张量”（tensor）就是多维数组：标量是 0 维，向量 1 维，矩阵 2 维，再往上就是 3 维、4 维……它的 \textbf{形状} 是各维长度组成的元组。语言模型里最常见的是
+\[
+X\in\R^{B\times n\times d}:\quad B\ \text{个句子（批次）},\ \text{每句}\ n\ \text{个词元},\ \text{每个词元}\ d\ \text{维}.
+\]
+
+\subsection{批量矩阵乘法}
+
+PyTorch 的 \texttt{@}（\texttt{torch.matmul}）只对\textbf{最后两维}做矩阵乘法，前面的维度都当作“批次”逐个对应（必要时广播）。所以形状 $(B,n,d)$ 乘 $(d,d')$ 得 $(B,n,d')$：每个句子的每个词元都乘同一个 $W$。
+
+\paragraph{行向量约定。} 数学推导常把向量写成列，用 $W\bm x$；代码里每个词元是一行，用 $XW$。两者通过转置相连：$(W\bm x)^\top=\bm x^\top W^\top$。所以代码里存的权重常常是推导里那个矩阵的转置（第 5 章进阶在“小批量形式”中特意说明了这一点）。读公式时先问一句：“向量是行还是列？”
+
+\subsection{多头注意力的形状变换}
+
+以 $B=2$，$n=6$，$d=32$，$h=4$ 个头、每头 $d_k=d/h=8$ 维为例（与第 10 章进阶的代码相同）：
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+步骤 & 操作 & 形状\\
+\midrule
+输入 & $X$ & $(2,6,32)$\\
+投影 & $XW_Q$ & $(2,6,32)$\\
+拆头 & \texttt{view(B, n, h, dk)} & $(2,6,4,8)$\\
+头放到前面 & \texttt{transpose(1, 2)} & $(2,4,6,8)$\\
+打分 & \texttt{q @ k.transpose(-2, -1)} & $(2,4,6,6)$\\
+加权求和 & \texttt{att @ v} & $(2,4,6,8)$\\
+合并头 & \texttt{transpose(1, 2).reshape(B, n, d)} & $(2,6,32)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+\texttt{k.transpose(-2, -1)} 只交换最后两维，即对每个批次、每个头分别做矩阵转置 $K^\top$。“合并头”正是上一节的横向拼接 $[H_1\ \cdots\ H_h]$。养成习惯：每写一行代码，就在旁边注释它的形状。
+
+\section{用矩阵做掩码}
+
+\textbf{掩码}（mask）是一个与分数矩阵同形状的矩阵，用来规定“哪些位置不许看”。语言模型生成第 $t$ 个词时只能看位置 $1,\dots,t$，这叫 \textbf{因果掩码}（causal mask）。有两种写法：
+
+\paragraph{加法掩码。} 令 $M_{ts}=0$（$s\le t$），$M_{ts}=-\infty$（$s>t$），在 softmax 之前加到分数上：$\tilde E=E+M$。因为 $e^{-\infty}=0$，被遮住的位置权重恰好为 0，其余位置的权重自动重新归一化。$M$ 的非零部分在对角线以上，是一个“上三角”的 $-\infty$ 区域。代码里用 \texttt{torch.triu(ones, diagonal=1)} 生成布尔矩阵，再用 \texttt{masked\_fill} 填入 $-\infty$。
+
+\paragraph{乘法掩码。} 没有 softmax 时（如第 24 章进阶的线性注意力），用 0/1 的 \textbf{下三角矩阵} $L$（$L_{ts}=1$ 当且仅当 $s\le t$）做逐元素乘：$(\Phi_Q\Phi_K^\top)\odot L$，把未来位置直接清零。
+
+\begin{center}
+\begin{tikzpicture}[scale=0.5]
+  \foreach \row in {0,...,3}{\foreach \col in {0,...,3}{
+    \ifnum\col>\row \fill[gray!45] (\col,-\row) rectangle (\col+1,-\row-1);
+    \else \fill[blue!12] (\col,-\row) rectangle (\col+1,-\row-1);\fi
+    \draw (\col,-\row) rectangle (\col+1,-\row-1);}}
+  \node[above] at (2,0) {键的位置 $s$};
+  \node[rotate=90,above] at (0,-2) {查询位置 $t$};
+  \node[right] at (4.3,-1) {\small 浅色：可以看（$s\le t$）};
+  \node[right] at (4.3,-2.4) {\small 灰色：被遮住（$s>t$）};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}
+$n=3$，分数矩阵 $E=\begin{pmatrix}1&2&0\\0&1&3\\2&2&2\end{pmatrix}$。加上因果掩码后逐行做 softmax：
+\begin{itemize}
+  \item 第 1 行只剩 $E_{11}=1$，权重 $(1,0,0)$；
+  \item 第 2 行只剩 $(0,1)$，权重 $\big(\tfrac{1}{1+e},\tfrac{e}{1+e},0\big)\approx(0.2689,0.7311,0)$——那个很大的 $E_{23}=3$ 被完全忽略；
+  \item 第 3 行没有被遮的位置，三个分数相等，权重 $(\tfrac13,\tfrac13,\tfrac13)$。
+\end{itemize}
+每行之和都是 1，且上三角全为 0。
+\end{example}
+
+\textbf{填充掩码}（padding mask）同理：把不同长度的句子补齐到同一长度后，把补出来的位置所在的列遮住。两种掩码可以用逻辑“或”合并（第 10 章进阶练习）。
+
+下面的小程序把本章的形状记账和因果掩码串起来（PyTorch，CPU 上瞬间完成）：
+\begin{lstlisting}
+import torch
+torch.manual_seed(0)
+B, n, d, h = 2, 6, 32, 4                      # batch, length, width, heads
+dk = d // h
+x = torch.randn(B, n, d)
+Wq, Wk = torch.randn(d, d) / d ** 0.5, torch.randn(d, d) / d ** 0.5
+q = (x @ Wq).view(B, n, h, dk).transpose(1, 2) # (B, h, n, dk)
+k = (x @ Wk).view(B, n, h, dk).transpose(1, 2)
+scores = q @ k.transpose(-2, -1) / dk ** 0.5   # (B, h, n, n)
+mask = torch.triu(torch.ones(n, n, dtype=torch.bool), diagonal=1)
+att = scores.masked_fill(mask, float("-inf")).softmax(dim=-1)
+print(q.shape, scores.shape)
+print(att[0, 0, :3, :3].round(decimals=3))
+print("rows sum to 1:", torch.allclose(att.sum(-1), torch.ones(B, h, n)))
+print("future weights all 0:", bool((att[..., mask] == 0).all()))
+\end{lstlisting}
+实际输出：
+\begin{lstlisting}
+torch.Size([2, 4, 6, 8]) torch.Size([2, 4, 6, 6])
+tensor([[1.0000, 0.0000, 0.0000],
+        [0.5930, 0.4070, 0.0000],
+        [0.6510, 0.0900, 0.2590]])
+rows sum to 1: True
+future weights all 0: True
+\end{lstlisting}
+第一行只能看自己，所以权重是 1；左上角 $3\times3$ 的块是下三角的。
+
+\begin{summarybox}
+\begin{itemize}
+  \item 矩阵 $A\in\R^{m\times n}$ 是数表，也是线性映射；它的第 $j$ 列就是第 $j$ 个基向量的像。
+  \item $A\bm x$ 有两种看法：行与 $\bm x$ 的点积；列的线性组合。$AB$ 有四种看法：行乘列、按列、按行、外积之和。
+  \item 形状规则 $(m\times k)(k\times n)=m\times n$；计算量约 $mnk$ 次乘加。乘法满足结合律、不满足交换律；利用结合律选好计算顺序可以省下数量级的计算（LoRA、线性注意力）。
+  \item 转置与逆都要倒序：$(AB)^\top=B^\top A^\top$，$(AB)^{-1}=B^{-1}A^{-1}$；存在 $A\bm v=\bm 0$（$\bm v\ne\bm 0$）的矩阵不可逆。
+  \item 外积 $\bm u\bm v^\top$ 秩为 1，权重梯度都是外积；$I-\bm u\bm u^\top$ 是投影。$\odot$ 是逐元素积，$\operatorname{diag}(\bm v)\bm x=\bm v\odot\bm x$。
+  \item 迹满足 $\operatorname{tr}(AB)=\operatorname{tr}(BA)$（只能循环移位）；$\|A\|_F^2=\operatorname{tr}(A^\top A)$。
+  \item 秩 $r$ 的矩阵可写成 $BA$，参数从 $dk$ 降到 $r(d+k)$；$\operatorname{rank}(AB)\le\min$，$\operatorname{rank}(A+B)\le$ 和。
+  \item 代码里 \texttt{@} 只乘最后两维；行向量约定 $XW$ 与列向量约定 $W\bm x$ 差一个转置。因果掩码：加 $-\infty$（softmax 前）或乘下三角 0/1 矩阵。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+设 $A\in\R^{3\times4}$，$B\in\R^{4\times2}$，$C\in\R^{2\times3}$。下列哪些乘积有定义？写出结果的形状：$AB$，$BA$，$BC$，$CA$，$ABC$，$\operatorname{tr}(ABC)$。
+\end{exercise}
+\begin{solution}
+$AB$：$(3\times4)(4\times2)=3\times2$。$BA$：$(4\times2)(3\times4)$，中间 $2\neq3$，无定义。$BC$：$4\times3$。$CA$：$(2\times3)(3\times4)=2\times4$。$ABC$：$(3\times2)(2\times3)=3\times3$，是方阵，所以 $\operatorname{tr}(ABC)$ 有定义，是一个数。
+\end{solution}
+
+\begin{exercise}
+计算 $\begin{pmatrix}1&2\\3&4\end{pmatrix}\begin{pmatrix}2&0\\1&1\end{pmatrix}$ 和反过来的乘积，并用“按列”的看法核对第一个结果的第 1 列。
+\end{exercise}
+\begin{solution}
+$\begin{pmatrix}1&2\\3&4\end{pmatrix}\begin{pmatrix}2&0\\1&1\end{pmatrix}=\begin{pmatrix}2+2&0+2\\6+4&0+4\end{pmatrix}=\begin{pmatrix}4&2\\10&4\end{pmatrix}$；反过来 $\begin{pmatrix}2&0\\1&1\end{pmatrix}\begin{pmatrix}1&2\\3&4\end{pmatrix}=\begin{pmatrix}2&4\\4&6\end{pmatrix}$，两者不同。核对：第 1 列 $=A\binom21=2\binom13+1\binom24=\binom{4}{10}$。
+\end{solution}
+
+\begin{exercise}
+$A\in\R^{1000\times10}$，$B\in\R^{10\times1000}$，$C\in\R^{1000\times10}$。分别按 $(AB)C$ 和 $A(BC)$ 计算 $ABC$，各需多少次乘加？
+\end{exercise}
+\begin{solution}
+$(AB)C$：$AB$ 是 $1000\times10\times1000=10^7$，得到 $1000\times1000$ 矩阵；再乘 $C$ 是 $1000\times1000\times10=10^7$；共 $2\times10^7$。$A(BC)$：$BC$ 是 $10\times1000\times10=10^5$，得到 $10\times10$；再乘是 $1000\times10\times10=10^5$；共 $2\times10^5$，少 100 倍。规则：先算让中间结果小的那一对。
+\end{solution}
+
+\begin{exercise}
+(a) 证明 $(ABC)^\top=C^\top B^\top A^\top$。(b) 证明对任意矩阵 $X$ 和向量 $\bm v$，$\bm v^\top X^\top X\bm v\ge0$。
+\end{exercise}
+\begin{solution}
+(a) 把 $AB$ 看作一个矩阵：$\big((AB)C\big)^\top=C^\top(AB)^\top=C^\top B^\top A^\top$。(b) $\bm v^\top X^\top X\bm v=(X\bm v)^\top(X\bm v)=\|X\bm v\|^2\ge0$。（这说明 $X^\top X$ 是半正定矩阵，见本册第 3 章。）
+\end{solution}
+
+\begin{exercise}
+(a) 求 $\begin{pmatrix}4&7\\2&6\end{pmatrix}$ 的逆并验证。(b) 设 $U=\begin{pmatrix}0&0.5\\0&0\end{pmatrix}$，求 $(I-U)^{-1}$，并与级数 $I+U+U^2+\cdots$ 比较。
+\end{exercise}
+\begin{solution}
+(a) $\det=24-14=10$，逆为 $\frac1{10}\begin{pmatrix}6&-7\\-2&4\end{pmatrix}=\begin{pmatrix}0.6&-0.7\\-0.2&0.4\end{pmatrix}$。验证：第 1 行乘第 1 列 $4\times0.6+7\times(-0.2)=1$，第 1 行乘第 2 列 $4\times(-0.7)+7\times0.4=0$，第 2 行同理得 $(0,1)$。(b) $I-U=\begin{pmatrix}1&-0.5\\0&1\end{pmatrix}$，$\det=1$，逆为 $\begin{pmatrix}1&0.5\\0&1\end{pmatrix}$。而 $U^2=\bm 0$，所以级数就是 $I+U=\begin{pmatrix}1&0.5\\0&1\end{pmatrix}$，两者一致（第 19 章进阶式 $(I-U)^{-1}=I+U+U^2+\cdots$ 的一个小例子）。
+\end{solution}
+
+\begin{exercise}
+(a) 证明 $\bm x^\top A\bm x=\operatorname{tr}(A\bm x\bm x^\top)$。(b) 证明 $\|\bm u\bm v^\top\|_F=\|\bm u\|\,\|\bm v\|$，并用 $\bm u=(1,2)^\top$，$\bm v=(3,0,-1)^\top$ 验证。
+\end{exercise}
+\begin{solution}
+(a) $\bm x^\top A\bm x$ 是 $1\times1$ 矩阵，迹等于自身；由循环性质 $\operatorname{tr}\big(\bm x^\top(A\bm x)\big)=\operatorname{tr}\big((A\bm x)\bm x^\top\big)$。(b) $\|\bm u\bm v^\top\|_F^2=\sum_{i,j}u_i^2v_j^2=\big(\sum_iu_i^2\big)\big(\sum_jv_j^2\big)$。验证：外积 $\begin{pmatrix}3&0&-1\\6&0&-2\end{pmatrix}$ 的平方和 $9+0+1+36+0+4=50$；$\|\bm u\|^2\|\bm v\|^2=5\times10=50$。
+\end{solution}
+
+\begin{exercise}
+LLaMA-7B 中 MLP 的上投影矩阵形状为 $4096\times11008$。(a) 全量微调这个矩阵有多少参数？(b) 用秩 $r=16$ 的 LoRA 有多少可训练参数，占多少百分比？(c) 证明 LoRA 的更新 $BA$ 的秩不超过 $r$。
+\end{exercise}
+\begin{solution}
+(a) $4096\times11008=45{,}088{,}768$。(b) $B\in\R^{4096\times16}$，$A\in\R^{16\times11008}$，共 $16\times(4096+11008)=241{,}664$，约占 $0.536\%$。(c) $BA$ 的每一列都是 $B$ 的列的线性组合，所以列空间包含在 $B$ 的列空间里，维数至多为 $B$ 的列数 $r$；即 $\operatorname{rank}(BA)\le\operatorname{rank}(B)\le r$。
+\end{solution}
+
+\begin{exercise}
+多头注意力中，$h$ 个头的输出 $H_1,\dots,H_h\in\R^{n\times d_k}$ 横向拼接成 $H=[H_1\ \cdots\ H_h]\in\R^{n\times d}$（$d=hd_k$），再乘 $W_O\in\R^{d\times d}$。把 $W_O$ 按行切成 $h$ 块 $W_O^{(1)},\dots,W_O^{(h)}\in\R^{d_k\times d}$。证明 $HW_O=\sum_{i=1}^{h}H_iW_O^{(i)}$，并解释它的含义。
+\end{exercise}
+\begin{solution}
+把 $W_O$ 写成竖向分块 $\begin{pmatrix}W_O^{(1)}\\\vdots\\W_O^{(h)}\end{pmatrix}$。分块乘法（$1\times h$ 块乘 $h\times1$ 块）给出 $[H_1\ \cdots\ H_h]\begin{pmatrix}W_O^{(1)}\\\vdots\\W_O^{(h)}\end{pmatrix}=\sum_iH_iW_O^{(i)}$；每个乘积 $(n\times d_k)(d_k\times d)$ 形状都匹配。含义：“先拼接再乘一个大矩阵”等于“每个头各自投影回 $d$ 维再相加”，所以各头的贡献是相加关系。
+\end{solution}
+
+\begin{exercise}
+$n=4$，所有注意力分数都等于 0。(a) 写出加法因果掩码 $M$。(b) 求加掩码后逐行 softmax 得到的注意力矩阵。(c) 若这批句子的真实长度是 3（第 4 个位置是填充），应该再遮住哪些位置？第 1 到 3 行的结果会变吗？
+\end{exercise}
+\begin{solution}
+(a) $M=\begin{pmatrix}0&-\infty&-\infty&-\infty\\0&0&-\infty&-\infty\\0&0&0&-\infty\\0&0&0&0\end{pmatrix}$。(b) 第 $t$ 行前 $t$ 个分数相等，各得 $1/t$：
+$\begin{pmatrix}1&0&0&0\\\frac12&\frac12&0&0\\\frac13&\frac13&\frac13&0\\\frac14&\frac14&\frac14&\frac14\end{pmatrix}$。(c) 再遮住第 4 列（键位置 4）。第 1 到 3 行本来就看不到位置 4，结果不变；第 4 行（填充位置本身）变成 $(\frac13,\frac13,\frac13,0)$，没有整行被遮住，所以不会出现 NaN，而填充位置的输出在计算损失时会被忽略。
+\end{solution}

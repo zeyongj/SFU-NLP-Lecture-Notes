@@ -1,0 +1,425 @@
+\chapter{向量}
+\label{mp:01}
+
+\begin{intuition}
+计算机不认识“猫”这个字，但它认识数字。现代 NLP 的第一步，就是把每个词（以及每句话、每张图片）变成一串数字，也就是一个\textbf{向量}（vector）。一旦词变成了向量，“意思相近”就可以变成“方向相近”，“类比”可以变成“加减法”：
+\[
+\bm u_{\text{king}}-\bm u_{\text{man}}+\bm u_{\text{woman}}\approx\bm u_{\text{queen}}.
+\]
+Transformer 里“这个词该关注哪个词”，靠的是两个向量的\textbf{点积}；检索系统判断“这段文字和问题有多相关”，靠的是\textbf{余弦相似度}。这一章从“向量就是一串数”讲起，一直讲到进阶部分真正用到的内容：投影、张成与维数、为什么高维空间里随便两个向量几乎垂直，以及注意力为什么要除以 $\sqrt{d_k}$。
+\end{intuition}
+
+\section*{在笔记中的用处}
+
+\begin{center}
+\small
+\begin{tabular}{p{0.30\textwidth}p{0.62\textwidth}}
+\toprule
+本章内容 & 主书中的位置 \\
+\midrule
+向量、加减与类比 & 第 1、6 章；第 6 章进阶（类比的推导） \\
+点积 & 第 1、6、9、10、14、20 章；第 6 章进阶（SGNS 的 $\bm u_w\cdot\bm v_c$）、第 10 章进阶（注意力分数）、第 14 章进阶（RoPE）、第 20、22 章进阶（检索与 CLIP） \\
+范数与归一化 & 第 5 章进阶（L2 正则 $\frac\lambda2\|\bm w\|^2$）、第 8 章进阶（全局范数裁剪）、第 14 章进阶（RMSNorm）、第 22 章进阶（单位向量）、第 24 章进阶（量化用的 $\max_i|w_i|$） \\
+余弦相似度 & 第 1、6、20、22 章；第 6、20、22 章进阶 \\
+正交与投影 & 第 14 章进阶（RMSNorm 的雅可比是向正交补的投影；RoPE 不改变长度）、第 22 章进阶（归一化带来的投影） \\
+张成、线性无关、基与维数 & 第 6 章进阶（上下文向量张成全空间）、第 13 章及其进阶（LoRA 的低维子空间）、第 24 章进阶（凸组合） \\
+one-hot 与稠密向量 & 第 2、6、20 章；第 1 章进阶（one-hot 目标）、第 10 章进阶（近似 one-hot 的注意力） \\
+高维几何、$1/\sqrt{d_k}$ & 第 10 章及其进阶（缩放点积注意力的方差论证）、第 20 章进阶（初始化时随机的余弦相似度） \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{向量是什么}
+
+\subsection{一串有顺序的数}
+
+一个 $d$ 维向量就是 $d$ 个实数按顺序排好：
+\[
+\bm x=(x_1,x_2,\dots,x_d),\qquad \bm x\in\R^d .
+\]
+$x_i$ 叫第 $i$ 个\textbf{分量}（component）。本书用粗体小写字母（$\bm x,\bm u,\bm q$）表示向量，普通字母表示单个数（\textbf{标量}，scalar）。两个特殊向量：零向量 $\bm 0=(0,\dots,0)$，全一向量 $\bm 1=(1,\dots,1)$。
+
+在矩阵运算里，向量默认写成一\textbf{列}，$\bm x^\top$（读作“$\bm x$ 转置”）表示把它放倒成一\textbf{行}。所以你会看到点积写成 $\bm x^\top\bm y$。目前只要知道：$\bm x^\top\bm y$ 和 $\bm x\cdot\bm y$ 是同一个东西。
+
+\subsection{也是一支箭头}
+
+在 $\R^2$ 里，$(3,4)$ 可以画成从原点出发、向右 3、向上 4 的箭头。箭头有\textbf{方向}和\textbf{长度}。高维向量画不出来，但“方向”和“长度”的说法照样适用：NLP 里的大多数直觉，都是把二维图像里的道理推广到几百维。
+
+\section{加法与数乘}
+
+两个同维向量逐分量相加；一个数乘向量就是每个分量都乘它：
+\[
+\bm x+\bm y=(x_1+y_1,\dots,x_d+y_d),\qquad c\,\bm x=(cx_1,\dots,cx_d).
+\]
+几何上，加法是“首尾相接”（平行四边形法则）；乘以 $c>0$ 是把箭头拉长或缩短，乘以负数还会反向。$\bm x-\bm y$ 是从 $\bm y$ 的箭头尖指向 $\bm x$ 的箭头尖的那支箭头。
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9,>=Stealth]
+  \draw[->,gray] (-0.3,0) -- (4.6,0); \draw[->,gray] (0,-0.3) -- (0,3.6);
+  \draw[->,very thick,blue] (0,0) -- (3,1) node[midway,below right] {$\bm x$};
+  \draw[->,very thick,red] (0,0) -- (1,2) node[midway,left] {$\bm y$};
+  \draw[->,dashed,red] (3,1) -- (4,3);
+  \draw[->,dashed,blue] (1,2) -- (4,3);
+  \draw[->,very thick,black!70] (0,0) -- (4,3) node[above right] {$\bm x+\bm y$};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}[title={动手算一算：类比就是向量加减}]
+假设只用两个维度描述词：（男性程度，王室程度）。设
+$\bm u_{\text{king}}=(0.9,0.8)$，$\bm u_{\text{man}}=(0.9,0.1)$，$\bm u_{\text{woman}}=(0.1,0.1)$，$\bm u_{\text{queen}}=(0.1,0.8)$。则
+\[
+\bm u_{\text{king}}-\bm u_{\text{man}}+\bm u_{\text{woman}}=(0.9-0.9+0.1,\ 0.8-0.1+0.1)=(0.1,0.8)=\bm u_{\text{queen}}.
+\]
+“king $-$ man”去掉了“男性”留下了“王室”，再加上“woman”。真实的词向量有几百维、每一维也没有这么干净的含义，所以只能做到“约等于”，然后找余弦相似度最高的词（第 6 章）。
+\end{example}
+
+\section{点积}
+
+\subsection{定义与代数性质}
+
+\begin{keyidea}[title={核心概念：点积}]
+\[
+\bm x\cdot\bm y=\bm x^\top\bm y=\sum_{i=1}^{d}x_iy_i .
+\]
+对应分量相乘再相加，结果是一个\textbf{数}。
+\end{keyidea}
+
+性质（都可以直接从定义验证）：
+\begin{itemize}
+  \item 对称：$\bm x\cdot\bm y=\bm y\cdot\bm x$；
+  \item 线性：$(a\bm x+b\bm z)\cdot\bm y=a\,\bm x\cdot\bm y+b\,\bm z\cdot\bm y$；
+  \item 自己点自己：$\bm x\cdot\bm x=\sum_ix_i^2\ge0$，只有 $\bm x=\bm 0$ 时等于 0。
+\end{itemize}
+
+\subsection{几何意义}
+
+在二维、三维里可以证明
+\begin{equation}
+\bm x\cdot\bm y=\|\bm x\|\,\|\bm y\|\cos\theta ,
+\label{eq:mp-01-cos}
+\end{equation}
+其中 $\|\bm x\|$ 是长度（下一节定义），$\theta$ 是两支箭头的夹角。\textbf{推导}：以 $\bm x,\bm y$ 为两边的三角形，第三边是 $\bm x-\bm y$。余弦定理给出 $\|\bm x-\bm y\|^2=\|\bm x\|^2+\|\bm y\|^2-2\|\bm x\|\|\bm y\|\cos\theta$；另一方面，用点积的线性展开，$\|\bm x-\bm y\|^2=(\bm x-\bm y)\cdot(\bm x-\bm y)=\|\bm x\|^2+\|\bm y\|^2-2\,\bm x\cdot\bm y$。两式比较即得。在高维空间里我们反过来用 \eqref{eq:mp-01-cos} \textbf{定义}夹角，这要靠下面的柯西--施瓦茨不等式保证 $\cos\theta$ 落在 $[-1,1]$ 里。
+
+所以点积同时反映“方向有多一致”和“两个向量有多长”：方向相同为正，垂直为 0，相反为负。
+
+\begin{example}[title={动手算一算：点积与夹角}]
+$\bm u=(1,2,2)$，$\bm v=(2,0,1)$。$\bm u\cdot\bm v=2+0+2=4$；$\|\bm u\|=\sqrt{1+4+4}=3$，$\|\bm v\|=\sqrt5\approx2.236$。于是 $\cos\theta=\frac{4}{3\sqrt5}\approx0.596$，$\theta\approx53.4^\circ$。
+\end{example}
+
+\textbf{NLP 联系}：skip-gram 负采样用 $\sigma(\bm u_w\cdot\bm v_c)$ 表示“词 $w$ 与上下文 $c$ 一起出现”的概率（第 6 章进阶）；Transformer 的注意力分数是 $\bm q_i\cdot\bm k_j/\sqrt{d_k}$（第 10 章）；稠密检索直接用问题向量和文档向量的点积打分（第 20 章）。
+
+\section{范数：向量有多长}
+
+\subsection{三种常用范数}
+
+\begin{mathbox}[title={数学小抄：L2、L1、最大值范数}]
+\begin{itemize}
+  \item \textbf{L2 范数}（欧几里得长度）：$\|\bm x\|_2=\sqrt{\sum_ix_i^2}=\sqrt{\bm x\cdot\bm x}$。不写下标的 $\|\bm x\|$ 一律指它。
+  \item \textbf{L1 范数}（曼哈顿距离，只能沿街道走）：$\|\bm x\|_1=\sum_i|x_i|$。一个概率分布向量的 L1 范数恰好是 1。
+  \item \textbf{最大值范数}（L$\infty$）：$\|\bm x\|_\infty=\max_i|x_i|$。对称量化用 $s=\max_i|w_i|/127$ 定缩放（第 24 章进阶）。
+\end{itemize}
+\end{mathbox}
+
+L2 范数就是勾股定理的推广：$(3,4)$ 的长度是 $\sqrt{9+16}=5$。同一个向量 $\bm a=(3,4)$ 的三种范数是 $\|\bm a\|_2=5$，$\|\bm a\|_1=7$，$\|\bm a\|_\infty=4$。
+
+任何范数都满足三条性质：(1) $\|\bm x\|\ge0$，等号仅当 $\bm x=\bm 0$；(2) $\|c\bm x\|=|c|\,\|\bm x\|$；(3) 三角不等式 $\|\bm x+\bm y\|\le\|\bm x\|+\|\bm y\|$（两边之和大于第三边）。
+
+\subsection{归一化：只保留方向}
+
+$\bm x/\|\bm x\|$ 是和 $\bm x$ 同方向、长度为 1 的\textbf{单位向量}。主书里常见的几种“控制长度”的做法：
+\begin{itemize}
+  \item \textbf{L2 正则化}：在损失里加 $\frac\lambda2\|\bm w\|^2$，惩罚太长的权重向量（第 5 章进阶）。
+  \item \textbf{全局范数裁剪}（gradient clipping）：把所有梯度拼成一个长向量 $\bm g$，若 $\|\bm g\|>\theta$，就换成 $\bm g\cdot\theta/\|\bm g\|$。方向不变，只把步子缩短（第 8 章进阶）。例如 $\bm g=(3,4)$、$\theta=1$：裁剪成 $(0.6,0.8)$。
+  \item \textbf{RMSNorm}：均方根 $\rho=\sqrt{\frac1d\sum_ix_i^2}=\|\bm x\|/\sqrt d$，输出 $\bm x/\rho$（第 14 章进阶）。例如 $\bm x=(2,-2,2,-2)$：$\|\bm x\|=4$，$\rho=4/2=2$，输出 $(1,-1,1,-1)$。注意它把长度归一到 $\sqrt d$ 而不是 1。
+  \item \textbf{CLIP}：先把图像向量和文本向量都除以自己的长度，再做点积（第 22 章进阶）。
+\end{itemize}
+
+\section{柯西--施瓦茨不等式}
+
+\begin{keyidea}[title={核心概念：柯西--施瓦茨不等式（Cauchy--Schwarz inequality）}]
+对任意 $\bm x,\bm y\in\R^d$，
+\begin{equation}
+|\bm x\cdot\bm y|\ \le\ \|\bm x\|\,\|\bm y\| ,
+\label{eq:mp-01-cs}
+\end{equation}
+等号成立当且仅当一个向量是另一个的倍数（两者共线）。
+\end{keyidea}
+
+\textbf{证明}。若 $\bm y=\bm 0$，两边都是 0。否则对任意实数 $t$，考虑向量 $\bm x-t\bm y$ 的长度平方，它不可能是负的：
+\[
+0\le\|\bm x-t\bm y\|^2=\|\bm x\|^2-2t\,(\bm x\cdot\bm y)+t^2\|\bm y\|^2 .
+\]
+右边是关于 $t$ 的二次函数，开口向上且永不为负，所以它的判别式 $\le0$：
+\[
+4(\bm x\cdot\bm y)^2-4\|\bm x\|^2\|\bm y\|^2\le0,
+\]
+即 $(\bm x\cdot\bm y)^2\le\|\bm x\|^2\|\bm y\|^2$，开方即得 \eqref{eq:mp-01-cs}。等号成立时判别式为 0，存在某个 $t$ 使 $\|\bm x-t\bm y\|=0$，即 $\bm x=t\bm y$。\hfill$\square$
+
+上例验证：$|\bm u\cdot\bm v|=4\le3\sqrt5\approx6.708$。
+
+\textbf{两个推论}。(1) $\frac{\bm x\cdot\bm y}{\|\bm x\|\|\bm y\|}\in[-1,1]$，所以高维空间里的“夹角”和余弦相似度是有意义的。(2) 三角不等式：
+\[
+\|\bm x+\bm y\|^2=\|\bm x\|^2+2\,\bm x\cdot\bm y+\|\bm y\|^2\le\|\bm x\|^2+2\|\bm x\|\|\bm y\|+\|\bm y\|^2=(\|\bm x\|+\|\bm y\|)^2 .
+\]
+
+\section{余弦相似度}
+
+\begin{equation}
+\cos(\bm x,\bm y)=\frac{\bm x\cdot\bm y}{\|\bm x\|\,\|\bm y\|}\in[-1,1].
+\label{eq:mp-01-cossim}
+\end{equation}
+它只看方向、不看长度：1 表示方向完全相同，0 表示垂直（“无关”），$-1$ 表示完全相反。如果两个向量都已经归一化成单位向量，余弦相似度就等于点积。
+
+\begin{example}[title={动手算一算：点积 vs.\ 余弦}]
+问题向量 $\bm q=(1,1,0)$，三篇文档 $\bm d_1=(2,2,0)$，$\bm d_2=(1,0,1)$，$\bm d_3=(10,0,10)$。
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+文档 & 点积 $\bm q\cdot\bm d$ & 余弦 \\
+\midrule
+$\bm d_1$ & 4 & 1.0 \\
+$\bm d_2$ & 1 & 0.5 \\
+$\bm d_3$ & 10 & 0.5 \\
+\bottomrule
+\end{tabular}
+\end{center}
+$\bm d_3$ 和 $\bm d_2$ 方向相同，只是长了 10 倍。按点积它排第一，按余弦它和 $\bm d_2$ 并列、排在方向完全一致的 $\bm d_1$ 之后。选哪个打分方式，取决于“长度”在你的模型里是否携带有用的信息（第 20 章进阶的论文精读讨论过这个选择）。
+\end{example}
+
+\textbf{NLP 联系}：余弦相似度在 $[-1,1]$ 内，差别很小，所以对比学习要除以一个小的温度 $\tau$ 再做 softmax：$\tau=0.05$ 等于把余弦放大 20 倍（第 20、22 章进阶）。
+
+\section{正交与投影}
+
+\subsection{正交}
+
+若 $\bm x\cdot\bm y=0$，就说 $\bm x$ 与 $\bm y$ \textbf{正交}（orthogonal），即互相垂直。正交向量满足勾股定理：$\|\bm x+\bm y\|^2=\|\bm x\|^2+\|\bm y\|^2$（展开后交叉项 $2\bm x\cdot\bm y=0$）。
+
+\subsection{投影：把一个向量拆成“沿着”和“垂直”两部分}
+
+给定非零向量 $\bm u$，任何向量 $\bm x$ 都可以\textbf{唯一地}写成
+\[
+\bm x=\underbrace{c\,\bm u}_{\text{沿着 }\bm u}+\underbrace{\bm r}_{\text{垂直于 }\bm u},\qquad \bm r\cdot\bm u=0 .
+\]
+要找 $c$：两边同时点上 $\bm u$，得 $\bm x\cdot\bm u=c\,\|\bm u\|^2+0$，所以
+\begin{equation}
+\operatorname{proj}_{\bm u}\bm x=\frac{\bm x\cdot\bm u}{\|\bm u\|^2}\,\bm u,\qquad
+\bm r=\bm x-\frac{\bm x\cdot\bm u}{\|\bm u\|^2}\,\bm u .
+\label{eq:mp-01-proj}
+\end{equation}
+若 $\bm u$ 是单位向量，投影就简化成 $(\bm x\cdot\bm u)\,\bm u$：点积就是“$\bm x$ 在方向 $\bm u$ 上的坐标”。
+
+\begin{center}
+\begin{tikzpicture}[scale=1.1,>=Stealth]
+  \draw[->,gray] (-0.3,0) -- (3.6,0); \draw[->,gray] (0,-0.3) -- (0,3.4);
+  \draw[->,very thick,blue] (0,0) -- (2,3) node[above] {$\bm x=(2,3)$};
+  \draw[->,very thick,red] (0,0) -- (1,1) node[right] {$\bm u=(1,1)$};
+  \draw[dashed] (-0.2,-0.2) -- (3.2,3.2);
+  \draw[->,thick,teal] (0,0) -- (2.5,2.5) node[right] {$\operatorname{proj}_{\bm u}\bm x=(2.5,2.5)$};
+  \draw[->,thick,orange] (2.5,2.5) -- (2,3) node[midway,above right] {$\bm r$};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}[title={动手算一算：投影}]
+$\bm x=(2,3)$，$\bm u=(1,1)$。$\bm x\cdot\bm u=5$，$\|\bm u\|^2=2$，所以投影 $=\frac52(1,1)=(2.5,2.5)$，余下 $\bm r=(-0.5,0.5)$。检验：$\bm r\cdot\bm u=-0.5+0.5=0$；勾股：$\|\bm x\|^2=13=12.5+0.5$。
+\end{example}
+
+\textbf{NLP 联系}。RMSNorm 的雅可比矩阵（第 14 章进阶）是
+\[
+J=\frac1\rho\Big(I-\frac{\bm x\bm x^\top}{\|\bm x\|^2}\Big).
+\]
+不用懂矩阵也能读懂它：把它作用到一个向量 $\bm v$ 上，得到 $\frac1\rho\big(\bm v-\frac{\bm x\cdot\bm v}{\|\bm x\|^2}\bm x\big)$，括号里正是 \eqref{eq:mp-01-proj} 中“减掉沿 $\bm x$ 的分量后剩下的垂直部分”。所以 $J\bm x=\bm 0$：沿 $\bm x$ 方向的扰动（只改长度）不改变 RMSNorm 的输出。RoPE 用旋转把位置信息编进向量：旋转不改变向量的长度，而且查询和键各自旋转之后，它们的点积只取决于两次旋转的角度差，也就是相对位置（第 14 章进阶；旋转矩阵见本册第 2 章）。
+
+\section{线性组合、张成与线性无关}
+
+\subsection{线性组合与张成}
+
+$c_1\bm v_1+c_2\bm v_2+\cdots+c_k\bm v_k$ 叫 $\bm v_1,\dots,\bm v_k$ 的一个\textbf{线性组合}（linear combination）。所有可能的线性组合构成的集合叫它们的\textbf{张成}（span）：
+\[
+\operatorname{span}(\bm v_1,\dots,\bm v_k)=\{c_1\bm v_1+\cdots+c_k\bm v_k:\ c_1,\dots,c_k\in\R\}.
+\]
+$\R^3$ 里一个非零向量张成一条过原点的直线；两个不共线的向量张成一个过原点的平面。
+
+如果系数满足 $c_i\ge0$ 且 $\sum_ic_i=1$，就叫\textbf{凸组合}（convex combination），是一种“加权平均”。注意力的输出 $\bm y_i=\sum_j\alpha_{ij}\bm v_j$ 中权重来自 softmax，非负且和为 1，所以它是值向量的凸组合（第 10 章）；第 24 章进阶也指出状态空间模型的每一步是旧状态与新输入的凸组合。
+
+\subsection{线性无关}
+
+如果 $c_1\bm v_1+\cdots+c_k\bm v_k=\bm 0$ \textbf{只有}全零解 $c_1=\cdots=c_k=0$，就说这组向量\textbf{线性无关}（linearly independent）；否则叫线性相关。直觉：线性相关意味着其中某个向量是“多余的”，可以由其余的拼出来，去掉它张成的空间不变。
+
+\begin{example}[title={动手算一算：相关还是无关}]
+(1) $(1,2)$ 和 $(2,4)$：$2(1,2)-(2,4)=\bm 0$，线性相关（共线）。
+
+(2) $(1,0)$ 和 $(1,1)$：设 $a(1,0)+b(1,1)=(a+b,b)=\bm 0$，得 $b=0$，再得 $a=0$。线性无关。
+
+(3) $\R^2$ 中的三个向量 $(1,0),(0,1),(1,1)$：$(1,0)+(0,1)-(1,1)=\bm 0$，线性相关。事实上 $\R^2$ 里任意三个向量都线性相关。
+\end{example}
+
+\section{基与维数}
+
+\textbf{基}（basis）是一组线性无关、而且张成整个空间的向量。最常用的是\textbf{标准基}
+\[
+\bm e_1=(1,0,\dots,0),\quad \bm e_2=(0,1,0,\dots,0),\quad\dots,\quad \bm e_d=(0,\dots,0,1),
+\]
+于是 $\bm x=\sum_ix_i\bm e_i$：分量就是在标准基下的坐标。
+
+一个空间的所有基所含向量个数都相同，这个数叫\textbf{维数}（dimension）。$\R^d$ 的维数是 $d$；所以 $\R^d$ 里最多只有 $d$ 个线性无关的向量，而任意 $d$ 个线性无关的向量都构成一组基。（这一事实的完整证明需要解线性方程组，属于线性代数课程的内容；这里只需记住结论和直觉：每多一个“真正新的方向”，维数加一。）
+
+\begin{example}[title={动手算一算：换一组基}]
+取基 $\bm b_1=(1,1)$，$\bm b_2=(1,-1)$（它们互相正交）。把 $\bm x=(3,1)$ 写成 $a\bm b_1+b\bm b_2=(a+b,a-b)$：解得 $a=2,\ b=1$。因为 $\bm b_1\perp\bm b_2$，也可以直接用投影公式：$a=\frac{\bm x\cdot\bm b_1}{\|\bm b_1\|^2}=\frac42=2$，$b=\frac{\bm x\cdot\bm b_2}{\|\bm b_2\|^2}=\frac22=1$。
+\end{example}
+
+\begin{keyidea}[title={核心概念：张成全空间 $\Rightarrow$ 与所有向量都正交的只有零向量}]
+若 $\bm v_1,\dots,\bm v_n$ 张成 $\R^d$，且某个 $\bm x$ 满足 $\bm x\cdot\bm v_i=0$ 对所有 $i$ 成立，则 $\bm x=\bm 0$。
+
+证明：既然它们张成全空间，$\bm x$ 自己也能写成 $\bm x=\sum_ia_i\bm v_i$。于是 $\|\bm x\|^2=\bm x\cdot\bm x=\sum_ia_i\,(\bm x\cdot\bm v_i)=0$，所以 $\bm x=\bm 0$。
+
+第 6 章进阶推导词类比时正是这样用的：上下文向量 $\{\bm v_c\}$ 张成全空间，而某个差向量与每个 $\bm v_c$ 的点积都接近 0，因此这个差向量本身接近 $\bm 0$。
+\end{keyidea}
+
+\textbf{NLP 联系：低维子空间}。LoRA（第 13 章）不直接更新一个 $d\times k$ 的大权重矩阵，而是让更新量只在一个维数为 $r$（如 8 或 16）的子空间里变化，训练的参数从 $dk$ 降到 $r(d+k)$；第 13 章进阶提到，在一个很低维的随机子空间里优化就能恢复全量微调的大部分效果。“子空间的维数”这个概念就来自本节。
+
+\section{one-hot 向量与稠密向量}
+
+最朴素的表示是 \textbf{one-hot}：词表有 $|V|$ 个词，就用 $|V|$ 维向量，第 $w$ 个词是标准基向量 $\bm e_w$（只有第 $w$ 位是 1）。例如 $V=\{\text{cat},\text{dog},\text{the}\}$ 时，cat $=(1,0,0)$，dog $=(0,1,0)$。
+
+one-hot 的问题：(1) 维数等于词表大小，动辄几万到几十万（第 6 章）；(2) 任意两个不同词的点积都是 0、余弦相似度都是 0、距离都是 $\sqrt2$，“猫”和“狗”与“猫”和“民主”一样远，向量里没有任何相似性信息。
+
+\textbf{稠密向量}（dense vector，词嵌入）只有几百维，每一维都是一个实数，相似的词方向相近。从 one-hot 到稠密向量的转换就是“查表”：词嵌入表里第 $w$ 行就是词 $w$ 的向量（用矩阵写是 $E^\top\bm e_w$，矩阵乘以标准基向量恰好取出一行或一列）。与之相对，词袋（bag of words）和 TF-IDF 向量也是 $|V|$ 维，但大多数分量是 0，叫\textbf{稀疏向量}（sparse vector），第 20 章比较了稀疏检索和稠密检索。
+
+one-hot 也常作为“目标分布”出现：正确答案处为 1、其余为 0 的概率向量（第 1 章进阶讨论了它为什么会把最优 logits 推向无穷大）；第 10 章进阶描述注意力权重“几乎是 one-hot”，意思是几乎全部权重集中在一个位置。
+
+\section{高维几何：一些反直觉的事实}
+
+几百维的空间和我们熟悉的三维空间很不一样。下面两条事实在进阶部分直接用到。它们用到期望和方差（本册第 7 章会系统介绍；这里只用三条规则：独立随机变量乘积的期望等于期望的乘积，独立随机变量之和的方差等于方差之和，$\operatorname{Var}(cX)=c^2\operatorname{Var}(X)$）。
+
+\subsection{点积的方差与 $1/\sqrt{d_k}$}
+
+设 $\bm q,\bm k\in\R^{d_k}$ 的各个分量相互独立，均值 0、方差 1。点积 $s=\sum_{i=1}^{d_k}q_ik_i$。
+\begin{itemize}
+  \item 每一项的均值：$\mathbb E[q_ik_i]=\mathbb E[q_i]\mathbb E[k_i]=0$，所以 $\mathbb E[s]=0$。
+  \item 每一项的方差：$\operatorname{Var}(q_ik_i)=\mathbb E[q_i^2k_i^2]-0=\mathbb E[q_i^2]\,\mathbb E[k_i^2]=1\cdot1=1$。
+  \item $d_k$ 项相互独立，方差相加：$\operatorname{Var}(s)=d_k$，标准差 $\sqrt{d_k}$。
+\end{itemize}
+所以维度越高，点积的“典型大小”越大：$d_k=64$ 时标准差是 8。这么大的分数送进 softmax，会让注意力几乎变成 one-hot，梯度几乎为零。除以 $\sqrt{d_k}$ 之后，$\operatorname{Var}(s/\sqrt{d_k})=d_k/d_k=1$，分数回到正常范围。这正是第 10 章进阶的方差论证。
+
+\subsection{随机向量几乎互相垂直}
+
+仍设各分量独立、均值 0、方差 1。由上面的计算，$\|\bm x\|^2=\sum_ix_i^2$ 的均值是 $d$，而且当 $d$ 很大时它相对来说非常集中，所以 $\|\bm x\|\approx\sqrt d$（长度也“集中”了）。于是两个独立随机向量的余弦
+\[
+\cos(\bm x,\bm y)=\frac{\bm x\cdot\bm y}{\|\bm x\|\|\bm y\|}\approx\frac{\bm x\cdot\bm y}{d},
+\]
+均值约为 0，标准差约为 $\sqrt d/d=1/\sqrt d$。$d=100$ 时约 0.1，$d=10000$ 时约 0.01：\textbf{高维空间里随手取两个方向，它们几乎垂直}。这有两个后果：
+\begin{itemize}
+  \item 好处：几百维的空间可以容纳非常多“几乎互不干扰”的方向，这是分布式表示容量很大的一个几何原因。
+  \item 现象：模型刚初始化时，所有余弦相似度都挤在 0 附近（第 20 章进阶的实验正是从这里出发，再除以温度 $\tau$ 放大差别）。
+\end{itemize}
+
+下面的 numpy 代码验证这两条事实（从标准正态分布取样）。
+
+\begin{lstlisting}
+import numpy as np
+rng = np.random.default_rng(0)
+for d in [10, 100, 1000, 10000]:
+    x = rng.standard_normal((2000, d))
+    y = rng.standard_normal((2000, d))
+    cos = (x * y).sum(1) / (np.linalg.norm(x, axis=1) * np.linalg.norm(y, axis=1))
+    print("d=%5d  std(cos)=%.4f  1/sqrt(d)=%.4f  mean|x|/sqrt(d)=%.3f"
+          % (d, cos.std(), 1 / np.sqrt(d), np.linalg.norm(x, axis=1).mean() / np.sqrt(d)))
+dk = 64
+q = rng.standard_normal((100000, dk))
+k = rng.standard_normal((100000, dk))
+s = (q * k).sum(1)
+print("Var(q.k) = %.1f   Var(q.k/sqrt(dk)) = %.3f" % (s.var(), (s / np.sqrt(dk)).var()))
+\end{lstlisting}
+输出：
+\begin{lstlisting}[numbers=none]
+d=   10  std(cos)=0.3123  1/sqrt(d)=0.3162  mean|x|/sqrt(d)=0.972
+d=  100  std(cos)=0.0979  1/sqrt(d)=0.1000  mean|x|/sqrt(d)=0.999
+d= 1000  std(cos)=0.0320  1/sqrt(d)=0.0316  mean|x|/sqrt(d)=0.999
+d=10000  std(cos)=0.0100  1/sqrt(d)=0.0100  mean|x|/sqrt(d)=1.000
+Var(q.k) = 63.8   Var(q.k/sqrt(dk)) = 0.997
+\end{lstlisting}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 向量是一串有序的数，也是一支有方向、有长度的箭头；加法首尾相接，数乘改变长度。
+  \item 点积 $\bm x\cdot\bm y=\sum_ix_iy_i=\|\bm x\|\|\bm y\|\cos\theta$，同时反映方向与长度。
+  \item 范数：L2（长度）、L1（各分量绝对值之和）、L$\infty$（最大绝对值）；归一化只保留方向。
+  \item 柯西--施瓦茨 $|\bm x\cdot\bm y|\le\|\bm x\|\|\bm y\|$（用判别式证明），保证余弦相似度在 $[-1,1]$。
+  \item 投影 $\frac{\bm x\cdot\bm u}{\|\bm u\|^2}\bm u$ 把向量拆成“沿着”与“垂直”两部分；RMSNorm 的雅可比就是这种投影。
+  \item 张成、线性无关、基与维数描述“有多少个真正独立的方向”；LoRA 把更新限制在低维子空间。
+  \item one-hot 向量彼此正交、没有相似性；稠密向量把相似性编码成方向。
+  \item 高维中：点积方差随维数线性增长（所以除以 $\sqrt{d_k}$），随机向量几乎互相垂直（余弦约 $\pm1/\sqrt d$）。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+求 $\bm x=(1,-2,2)$ 的 L1、L2、L$\infty$ 范数，以及与它同方向的单位向量。
+\end{exercise}
+\begin{solution}
+$\|\bm x\|_1=1+2+2=5$，$\|\bm x\|_2=\sqrt{1+4+4}=3$，$\|\bm x\|_\infty=2$。单位向量 $\bm x/3=(\frac13,-\frac23,\frac23)$。
+\end{solution}
+
+\begin{exercise}
+$\bm u=(1,2,3)$，$\bm v=(4,-5,6)$。求 $\bm u\cdot\bm v$ 和余弦相似度（保留 3 位小数），并验证柯西--施瓦茨不等式。
+\end{exercise}
+\begin{solution}
+$\bm u\cdot\bm v=4-10+18=12$。$\|\bm u\|=\sqrt{14}\approx3.742$，$\|\bm v\|=\sqrt{77}\approx8.775$，余弦 $=12/(3.742\times8.775)\approx12/32.83\approx0.365$。$|12|\le32.83$，成立。
+\end{solution}
+
+\begin{exercise}
+求实数 $a$，使 $(1,a,2)$ 与 $(3,1,-1)$ 正交。
+\end{exercise}
+\begin{solution}
+$3+a-2=0$，所以 $a=-1$。
+\end{solution}
+
+\begin{exercise}
+求 $\bm x=(1,2,3)$ 在 $\bm u=(1,1,1)$ 上的投影和垂直部分 $\bm r$，并验证 $\bm r\perp\bm u$ 以及勾股定理。
+\end{exercise}
+\begin{solution}
+$\bm x\cdot\bm u=6$，$\|\bm u\|^2=3$，投影 $=2(1,1,1)=(2,2,2)$，$\bm r=(-1,0,1)$。$\bm r\cdot\bm u=-1+0+1=0$。$\|\bm x\|^2=14=\|(2,2,2)\|^2+\|\bm r\|^2=12+2$。注意投影 $(2,2,2)$ 就是把每个分量换成平均值 2：减去均值（LayerNorm 的第一步）就是去掉沿 $\bm 1$ 方向的分量。
+\end{solution}
+
+\begin{exercise}
+证明：对 $\bm x\in\R^d$，(a) $\|\bm x\|_\infty\le\|\bm x\|_2\le\|\bm x\|_1$；(b) $\|\bm x\|_1\le\sqrt d\,\|\bm x\|_2$（提示：对 $(|x_1|,\dots,|x_d|)$ 和 $\bm 1$ 用柯西--施瓦茨）。用 $\bm x=(1,-2,2)$ 检验。
+\end{exercise}
+\begin{solution}
+(a) 设 $|x_m|$ 最大，则 $\|\bm x\|_2^2=\sum_ix_i^2\ge x_m^2$，得第一个不等式；$\|\bm x\|_1^2=(\sum_i|x_i|)^2=\sum_ix_i^2+\sum_{i\ne j}|x_i||x_j|\ge\sum_ix_i^2$，得第二个。(b) $\|\bm x\|_1=\sum_i|x_i|\cdot1\le\sqrt{\sum_ix_i^2}\sqrt{\sum_i1^2}=\sqrt d\|\bm x\|_2$。检验：$2\le3\le5$，且 $5\le\sqrt3\times3\approx5.196$。
+\end{solution}
+
+\begin{exercise}
+判断 $(1,0,1),(0,1,1),(1,1,2)$ 是否线性无关；它们张成的空间维数是多少？
+\end{exercise}
+\begin{solution}
+$(1,0,1)+(0,1,1)=(1,1,2)$，所以线性相关。前两个不共线、线性无关，因此张成一个平面，维数为 2。
+\end{solution}
+
+\begin{exercise}
+用三角不等式的证明思路，证明对正交的 $\bm x,\bm y$ 有 $\|\bm x-\bm y\|=\|\bm x+\bm y\|$，并解释为什么 one-hot 向量两两之间的距离都是 $\sqrt2$。
+\end{exercise}
+\begin{solution}
+$\|\bm x\pm\bm y\|^2=\|\bm x\|^2\pm2\,\bm x\cdot\bm y+\|\bm y\|^2=\|\bm x\|^2+\|\bm y\|^2$（因为 $\bm x\cdot\bm y=0$），两者相等。不同的 one-hot 向量 $\bm e_a,\bm e_b$ 正交且长度为 1，所以 $\|\bm e_a-\bm e_b\|^2=1+1=2$，距离 $\sqrt2$，与是哪两个词无关。
+\end{solution}
+
+\begin{exercise}
+（第 14 章进阶）设 $\bm x=(1,1)$，$\bm v=(3,1)$。计算 $\bm r=\bm v-\frac{\bm x\cdot\bm v}{\|\bm x\|^2}\bm x$，验证 $\bm r\cdot\bm x=0$，并验证对 $\bm r$ 再做一次同样的操作结果不变（投影做两次等于做一次）。
+\end{exercise}
+\begin{solution}
+$\bm x\cdot\bm v=4$，$\|\bm x\|^2=2$，$\bm r=(3,1)-2(1,1)=(1,-1)$。$\bm r\cdot\bm x=1-1=0$。再做一次：$\bm r\cdot\bm x=0$，所以减去的部分为 $\bm 0$，结果仍是 $(1,-1)$。这就是“$J\bm x=\bm 0$、梯度与 $\bm x$ 正交”的二维版本。
+\end{solution}
+
+\begin{exercise}
+（第 10 章进阶）(a) $\bm q,\bm k$ 的分量独立、均值 0、方差 $\sigma^2$。求 $\operatorname{Var}(\bm q\cdot\bm k)$，以及使缩放后方差为 1 的除数。(b) 取 $d_k=128,\ \sigma=1$，未缩放分数的标准差是多少？
+\end{exercise}
+\begin{solution}
+(a) 每项 $\operatorname{Var}(q_ik_i)=\mathbb E[q_i^2]\mathbb E[k_i^2]=\sigma^4$，$d_k$ 项独立相加得 $d_k\sigma^4$；除以 $\sigma^2\sqrt{d_k}$ 后方差为 1。(b) $\sqrt{128}\approx11.3$。分数相差十几个单位时，softmax 几乎把全部权重给最大的那一项。
+\end{solution}
+
+\begin{exercise}
+设 $\bm x,\bm y\in\{+1,-1\}^d$ 的每个分量独立、等概率取 $\pm1$。(a) 证明 $\|\bm x\|=\|\bm y\|=\sqrt d$ 恰好成立。(b) 求 $\cos(\bm x,\bm y)$ 的均值和标准差。(c) $d=10000$ 时，余弦的典型大小是多少？
+\end{exercise}
+\begin{solution}
+(a) 每个 $x_i^2=1$，所以 $\|\bm x\|^2=d$。(b) $\cos=\frac1d\sum_ix_iy_i$。每个 $x_iy_i$ 也等概率取 $\pm1$，均值 0、方差 1；$d$ 项独立，和的方差为 $d$，再乘 $\frac1{d^2}$ 得 $\operatorname{Var}(\cos)=\frac1d$。所以均值 0、标准差 $\frac1{\sqrt d}$。(c) $\frac1{100}=0.01$：两个随机方向几乎正交。
+\end{solution}

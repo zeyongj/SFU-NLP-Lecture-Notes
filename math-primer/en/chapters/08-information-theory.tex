@@ -1,0 +1,454 @@
+\chapter{Information Theory}
+\label{mp:08}
+
+\begin{intuition}
+Play a ``guess the word'' game: I have the next word of a sentence in mind, and you may only ask yes/no questions. If the text so far is ``the United States of'', you get ``America'' almost on the first try; if it is ``my favourite food is'', you may need many questions. ``The average number of yes/no questions needed'' is the \textbf{entropy}, measured in bits.
+
+The loss that scrolls across the screen while a language model trains (say 2.3) is the model's \textbf{cross-entropy} on the training text: how ``surprised'' the model is, on average, by each word (in natural logarithms, measured in nats). Exponentiating it gives the \textbf{perplexity}; the gap between it and the true entropy is the \textbf{KL divergence}. This chapter starts from the naive question ``how surprising is an event?'' and goes all the way to the KL terms in RLHF, DPO, GRPO and knowledge distillation.
+\end{intuition}
+
+\section*{Where the notes use this}
+
+The table below was compiled by searching the beginner and Advanced parts of the main book for keywords (``Chapter $N$, Advanced'' means the Advanced part at the end of Chapter $N$ of the main book).
+
+\begin{center}
+\small
+\begin{tabular}{p{0.30\textwidth}p{0.22\textwidth}p{0.38\textwidth}}
+\toprule
+Item in this chapter & Beginner parts & Advanced parts\\
+\midrule
+Surprisal, entropy & Chapter 1 & Chapters 1, 2, 9 (temperature and entropy), 23, Advanced\\
+Joint and conditional entropy & -- & Chapter 2, Advanced ($F_N$); Chapter 7, Advanced (EM)\\
+Cross-entropy & Chapters 1, 3, 5, 8, 9 & Chapters 1, 5, 8, 11, 20, 22, Advanced (including InfoNCE)\\
+KL divergence, Gibbs' and Jensen's inequalities & Chapters 15, 17 & Chapters 1, 2, 7, 15, 16, 23, Advanced\\
+Mutual information, PMI & Chapter 6 & Chapters 2 (conditional mutual information), 6, 12, 22, Advanced\\
+Perplexity & Chapters 3, 17 & Chapters 3, 11, 21, 23, Advanced\\
+MLE = minimum cross-entropy = minimum KL & Chapter 1 & Chapters 1, 3, 23, Advanced\\
+Entropy rate of language & -- & Chapters 2, 17 (irreducible loss $E$), 23, Advanced\\
+KL in RLHF/DPO/GRPO and distillation & Chapters 13, 15, 16, 17, 24 & Chapters 15, 16, 23, Advanced\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Chapter 1 of the main book introduced entropy and cross-entropy in one section, and Chapter 1, Advanced gave short proofs of the KL divergence facts and Gibbs' inequality; the probability this chapter needs is in Chapter 7 of this booklet.
+
+\section{Surprisal: how surprising is an event?}
+
+\paragraph{What we want} We want to attach to ``outcome $x$ happened'' a ``degree of surprise'' $I(x)$ that depends only on the probability $p(x)$ and satisfies:
+\begin{enumerate}
+  \item The less likely, the more surprising: the smaller $p$, the larger $I$; a certain event ($p=1$) is not surprising at all, $I=0$.
+  \item When two independent events both happen, the surprises add: the value of $I$ at $p(x)p(y)$ equals its value at $p(x)$ plus its value at $p(y)$.
+\end{enumerate}
+``Turning products into sums'' is exactly what logarithms do. The only (continuous) functions meeting these requirements are constant multiples of $-\log p$, so we define the \textbf{surprisal} (also called self-information):
+\begin{equation}
+I(x)=-\log p(x)=\log\frac{1}{p(x)} .
+\label{eq:mp-08-surprisal}
+\end{equation}
+
+\paragraph{Units} With base 2 the unit is the \textbf{bit}; with base $e$ it is the \textbf{nat}. Conversion: $1\text{ nat}=1/\ln2\approx1.443$ bits, since $\log_2p=\ln p/\ln2$. Information theory textbooks usually use bits; deep learning frameworks (PyTorch's \texttt{cross\_entropy}) use natural logarithms, so the loss is in nats.
+
+\begin{example}
+Heads on a fair coin: $-\log_2\frac12=1$ bit. Drawing one particular word out of 8 equally likely ones: $\log_28=3$ bits, exactly ``binary search with 3 yes/no questions''. A rare word with probability $0.001$: $-\log_2 0.001\approx9.97$ bits, or about $6.91$ nats.
+\end{example}
+
+\section{Entropy: average surprisal}
+
+\paragraph{Definition} The \textbf{entropy} of a discrete distribution $p$ is the expected surprisal:
+\begin{equation}
+H(p)=\mathbb E_{x\sim p}[-\log p(x)]=-\sum_xp(x)\log p(x).
+\label{eq:mp-08-entropy}
+\end{equation}
+By convention $0\log0=0$ (impossible outcomes contribute nothing). It is also written $H(X)$ with $X\sim p$.
+
+\begin{example}
+\textbf{(a)} A fair coin: $H=1$ bit. \textbf{(b)} A certain event: $H=0$. \textbf{(c)} Four words with probabilities $(\frac12,\frac14,\frac18,\frac18)$:
+\[
+H=\tfrac12\cdot1+\tfrac14\cdot2+\tfrac18\cdot3+\tfrac18\cdot3=1.75\ \text{bits}.
+\]
+Encode them as \texttt{0}, \texttt{10}, \texttt{110}, \texttt{111} (no code is the beginning of another, so a sequence of codes can be decoded without ambiguity), and the average code length is exactly $1.75$ bits. Shannon proved that the average code length of any lossless code is at least the entropy, and that one can always get within 1 bit of it. \textbf{Entropy = the limit of optimal compression}.
+\end{example}
+
+\paragraph{Range} For a distribution over $K$ values,
+\[
+0\le H(p)\le\log K,
+\]
+with equality on the left if and only if $p$ is deterministic (some outcome has probability 1), and on the right if and only if $p$ is uniform. The left side is obvious (each term $-p\log p\ge0$); the right side is proved with Gibbs' inequality in Section~\ref{sec:mp-08-kl}.
+
+\paragraph{The binary entropy function} The entropy of a Bernoulli($q$) is $H(q)=-q\log_2q-(1-q)\log_2(1-q)$, largest at $q=\frac12$ (1 bit) and 0 at both ends. For example, $H(0.1)\approx0.469$ bits.
+
+\begin{center}
+\begin{tikzpicture}[x=6cm,y=3cm]
+  \draw[->] (0,0) -- (1.08,0) node[right] {$q$};
+  \draw[->] (0,0) -- (0,1.15) node[above] {$H(q)$ (bits)};
+  \draw[thick,teal!60!black] plot[domain=0.001:0.999,samples=120,smooth] (\x,{-\x*ln(\x)/ln(2)-(1-\x)*ln(1-\x)/ln(2)});
+  \foreach \t in {0.5,1} \draw (\t,0) -- (\t,-0.04) node[below] {\small $\t$};
+  \draw (0,1) -- (-0.02,1) node[left] {\small $1$};
+  \draw[dashed] (0.1,0) -- (0.1,0.469) -- (0,0.469) node[left] {\small $0.469$};
+  \node[below] at (0.1,-0.04) {\small $0.1$};
+\end{tikzpicture}
+\end{center}
+
+\section{Joint and conditional entropy}
+
+\paragraph{Joint entropy} Treat a pair of variables $(X,Y)$ as one: $H(X,Y)=-\sum_{x,y}p(x,y)\log p(x,y)$.
+
+\paragraph{Conditional entropy} How much uncertainty about $Y$ remains once $X$ is known. For each specific $x$, the conditional distribution $p(y\mid x)$ of $Y$ has entropy $H(Y\mid X=x)$; then average over $p(x)$:
+\begin{equation}
+H(Y\mid X)=\sum_xp(x)\,H(Y\mid X=x)=-\sum_{x,y}p(x,y)\log p(y\mid x).
+\label{eq:mp-08-condent}
+\end{equation}
+
+\paragraph{The chain rule for entropy} Take $-\log$ of $p(x,y)=p(x)p(y\mid x)$ and then the expectation:
+\begin{equation}
+H(X,Y)=H(X)+H(Y\mid X),\qquad H(X_1,\dots,X_n)=\sum_{t=1}^nH(X_t\mid X_{<t}).
+\label{eq:mp-08-chain}
+\end{equation}
+This corresponds one-to-one with the chain rule of probability in Chapter 7 of this booklet: ``the uncertainty of the whole sentence = the sum of the word-by-word uncertainties''.
+
+\begin{example}
+$X$ is the topic of a sentence (sports / food), and $Y$ says whether the word ``ball'' occurs in it. The joint distribution is
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & ``ball'' occurs & does not occur\\
+\midrule
+sports & $1/4$ & $1/4$\\
+food & $0$ & $1/2$\\
+\bottomrule
+\end{tabular}
+\end{center}
+$H(X)=H(\frac12,\frac12)=1$; given ``sports'', $Y$ is 50/50 with entropy 1; given ``food'', $Y$ is certain with entropy 0. So $H(Y\mid X)=\frac12\cdot1+\frac12\cdot0=0.5$. The joint entropy is $H(\frac14,\frac14,\frac12)=1.5=H(X)+H(Y\mid X)$, so the chain rule holds. Also $P(\text{occurs})=\frac14$ and $H(Y)=H(\frac14,\frac34)\approx0.811>H(Y\mid X)$: once we know the topic, ``does ball occur'' becomes easier to guess.
+\end{example}
+
+``Conditioning does not increase entropy'' (on average): $H(Y\mid X)\le H(Y)$. This too will be proved with KL below. Note that it is about the \emph{average}: for a specific $x$, $H(Y\mid X=x)$ can be larger than $H(Y)$ (in the example, $H(Y\mid\text{sports})=1>0.811$).
+
+\section{Cross-entropy: coding with the wrong distribution}
+
+The real data come from $p$, but all we have is a model $q$. Computing surprisal with $q$ while outcomes occur with the frequencies of $p$, the average surprisal is called the \textbf{cross-entropy}:
+\begin{equation}
+H(p,q)=\mathbb E_{x\sim p}[-\log q(x)]=-\sum_xp(x)\log q(x).
+\label{eq:mp-08-ce}
+\end{equation}
+The coding interpretation: compress data from $p$ with the code that is optimal for $q$ ($x$ gets about $-\log_2q(x)$ bits), and the average code length is $H(p,q)$.
+
+\paragraph{The cross-entropy loss in classification} When $p$ is one-hot (the correct answer $y$ has probability 1), $H(p,q)=-\log q(y)$: just ``the negative log probability of the correct answer''. The training loss of a language model is $-\log q(x_t\mid x_{<t})$ averaged over all positions. In binary classification $q=(\sigma(z),1-\sigma(z))$, which gives the binary cross-entropy $-[y\log\sigma(z)+(1-y)\log(1-\sigma(z))]$ (Chapter 5 of the main book).
+
+\begin{example}
+$p=(\frac12,\frac12)$ and $q=(\frac14,\frac34)$: $H(p,q)=\frac12\cdot2+\frac12\log_2\frac43\approx1+0.2075=1.2075$ bits, about $0.2075$ bits more than $H(p)=1$. This extra amount is the KL divergence of the next section.
+\end{example}
+
+\section{KL divergence, Jensen's inequality and Gibbs' inequality}
+\label{sec:mp-08-kl}
+
+\paragraph{Definition} The \textbf{Kullback--Leibler (KL) divergence}, also called relative entropy, is
+\begin{equation}
+D_{\mathrm{KL}}(p\,\|\,q)=\sum_xp(x)\log\frac{p(x)}{q(x)}=\mathbb E_{x\sim p}\Big[\log\frac{p(x)}{q(x)}\Big].
+\label{eq:mp-08-kl}
+\end{equation}
+Substituting $\log\frac{p}{q}=-\log q-(-\log p)$ gives at once
+\begin{equation}
+H(p,q)=H(p)+D_{\mathrm{KL}}(p\,\|\,q).
+\label{eq:mp-08-ce-kl}
+\end{equation}
+\textbf{Cross-entropy = true entropy + the extra price paid because the model is wrong}. The notes also write it $\mathrm{KL}(p\|q)$. If $p(x)>0$ but $q(x)=0$ somewhere, then $D_{\mathrm{KL}}=\infty$: something the model declared impossible actually happened, and the price is infinite.
+
+\paragraph{KL is asymmetric} With the example above: $D_{\mathrm{KL}}(p\|q)\approx0.2075$ bits, whereas $D_{\mathrm{KL}}(q\|p)=\frac14\log_2\frac12+\frac34\log_2\frac32\approx0.1887$ bits. They differ, so KL is not a true ``distance''; it only measures ``the cost of passing $q$ off as $p$''.
+
+\paragraph{Convex functions and Jensen's inequality} A function $f$ is \textbf{convex} if the chord between any two points lies above the graph: for $\lambda\in[0,1]$,
+\[
+f(\lambda a+(1-\lambda)b)\le\lambda f(a)+(1-\lambda)f(b).
+\]
+A function with $f''>0$ everywhere is (strictly) convex. For example $f(u)=-\log u$ ($u>0$) has $f''(u)=1/u^2>0$.
+
+\begin{center}
+\begin{tikzpicture}[x=2cm,y=1.6cm]
+  \draw[->] (0,0) -- (3.3,0) node[right] {$u$};
+  \draw[->] (0,-1.2) -- (0,2.0);
+  \draw[thick,blue!60!black] plot[domain=0.25:3.0,samples=80,smooth] (\x,{-ln(\x)});
+  \node[blue!60!black] at (0.55,1.6) {\small $-\log u$};
+  \coordinate (A) at (0.4,{-ln(0.4)}); \coordinate (B) at (2.6,{-ln(2.6)});
+  \draw[red!70!black,thick] (A) -- (B);
+  \fill (A) circle (1.5pt); \fill (B) circle (1.5pt);
+  \draw[dashed] (1.5,0) -- (1.5,{0.5*(-ln(0.4))+0.5*(-ln(2.6))});
+  \fill[red!70!black] (1.5,{0.5*(-ln(0.4))+0.5*(-ln(2.6))}) circle (1.5pt);
+  \fill[blue!60!black] (1.5,{-ln(1.5)}) circle (1.5pt);
+  \node[above right,red!70!black] at (1.5,{0.5*(-ln(0.4))+0.5*(-ln(2.6))}) {\small on the chord: $\mathbb E[f(U)]$};
+  \node[below left,blue!60!black] at (1.5,{-ln(1.5)}) {\small $f(\mathbb E U)$};
+\end{tikzpicture}
+\end{center}
+
+\begin{keyidea}
+\textbf{Jensen's inequality}: if $f$ is convex and $U$ takes the value $u_i$ with probability $p_i$, then
+\[
+f\big(\mathbb E[U]\big)\le\mathbb E\big[f(U)\big],\qquad\text{that is,}\qquad f\Big(\sum_ip_iu_i\Big)\le\sum_ip_if(u_i).
+\]
+If $f$ is strictly convex, equality holds if and only if all $u_i$ with $p_i>0$ are equal. In one sentence: \textbf{for a convex function, ``average first, then evaluate'' never exceeds ``evaluate first, then average''}.
+\end{keyidea}
+
+\paragraph{Proof (induction on the number of values $n$)} For $n=2$ it is the definition of convexity ($\lambda=p_1$). Suppose it holds for $n-1$ points. If $p_n=1$ it is obvious; otherwise renormalize the probabilities of the first $n-1$ points, $\lambda_i=p_i/(1-p_n)$:
+\begin{align*}
+f\Big(\sum_{i=1}^np_iu_i\Big)&=f\Big(p_nu_n+(1-p_n)\sum_{i<n}\lambda_iu_i\Big)\\
+&\le p_nf(u_n)+(1-p_n)f\Big(\sum_{i<n}\lambda_iu_i\Big)\le p_nf(u_n)+(1-p_n)\sum_{i<n}\lambda_if(u_i),
+\end{align*}
+where the first ``$\le$'' uses the two-point case and the second the induction hypothesis; the last expression is exactly $\sum_ip_if(u_i)$. $\square$
+
+\begin{keyidea}
+\textbf{Gibbs' inequality}: $D_{\mathrm{KL}}(p\,\|\,q)\ge0$, with equality if and only if $p=q$.
+\end{keyidea}
+
+\paragraph{Proof} Sum only over $x$ with $p(x)>0$, and let $U=q(X)/p(X)$ with $X\sim p$. By Jensen ($-\log$ is convex):
+\[
+D_{\mathrm{KL}}(p\|q)=\mathbb E_p\Big[-\log\frac{q(X)}{p(X)}\Big]\ge-\log\mathbb E_p\Big[\frac{q(X)}{p(X)}\Big]=-\log\sum_{x:\,p(x)>0}q(x)\ge-\log1=0 .
+\]
+Equality requires $q/p$ to be constant on the support of $p$ and $\sum_{p>0}q=1$, which forces $q=p$. $\square$
+
+\paragraph{Another proof (more elementary)} By the tangent-line inequality $\ln u\le u-1$ for $u>0$, with equality only at $u=1$ (because $\ln$ is concave, its graph lies below its tangent line $y=u-1$ at $u=1$):
+$-D_{\mathrm{KL}}=\sum_pp\ln\frac qp\le\sum_pp\big(\frac qp-1\big)=\sum_{p>0}q-1\le0$.
+This inequality will reappear in the KL estimator of GRPO.
+
+\paragraph{Three corollaries}
+\begin{enumerate}
+  \item \textbf{Cross-entropy $\ge$ entropy}: by \eqref{eq:mp-08-ce-kl}, $H(p,q)\ge H(p)$, with equality if and only if $q=p$. No model can do better than the true entropy on the true distribution (the experiment in Chapter 23, Advanced of the main book shows exactly this).
+  \item \textbf{The uniform distribution has maximum entropy}: let $u$ be uniform over $K$ values; $D_{\mathrm{KL}}(p\|u)=\sum p\log(pK)=\log K-H(p)\ge0$, so $H(p)\le\log K$.
+  \item \textbf{Mutual information is non-negative, and conditioning does not increase entropy}: see the next section.
+\end{enumerate}
+
+\paragraph{Forward and reverse KL} When a simple $q$ is used to approximate a complicated $p$, the two directions behave differently:
+\begin{itemize}
+  \item Minimizing $D_{\mathrm{KL}}(p\|q)$ (forward): places where $p>0$ but $q\approx0$ are punished very heavily, so $q$ must ``cover'' every region of $p$ (mass-covering). Maximum-likelihood training and knowledge distillation are of this kind.
+  \item Minimizing $D_{\mathrm{KL}}(q\|p)$ (reverse): places where $q>0$ but $p\approx0$ are punished very heavily, so $q$ prefers to sit on just one peak of $p$ (mode-seeking). The RLHF penalty $\mathrm{KL}(\pi\|\pi_{\text{ref}})$ is of this kind: the policy is not allowed to put probability where the reference model thinks the text ``does not look like language''.
+\end{itemize}
+
+\section{Mutual information and pointwise mutual information}
+
+\paragraph{Pointwise mutual information} Compare how often two events $x,y$ occur together with what we would expect ``if they were independent'':
+\begin{equation}
+\mathrm{PMI}(x,y)=\log\frac{p(x,y)}{p(x)\,p(y)}=\log\frac{p(y\mid x)}{p(y)} .
+\label{eq:mp-08-pmi}
+\end{equation}
+Greater than 0: they occur together more often than chance; equal to 0: exactly as if independent; less than 0: they avoid each other.
+
+\begin{example}
+(Chapter 6 of the main book) ``information'' and ``data'' co-occur 6 times, ``information'' occurs 11 times, ``data'' 7 times, out of 19 in total:
+$\mathrm{PMI}=\log\frac{6/19}{(11/19)(7/19)}=\log\frac{6\times19}{11\times7}=\log1.4805$, that is $0.392$ nats or $0.566$ bits.
+\end{example}
+Negative PMI needs enormous amounts of data to estimate reliably, so in practice it is often clipped to $\mathrm{PPMI}=\max(\mathrm{PMI},0)$. Chapter 6, Advanced of the main book proves that word2vec (SGNS) implicitly factorizes a shifted PMI matrix; Chapter 12, Advanced uses PMI to find words that ``give the label away''.
+
+\paragraph{Mutual information} Averaging PMI over the joint distribution gives the \textbf{mutual information} between two \emph{random variables}:
+\begin{equation}
+I(X;Y)=\sum_{x,y}p(x,y)\log\frac{p(x,y)}{p(x)p(y)}=D_{\mathrm{KL}}\big(p(x,y)\,\|\,p(x)p(y)\big)=H(Y)-H(Y\mid X).
+\label{eq:mp-08-mi}
+\end{equation}
+The last equality: substitute $\log\frac{p(x,y)}{p(x)p(y)}=\log p(y\mid x)-\log p(y)$ and take the expectation. Three readings: how far the joint distribution is from ``independent''; how much knowing $X$ reduces the uncertainty about $Y$; the average PMI. By Gibbs' inequality $I(X;Y)\ge0$, with equality if and only if they are independent, which proves $H(Y\mid X)\le H(Y)$. In the topic and ``ball'' example of the previous section, $I=0.811-0.5\approx0.311$ bits. Mutual information is also symmetric: $I(X;Y)=I(Y;X)=H(X)+H(Y)-H(X,Y)$.
+
+\paragraph{Conditional mutual information} Conditioning further on $Z$: $I(X;Y\mid Z)=H(Y\mid Z)-H(Y\mid X,Z)\ge0$ (it is a KL averaged over $z$, hence non-negative). Chapter 2, Advanced of the main book uses it to prove $H(X\mid Y,Z)\le H(X\mid Y)$.
+
+\paragraph{NLP connection} Chapter 22, Advanced of the main book: the InfoNCE loss of contrastive learning satisfies $I(\bm U;\bm V)\ge\log N-\mathcal L_{\text{InfoNCE}}$, so it maximizes a lower bound on the mutual information between image and text representations, and this bound can never exceed $\log N$, one reason contrastive learning likes large batches.
+
+\section{Perplexity}
+
+A model $q$ assigns probabilities $q_1,\dots,q_M$ in turn to the correct words of an $M$-word test text. The per-word cross-entropy (in bits) and the \textbf{perplexity} are
+\begin{equation}
+\ell=-\frac1M\sum_{t=1}^M\log_2q_t,\qquad \mathrm{PPL}=2^{\ell}=\Big(\prod_{t=1}^Mq_t\Big)^{-1/M}.
+\label{eq:mp-08-ppl}
+\end{equation}
+Perplexity is ``the geometric mean of the inverse probabilities of the correct words''. If the loss is computed with natural logarithms, $\mathrm{PPL}=e^{\text{loss}}$: as long as the base of the power matches the base of the logarithm, the result is the same.
+
+\paragraph{How to read it} Guessing uniformly among $K$ words gives every $q_t=1/K$, and the perplexity is exactly $K$. So ``perplexity 100'' means: on average the model hesitates as much as if, at each step, it were picking one of 100 equally likely words. In the experiment of Chapter 11, Advanced of the main book, the freshly initialized model's output is almost uniform and its loss is about $\ln V$ ($\ln15\approx2.708$ for a vocabulary of size $V=15$).
+
+\begin{example}
+Four words get probabilities $0.1,0.25,0.5,0.2$ in turn. The product is $0.0025$ and the perplexity $0.0025^{-1/4}=400^{1/4}\approx4.47$; the per-word cross-entropy is $\ell=\frac14(3.322+2+1+2.322)\approx2.161$ bits, and $2^{2.161}\approx4.47$, which agrees.
+\end{example}
+
+\paragraph{Mind the units} Perplexity is a ``per unit'' quantity. Models with different tokenizations (words, subwords, characters) cannot be compared by perplexity directly; convert to the total number of bits for the whole text, or to bits per character (bpc), first (an exercise of Chapter 3, Advanced of the main book).
+
+\section{Maximum likelihood = minimum cross-entropy = minimum KL}
+
+The training data $x_1,\dots,x_N$ form an \textbf{empirical distribution} $\hat p$ (each sample gets probability $1/N$). The average negative log-likelihood of a model $q_\theta$ is
+\[
+-\frac1N\sum_{n=1}^N\log q_\theta(x_n)=H(\hat p,q_\theta)=H(\hat p)+D_{\mathrm{KL}}(\hat p\,\|\,q_\theta).
+\]
+$H(\hat p)$ does not depend on $\theta$, so
+\begin{equation}
+\hat\theta_{\text{MLE}}=\argmax_\theta\sum_n\log q_\theta(x_n)=\argmin_\theta H(\hat p,q_\theta)=\argmin_\theta D_{\mathrm{KL}}(\hat p\,\|\,q_\theta).
+\label{eq:mp-08-mle}
+\end{equation}
+\textbf{Maximum likelihood, minimum cross-entropy and minimum KL ``from the data to the model'' are three names for one thing} (Chapters 1 and 23, Advanced of the main book). Because the KL goes in the direction $(\hat p\|q)$, a model that gives probability close to 0 to samples that really occurred is punished heavily.
+
+\begin{example}
+A coin model $q_\theta(\text{heads})=\theta$, with $k$ heads observed in $n$ flips. The empirical cross-entropy is $-\frac kn\log\theta-\frac{n-k}{n}\log(1-\theta)$; differentiate with respect to $\theta$ and set to 0: $-\frac{k}{n\theta}+\frac{n-k}{n(1-\theta)}=0$, which gives $\theta=k/n$, the frequency.
+\end{example}
+
+\section{The entropy rate of language}
+
+View text as a random process $X_1,X_2,\dots$ (letters or words). The \textbf{entropy rate} is ``the average information per symbol'':
+\[
+H=\lim_{n\to\infty}\frac1nH(X_1,\dots,X_n).
+\]
+Shannon defined $F_N=H(X_N\mid X_1,\dots,X_{N-1})$: the uncertainty of the next symbol after seeing the previous $N-1$. By the chain rule for entropy \eqref{eq:mp-08-chain}, $\frac1nH(X_1,\dots,X_n)=\frac1n\sum_{N=1}^nF_N$; by ``conditioning does not increase entropy'' and stationarity, $F_N$ does not increase with $N$, so $F_N\to H$ (Chapter 2, Advanced of the main book).
+
+\paragraph{Numbers} With 26 letters plus space, ignoring context and treating them as equally likely gives $F_0=\log_227\approx4.75$ bits; in 1951 Shannon had people guess letters one at a time and estimated that English with long context carries about $0.6$ to $1.3$ bits per letter. The gap shows that English is highly redundant: most letters can be guessed from context.
+
+\paragraph{Models give upper bounds} The per-symbol cross-entropy of any model $q$ on the true process is $\ge$ the entropy rate (cross-entropy $\ge$ entropy). So \textbf{the lower a language model's bpc, the tighter the upper bound it gives on the entropy rate of English}; this is what ``a better language model is a better compressor'' means. In the scaling law $L=E+A/N^\alpha$ of Chapter 17, Advanced of the main book, the irreducible term $E$ corresponds to the entropy rate of the data itself, which no model, however large, can remove. The toy grammar of Chapter 23, Advanced has an entropy rate that can be worked out by hand (about $0.878$ nats per token, corresponding to perplexity $2.405$), and all three models have perplexity above this floor.
+
+\section{Where KL appears in modern training}
+
+\paragraph{1. The KL-constrained objective of RLHF} (Chapter 15 of the main book and its Advanced part) For each prompt $x$,
+\[
+\max_\pi\ \mathbb E_{y\sim\pi}[r(x,y)]-\beta\,\mathrm{KL}\big(\pi(\cdot\mid x)\,\|\,\pi_{\text{ref}}(\cdot\mid x)\big).
+\]
+Let $Z=\sum_y\pi_{\text{ref}}(y)e^{r(y)/\beta}$ and $\pi^\ast(y)=\pi_{\text{ref}}(y)e^{r(y)/\beta}/Z$; expanding shows that the objective equals $\beta\log Z-\beta\,\mathrm{KL}(\pi\|\pi^\ast)$. By Gibbs' inequality the unique optimum is $\pi=\pi^\ast$: \textbf{the optimal policy simply reweights the reference model by $e^{r/\beta}$}. The larger $\beta$, the closer it stays to the reference model.
+
+\paragraph{2. DPO} (Chapter 15, Advanced of the main book) Inverting the formula gives $r(y)=\beta\log\frac{\pi^\ast(y)}{\pi_{\text{ref}}(y)}+\beta\log Z$; substituted into the Bradley--Terry preference model, the $\log Z$ terms cancel, so all that is needed is a binary cross-entropy on the policy itself: $-\log\sigma\big(\beta\log\frac{\pi(y_w)}{\pi_{\text{ref}}(y_w)}-\beta\log\frac{\pi(y_l)}{\pi_{\text{ref}}(y_l)}\big)$. The KL constraint hides inside the ``log-probability ratios''.
+
+\paragraph{3. The KL estimator of GRPO} (Chapter 16, Advanced of the main book) If we can only sample from $\pi_\theta$, how do we estimate $\mathrm{KL}(\pi_\theta\|\pi_{\text{ref}})$? Let $u=\pi_{\text{ref}}(y)/\pi_\theta(y)$ with $y\sim\pi_\theta$.
+\begin{itemize}
+  \item Using $-\log u$ directly: its expectation is exactly the KL (unbiased), but a single sample can be positive or negative and the variance is large.
+  \item GRPO uses $u-\log u-1$: by $\ln u\le u-1$, \textbf{every sample is non-negative}; and since $\mathbb E_{\pi_\theta}[u]=\sum_y\pi_{\text{ref}}(y)=1$, we get $\mathbb E[u-\log u-1]=\mathbb E[-\log u]=\mathrm{KL}$, so it is still \textbf{unbiased}.
+\end{itemize}
+
+\paragraph{4. Knowledge distillation} (Chapters 13, 17 and 24 of the main book) A student $p_S$ imitates the ``soft labels'' of a teacher $p_T$:
+\[
+\mathcal L=-\sum_vp_T(v)\log p_S(v)=H(p_T,p_S)=H(p_T)+D_{\mathrm{KL}}(p_T\,\|\,p_S).
+\]
+$H(p_T)$ does not depend on the student, so ``soft-label cross-entropy'' and ``forward KL'' have the same gradient. In distillation both teacher and student logits are divided by a temperature $T$ (the temperature of Chapter 7 of this booklet), which flattens the teacher's distribution and exposes dark knowledge such as ``a cat is more like a dog than like a truck''; since the gradient then shrinks by roughly $1/T^2$, Hinton et al.\ multiply the loss by $T^2$.
+
+\paragraph{5. The EM algorithm} (Chapter 7, Advanced of the main book) The key step in proving that ``the likelihood never decreases from one round to the next'' is again Gibbs' inequality: $\log P(O\mid\theta)=Q(\theta,\theta^{\text{old}})+H(\theta,\theta^{\text{old}})$, where the second term is a cross-entropy that is smallest at $\theta=\theta^{\text{old}}$.
+
+\paragraph{Checking it by hand} The program below checks $H(p,q)=H(p)+D_{\mathrm{KL}}$ and the entropies of the topic example, and compares two KL estimators by Monte Carlo.
+
+\begin{lstlisting}
+import numpy as np
+
+def H(p):                      # entropy in bits, with 0 log 0 = 0
+    p = p[p > 0]
+    return -(p * np.log2(p)).sum()
+
+p = np.array([0.5, 0.5]); q = np.array([0.25, 0.75])
+CE = -(p * np.log2(q)).sum()
+KL = (p * np.log2(p / q)).sum()
+print("H(p)=%.4f  H(p,q)=%.4f  KL=%.4f  CE-H=%.4f" % (H(p), CE, KL, CE - H(p)))
+
+# joint table: rows X = topic (sports, food), columns Y = "ball" occurs (yes, no)
+P = np.array([[0.25, 0.25], [0.0, 0.5]])
+HX, HY, HXY = H(P.sum(1)), H(P.sum(0)), H(P.ravel())
+print("H(X)=%.4f H(Y)=%.4f H(X,Y)=%.4f H(Y|X)=%.4f I=%.4f"
+      % (HX, HY, HXY, HXY - HX, HX + HY - HXY))
+
+# Monte Carlo estimates of KL(pi_theta || pi_ref) in nats, sampling y ~ pi_theta
+rng = np.random.default_rng(0)
+pt = np.array([0.5, 0.5]); pr = np.array([0.25, 0.75])
+y = rng.choice(2, size=100000, p=pt)
+u = pr[y] / pt[y]
+k1, k3 = -np.log(u), u - np.log(u) - 1
+print("exact %.4f | k1 mean %.4f sd %.4f | k3 mean %.4f sd %.4f"
+      % ((pt * np.log(pt / pr)).sum(), k1.mean(), k1.std(), k3.mean(), k3.std()))
+\end{lstlisting}
+Output:
+\begin{lstlisting}[numbers=none]
+H(p)=1.0000  H(p,q)=1.2075  KL=0.2075  CE-H=0.2075
+H(X)=1.0000 H(Y)=0.8113 H(X,Y)=1.5000 H(Y|X)=0.5000 I=0.3113
+exact 0.1438 | k1 mean 0.1449 sd 0.5493 | k3 mean 0.1439 sd 0.0493
+\end{lstlisting}
+Both estimators have means close to the exact value $0.1438$ nats, but the standard deviation of $u-\log u-1$ is only about one tenth of that of $-\log u$.
+
+\begin{summarybox}
+\begin{itemize}
+  \item Surprisal $-\log p$: the rarer, the more surprising, and independent events add; base 2 gives bits, base $e$ gives nats.
+  \item Entropy $H(p)=\mathbb E[-\log p]$ is the average surprisal and also the limit of lossless compression, with $0\le H\le\log K$.
+  \item Chain rule $H(X,Y)=H(X)+H(Y\mid X)$; on average, conditioning does not increase entropy.
+  \item Cross-entropy $H(p,q)=H(p)+D_{\mathrm{KL}}(p\|q)$; KL is non-negative (Gibbs, proved via Jensen or via $\ln u\le u-1$) and asymmetric.
+  \item Mutual information $I(X;Y)=D_{\mathrm{KL}}(p(x,y)\|p(x)p(y))=H(Y)-H(Y\mid X)$ is the average of PMI.
+  \item Perplexity $=2^{\text{cross-entropy in bits}}=e^{\text{cross-entropy in nats}}$, the geometric mean of the inverse probabilities of the correct words; compare across tokenizations in bpc.
+  \item Maximum likelihood = minimum cross-entropy = minimum $D_{\mathrm{KL}}(\hat p\|q_\theta)$; a model's cross-entropy is an upper bound on the entropy rate.
+  \item The optimal RLHF policy is $\propto\pi_{\text{ref}}e^{r/\beta}$; DPO turns it into log-probability ratios; GRPO estimates KL with $u-\log u-1$; distillation = soft-label cross-entropy = forward KL + a constant.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+(a) Find the entropy (in bits) of the uniform distribution over 8 words. (b) For the distribution $(\frac12,\frac14,\frac18,\frac18)$, find the surprisal of each outcome, and explain why the code \texttt{0, 10, 110, 111} is ``perfect''.
+\end{exercise}
+\begin{solution}
+(a) $\log_28=3$ bits.\\
+(b) The surprisals are $1,2,3,3$ bits and the entropy is $1.75$ bits. Each code length equals the corresponding surprisal $-\log_2p$, so the average code length equals the entropy, which is the lower bound; no code can be shorter.
+\end{solution}
+
+\begin{exercise}
+(a) Find $H(0.1)$ in bits. (b) In the toy grammar of Chapter 23, Advanced of the main book, ``big'' follows ``the'' with probability 0.3; find $H(0.3)$ in nats and in bits.
+\end{exercise}
+\begin{solution}
+(a) $-0.1\log_20.1-0.9\log_20.9=0.3322+0.1368\approx0.469$ bits.\\
+(b) $-0.3\ln0.3-0.7\ln0.7=0.3612+0.2497\approx0.611$ nats; dividing by $\ln2$ gives $\approx0.881$ bits.
+\end{solution}
+
+\begin{exercise}
+A joint distribution $p(x,y)$ has $p(0,0)=0.4$, $p(0,1)=0.1$, $p(1,0)=0.1$ and $p(1,1)=0.4$. Find $H(X)$, $H(Y)$, $H(X,Y)$, $H(Y\mid X)$ and $I(X;Y)$ in bits, and check the chain rule.
+\end{exercise}
+\begin{solution}
+Both marginals are $(0.5,0.5)$, so $H(X)=H(Y)=1$. $H(X,Y)=-2(0.4\log_20.4+0.1\log_20.1)=2(0.5288+0.3322)\approx1.722$. Given $X$, $Y$ equals $X$ with probability $0.8$, so $H(Y\mid X)=H(0.2)\approx0.722=H(X,Y)-H(X)$, and the chain rule holds. $I=H(Y)-H(Y\mid X)\approx0.278$ bits.
+\end{solution}
+
+\begin{exercise}
+$p=(0.9,0.1)$ and $q=(0.5,0.5)$. Find $D_{\mathrm{KL}}(p\|q)$ and $D_{\mathrm{KL}}(q\|p)$ in bits, and explain why $D_{\mathrm{KL}}(p\|q)=1-H(p)$.
+\end{exercise}
+\begin{solution}
+$D_{\mathrm{KL}}(p\|q)=0.9\log_21.8+0.1\log_20.2=0.7632-0.2322\approx0.531$;
+$D_{\mathrm{KL}}(q\|p)=0.5\log_2\frac{0.5}{0.9}+0.5\log_2\frac{0.5}{0.1}=-0.4240+1.1610\approx0.737$. They differ.
+$q$ is the uniform distribution on two points, so by the corollary ``the uniform distribution has maximum entropy'', $D_{\mathrm{KL}}(p\|u)=\log K-H(p)=1-0.469=0.531$.
+\end{solution}
+
+\begin{exercise}
+Use Gibbs' inequality to prove (a) $H(p)\le\log K$; (b) $H(Y\mid X)\le H(Y)$, and say when equality holds.
+\end{exercise}
+\begin{solution}
+(a) Let $u(x)=1/K$: $0\le D_{\mathrm{KL}}(p\|u)=\sum_xp(x)\log\frac{p(x)}{1/K}=\log K-H(p)$. Equality holds if and only if $p$ is uniform.\\
+(b) $H(Y)-H(Y\mid X)=\sum_{x,y}p(x,y)\log\frac{p(y\mid x)}{p(y)}=\sum_{x,y}p(x,y)\log\frac{p(x,y)}{p(x)p(y)}=D_{\mathrm{KL}}(p(x,y)\|p(x)p(y))\ge0$. Equality holds if and only if $X$ and $Y$ are independent.
+\end{solution}
+
+\begin{exercise}
+(a) A model gives four test words probabilities $0.1,0.25,0.5,0.2$; find the perplexity. (b) (Chapter 3, Advanced of the main book) The same text has 1000 words and 5500 characters. Model A works on words and has perplexity 100; model B works on subwords, splits the text into 1300 tokens, and has perplexity 40. Which is better?
+\end{exercise}
+\begin{solution}
+(a) $(0.1\times0.25\times0.5\times0.2)^{-1/4}=0.0025^{-1/4}\approx4.47$.\\
+(b) Convert to total bits: A has $1000\log_2100\approx6644$, bpc $\approx1.208$; B has $1300\log_240\approx6919$, bpc $\approx1.258$. A gives the whole text higher probability (fewer total bits), so A is better, even though its perplexity number is larger.
+\end{solution}
+
+\begin{exercise}
+(``Annotation artifacts'' in Chapter 12, Advanced of the main book) Of 900 NLI hypotheses, 300 are contradictions and 300 are entailments. ``not'' occurs in 120 hypotheses, 90 of them contradictions and 10 of them entailments. Find $\mathrm{PMI}(\text{not},\text{contradiction})$ and $\mathrm{PMI}(\text{not},\text{entailment})$ in bits.
+\end{exercise}
+\begin{solution}
+$p(\text{not})=120/900$ and $p(\text{contradiction})=p(\text{entailment})=1/3$, with product $0.04444$.
+$\mathrm{PMI}(\text{not},\text{contradiction})=\log_2\frac{90/900}{0.04444}=\log_22.25\approx1.17$;
+$\mathrm{PMI}(\text{not},\text{entailment})=\log_2\frac{10/900}{0.04444}=\log_20.25=-2$.
+``not'' strongly signals ``contradiction'', and a classifier that sees only the hypothesis can use it to ``cheat''.
+\end{solution}
+
+\begin{exercise}
+(Chapter 15, Advanced of the main book) A prompt has three candidate responses with $\pi_{\text{ref}}=(0.5,0.3,0.2)$, rewards $r=(0,1,2)$ and $\beta=1$. (a) Find $\pi^\ast\propto\pi_{\text{ref}}e^{r/\beta}$. (b) Find $\mathbb E_{\pi^\ast}[r]$ and $\mathrm{KL}(\pi^\ast\|\pi_{\text{ref}})$ in nats, and check that the objective value equals $\beta\log Z$.
+\end{exercise}
+\begin{solution}
+(a) Weights $0.5,\ 0.3e\approx0.8155,\ 0.2e^2\approx1.4778$, so $Z\approx2.7933$ and $\pi^\ast\approx(0.179,0.292,0.529)$.\\
+(b) $\mathbb E[r]=0.292+2\times0.529\approx1.350$; $\mathrm{KL}=\sum\pi^\ast\ln\frac{\pi^\ast}{\pi_{\text{ref}}}\approx0.323$; the objective is $1.350-0.323=1.027$, and $\ln Z=\ln2.7933\approx1.027$, which matches.
+\end{solution}
+
+\begin{exercise}
+(Chapter 16, Advanced of the main book) Let $u=\pi_{\text{ref}}(y)/\pi_\theta(y)$ with $y\sim\pi_\theta$. (a) Prove that $u-\log u-1\ge0$ and that $\mathbb E[u-\log u-1]=\mathrm{KL}(\pi_\theta\|\pi_{\text{ref}})$. (b) For $\pi_\theta=(0.5,0.5)$ and $\pi_{\text{ref}}=(0.25,0.75)$, compute the exact KL and the expectation of this estimator in nats.
+\end{exercise}
+\begin{solution}
+(a) Non-negativity follows from $\ln u\le u-1$. $\mathbb E_{\pi_\theta}[u]=\sum_y\pi_\theta(y)\frac{\pi_{\text{ref}}(y)}{\pi_\theta(y)}=1$, so $\mathbb E[u-\log u-1]=1-1+\mathbb E[-\log u]=\sum_y\pi_\theta\log\frac{\pi_\theta}{\pi_{\text{ref}}}$.\\
+(b) KL $=0.5\ln2+0.5\ln\frac23=0.3466-0.2027\approx0.1438$. With $u=(0.5,1.5)$: $0.5(0.5+0.6931-1)+0.5(1.5-0.4055-1)=0.0966+0.0473\approx0.1438$, the same.
+\end{solution}
+
+\begin{exercise}
+(Chapter 9, Advanced of the main book) Let $p_\tau(w)=e^{z_w/\tau}/Z_\tau$ with $Z_\tau=\sum_we^{z_w/\tau}$. Prove that $\dfrac{dH(p_\tau)}{d\tau}=\dfrac{\operatorname{Var}_{p_\tau}[z]}{\tau^3}\ge0$, i.e.\ the higher the temperature, the higher the entropy. (Hint: first show $H=\log Z_\tau-\mathbb E_{p_\tau}[z]/\tau$.)
+\end{exercise}
+\begin{solution}
+$\log p_\tau(w)=z_w/\tau-\log Z_\tau$, so $H=-\sum p_\tau\log p_\tau=\log Z_\tau-\mathbb E[z]/\tau$ (all expectations under $p_\tau$).
+Differentiate: $\frac{d}{d\tau}\log Z_\tau=\frac{1}{Z_\tau}\sum_we^{z_w/\tau}\cdot\big(-\frac{z_w}{\tau^2}\big)=-\frac{\mathbb E[z]}{\tau^2}$.
+Also $\frac{dp_\tau(w)}{d\tau}=p_\tau(w)\big(-\frac{z_w}{\tau^2}+\frac{\mathbb E[z]}{\tau^2}\big)$, so $\frac{d\,\mathbb E[z]}{d\tau}=\sum_wz_w\frac{dp_\tau(w)}{d\tau}=-\frac{\mathbb E[z^2]-(\mathbb E z)^2}{\tau^2}=-\frac{\operatorname{Var}[z]}{\tau^2}$.
+Therefore
+$\frac{dH}{d\tau}=-\frac{\mathbb E[z]}{\tau^2}-\Big(\frac{1}{\tau}\cdot\big(-\frac{\operatorname{Var}[z]}{\tau^2}\big)-\frac{\mathbb E[z]}{\tau^2}\Big)=\frac{\operatorname{Var}[z]}{\tau^3}\ge0$.
+The variance is 0 if and only if all the $z_w$ that receive positive probability are equal, in which case the distribution is already uniform and the entropy no longer changes.
+\end{solution}

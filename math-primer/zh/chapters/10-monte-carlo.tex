@@ -1,0 +1,322 @@
+\chapter{随机估计与采样}
+\label{mp:10}
+
+\begin{intuition}
+一个语言模型面对一道数学题，答对的概率 $p$ 是多少？没有公式能直接算出来：答案要经过成百上千个词的随机生成。但我们可以\textbf{让它答 40 次}，数一数答对几次。这种“用随机样本的平均值去估计期望”的办法叫\textbf{蒙特卡洛}（Monte Carlo）方法，名字来自那座以赌场闻名的城市。
+
+现代 NLP 的很多核心步骤都是这样的随机估计：自洽性投票用答案频率估计边缘概率；pass@$k$ 用 $n$ 个样本估计“$k$ 次中至少对一次”的概率；REINFORCE、PPO、GRPO 用采样回答的平均值估计策略梯度；InfoNCE 用少量负样本近似全语料的 softmax 分母。而“生成”本身就是\textbf{从分布中采样}：温度、top-$k$、top-$p$ 都是在决定从哪个分布里抽。本章讲清楚：怎么估、误差多大、怎么让误差更小、怎么抽样。
+\end{intuition}
+
+本章用到上一章（本册第 9 章）的期望、方差、无偏性、标准误和 Hoeffding 不等式。
+
+\section*{在笔记中的用处}
+
+\begin{center}
+\small
+\begin{tabular}{p{0.36\textwidth}p{0.56\textwidth}}
+\toprule
+本章内容 & 主书中用到的地方 \\
+\midrule
+蒙特卡洛估计与 $O(1/\sqrt N)$ 误差 & 第 13 章进阶（自洽性的频率估计 $\hat p(y)$，方差 $p(1-p)/N$）；第 16 章进阶（REINFORCE 是蒙特卡洛梯度估计，实验中“2000 次蒙特卡洛抽样”的残余噪声）；第 20 章进阶（InfoNCE 用 $K$ 个样本近似全语料分母）；第 21 章进阶（实验误差在 100 次试验的抽样误差之内） \\
+插件估计的偏差、无偏的 pass@$k$ & 第 17 章进阶（pass@$k$ 无偏估计，代入 $\hat p$ 有偏）；第 21 章进阶（同一估计量）；第 16 章进阶（比较 pass@$k$ 曲线） \\
+对数导数（得分函数）技巧 & 第 16 章进阶（策略梯度推导、softmax 的得分函数练习、策略梯度定理） \\
+基线与方差缩减 & 第 16 章（优势函数）；第 16 章进阶（基线引理、最优基线 $b^\star$、留一基线 RLOO、GRPO 组均值） \\
+重要性采样与概率比 & 第 16 章（PPO 的概率比 $\omega$ 与截断）；第 16 章进阶（重要性采样、PPO 截断目标、GRPO 中 KL 估计量的无偏性） \\
+从类别分布采样、温度、top-$k$/top-$p$ & 第 9 章（温度、top-$k$、top-$p$）与第 9 章进阶（截断再归一化、\texttt{torch.multinomial}）；第 6 章进阶（按 unigram$^{0.75}$ 噪声分布抽负样本）；第 8 章进阶与第 11 章进阶（逐字/逐词采样生成）；第 16 章进阶（每题采样 $G$ 个回答） \\
+二项尾概率与多数投票 & 第 13 章进阶（多数投票练习）；第 17 章进阶（best-of-$N$ 覆盖率 $1-(1-p)^N$）；第 21 章进阶（SmoothLLM 多数投票失败概率、超几何分布） \\
+Gumbel-max 技巧（选学） & 笔记未直接使用；它是“用 $\argmax$ 实现采样”的标准技巧 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{蒙特卡洛估计}
+
+\begin{keyidea}
+想求期望 $\mu=\mathbb E_{x\sim p}[f(x)]$。从 $p$ 独立抽 $x_1,\dots,x_N$，用
+\begin{equation}
+\hat\mu_N=\frac1N\sum_{i=1}^Nf(x_i)
+\label{eq:mp-10-mc}
+\end{equation}
+估计它。则 $\mathbb E[\hat\mu_N]=\mu$（无偏），$\operatorname{Var}(\hat\mu_N)=\sigma_f^2/N$，其中 $\sigma_f^2=\operatorname{Var}(f(x))$。所以标准误是 $\sigma_f/\sqrt N$：\textbf{误差按 $1/\sqrt N$ 缩小}。
+\end{keyidea}
+
+两个推论。第一，精度很“贵”：误差缩小 10 倍，样本要多 100 倍。第二，这个速度\textbf{与维数无关}：无论 $x$ 是一个数还是一整段 500 词的文本，误差都是 $\sigma_f/\sqrt N$。这正是它在 NLP 里好用的原因：对“所有可能的回答”求和根本做不到，抽样却总能做。
+
+概率也是期望：$P(A)=\mathbb E[\mathbb 1[x\in A]]$，其中 $\mathbb 1[\cdot]$ 是指示函数（条件成立为 1，否则为 0）。所以“答对的频率”就是蒙特卡洛估计，$\sigma_f^2=p(1-p)$。
+
+\begin{example}
+掷一个公平骰子，求 $\mathbb E[X^2]$。真值 $(1+4+9+16+25+36)/6=91/6\approx15.167$。$\mathbb E[X^4]=2275/6\approx379.17$，所以 $\sigma_f^2=379.17-15.167^2\approx149.14$，$\sigma_f\approx12.21$。用 $N=100$ 次投掷估计，标准误约 $1.22$；$N=10000$ 时约 $0.122$。样本多 100 倍，误差小 10 倍。
+\end{example}
+
+\begin{example}
+自洽性投票（第 13 章进阶）：某答案的真实概率 $p=0.6$，采样 $N=40$ 次，频率 $\hat p$ 的标准误为 $\sqrt{0.6\times0.4/40}\approx0.077$。所以 40 次采样只能把这个概率估到大约 $\pm0.15$（$\pm2$ 个标准误）。
+\end{example}
+
+\paragraph{稀有事件。} 当 $p$ 很小时，绝对误差小没有用，我们关心\textbf{相对误差} $\text{SE}/p=\sqrt{(1-p)/(Np)}$。要让它不超过 $\varepsilon$，需要 $N\ge(1-p)/(p\varepsilon^2)$。例：$p=0.001$（千分之一的越狱成功率），相对误差 10\% 需要 $N\approx99{,}900$ 次。估计稀有事件的概率代价很高，后面的重要性采样就是为此而生的工具之一。
+
+\section{估计“期望的函数”：插件偏差与 pass@$k$}
+
+蒙特卡洛平均对 $\mu$ 无偏，但若我们要的是 $g(\mu)$，把 $\hat\mu$ 直接代入 $g$（\textbf{插件估计}，plug-in）一般是\textbf{有偏}的，除非 $g$ 是线性函数。
+
+\paragraph{pass@$k$。} 单次答对概率为 $p$，$k$ 次独立尝试至少对一次的概率是 $\text{pass@}k=1-(1-p)^k$（第 17、21 章进阶）。对一道题采样 $n\ge k$ 次、其中 $c$ 次正确，插件估计是 $1-(1-\hat p)^k$，$\hat p=c/n$。以 $k=2$ 为例：$\mathbb E[(1-\hat p)^2]=(1-p)^2+\operatorname{Var}(\hat p)=(1-p)^2+p(1-p)/n$，所以插件估计的期望是 $\text{pass@}2-p(1-p)/n$，系统性偏低。
+
+\paragraph{无偏估计量的构造。} 从 $n$ 个样本中\textbf{不放回地随机挑 $k$ 个}。由于 $n$ 个样本独立同分布，任意挑出的 $k$ 个也是 $k$ 个独立样本，所以“这 $k$ 个里至少有一个正确”的指示变量，期望恰好是 pass@$k$。把所有 $\binom nk$ 种挑法平均起来（期望不变、方差更小）：挑到的 $k$ 个全错的比例是 $\binom{n-c}k/\binom nk$，于是
+\begin{equation}
+\widehat{\text{pass@}k}=1-\frac{\binom{n-c}{k}}{\binom{n}{k}} .
+\label{eq:mp-10-passk}
+\end{equation}
+数值上，当 $n,c$ 很大时二项式系数会溢出，可改写为乘积 $\frac{\binom{n-c}k}{\binom nk}=\prod_{i=n-c+1}^{n}\big(1-\frac ki\big)$（$n-c<k$ 时比值为 0，估计为 1）。
+
+\begin{example}
+$n=5$ 个样本中 $c=1$ 个正确，$k=2$。无偏估计 $1-\binom42/\binom52=1-6/10=0.4$；插件估计 $1-0.8^2=0.36$。若真值 $p=0.2$，真实 pass@2 $=0.36$，插件估计的期望却是 $0.36-0.2\times0.8/5=0.328$。下面的模拟验证了这一点。
+\end{example}
+
+\begin{lstlisting}
+import numpy as np
+from math import comb
+rng = np.random.default_rng(0)
+# 1) Monte Carlo error shrinks like 1/sqrt(N): estimate E[X^2] for a fair die (true 91/6)
+for N in [100, 10000]:
+    est = [(rng.integers(1, 7, N) ** 2).mean() for _ in range(2000)]
+    print("N=%6d  mean of estimates %.3f  spread (std) %.3f" % (N, np.mean(est), np.std(est)))
+# 2) pass@k from n=5 samples, true p=0.2, k=2 (true pass@2 = 0.36)
+p, n, k = 0.2, 5, 2
+c = rng.binomial(n, p, size=200000)                  # correct samples per "question"
+unbiased = 1 - np.array([comb(n - ci, k) / comb(n, k) for ci in c])
+plugin = 1 - (1 - c / n) ** k
+print("unbiased mean %.4f   plug-in mean %.4f" % (unbiased.mean(), plugin.mean()))
+\end{lstlisting}
+实际输出：
+\begin{lstlisting}[numbers=none]
+N=   100  mean of estimates 15.166  spread (std) 1.222
+N= 10000  mean of estimates 15.165  spread (std) 0.121
+unbiased mean 0.3600   plug-in mean 0.3280
+\end{lstlisting}
+两组估计的平均都接近真值 $15.167$（无偏），而抖动从 $1.22$ 降到 $0.121$，与理论值 $1.221$、$0.122$ 吻合。pass@2 的无偏估计平均为 $0.3600$，插件估计为 $0.3280$，与上面算出的偏差一致。
+
+\section{对数导数技巧（得分函数）}
+
+强化学习要最大化期望奖励 $J(\theta)=\mathbb E_{y\sim\pi_\theta}[R(y)]$（第 16 章进阶）。困难在于：$y$ 是\textbf{抽出来的}离散文本，$R$ 只是一个“对/错”判决，不能对它求导。办法是对概率求导而不是对样本求导。当 $y$ 取有限多个值时，
+\begin{align}
+\nabla_\theta J
+&=\nabla_\theta\sum_y\pi_\theta(y)R(y)=\sum_yR(y)\nabla_\theta\pi_\theta(y)\notag\\
+&=\sum_yR(y)\,\pi_\theta(y)\nabla_\theta\log\pi_\theta(y)=\mathbb E_{y\sim\pi_\theta}\big[R(y)\nabla_\theta\log\pi_\theta(y)\big].
+\label{eq:mp-10-score}
+\end{align}
+关键一步是恒等式 $\nabla\pi=\pi\nabla\log\pi$（链式法则：$\nabla\log\pi=\nabla\pi/\pi$）。$\nabla_\theta\log\pi_\theta(y)$ 叫\textbf{得分函数}（score function）。式 \eqref{eq:mp-10-score} 把梯度写成了一个期望，于是可以用蒙特卡洛估计：抽 $y^{(1)},\dots,y^{(G)}$，用 $\frac1G\sum_iR(y^{(i)})\nabla\log\pi_\theta(y^{(i)})$，这就是 REINFORCE，它是 $\nabla J$ 的无偏估计。$R$ 从未被求导，所以奖励可以是任何黑盒程序（编译器、单元测试、证明检查器）。对自回归模型，$\log\pi(y)=\sum_t\log\pi(y_t\mid y_{<t})$，得分函数是各词得分函数之和。
+
+\begin{example}
+最简单的“策略”：输出 1 的概率 $\pi(1)=\sigma(\theta)$，输出 0 的概率 $1-\sigma(\theta)$，$\sigma$ 是 sigmoid。由 $\sigma'=\sigma(1-\sigma)$，得分函数为 $\frac{d}{d\theta}\log\pi(1)=1-\sigma$，$\frac{d}{d\theta}\log\pi(0)=-\sigma$。设 $R(1)=1$，$R(0)=0$，$\theta=0$（$\sigma=0.5$）。
+\begin{itemize}
+  \item 直接算：$J=\sigma$，$J'=\sigma(1-\sigma)=0.25$。
+  \item 单样本估计：抽到 1 时为 $1\times0.5=0.5$，抽到 0 时为 $0\times(-0.5)=0$，各占一半，平均 $0.25$。无偏。
+  \item 但单样本估计的方差为 $0.5\times0.5^2+0.5\times0^2-0.25^2=0.0625$。
+\end{itemize}
+\end{example}
+
+\paragraph{得分函数的期望为 0。} 对任意分布，$\mathbb E_{y\sim\pi_\theta}[\nabla\log\pi_\theta(y)]=\sum_y\nabla\pi_\theta(y)=\nabla\sum_y\pi_\theta(y)=\nabla1=0$。对 softmax 策略 $\pi_k=e^{\theta_k}/\sum_je^{\theta_j}$，$\partial\log\pi_a/\partial\theta_k=\mathbb 1[a=k]-\pi_k$（练习 2 验证其期望为 0）。这个“零期望”是下一节一切的基础。
+
+\section{基线：不增加偏差地减小方差}
+
+\begin{keyidea}
+\textbf{基线引理}：若 $b$ 不依赖于抽到的 $y$，则 $\mathbb E[b\,\nabla\log\pi_\theta(y)]=b\cdot0=0$。所以
+\[
+\mathbb E\big[(R(y)-b)\nabla\log\pi_\theta(y)\big]=\nabla J ,
+\]
+减去任何这样的\textbf{基线}（baseline）都不改变期望，只改变方差。$R-b$ 就是“比平常好多少”，即第 16 章的\textbf{优势}（advantage）。
+\end{keyidea}
+
+\begin{example}
+沿用上例，但每个回答都额外得到 10 分（例如人人都拿的格式分）：$R(1)=11$，$R(0)=10$。梯度不变，仍是 $0.25$。
+\begin{itemize}
+  \item 不用基线：单样本估计取值 $11\times0.5=5.5$ 和 $10\times(-0.5)=-5$，平均 $0.25$，方差 $0.5\times5.5^2+0.5\times5^2-0.25^2\approx27.56$，是原来的 400 多倍。
+  \item 用基线 $b=10.5$（平均奖励）：取值 $(0.5)(0.5)=0.25$ 和 $(-0.5)(-0.5)=0.25$，方差为 0。
+\end{itemize}
+基线让估计量对“奖励整体平移”免疫：平移量 $c$ 在 $R-b$ 中抵消了，否则方差随 $c^2$ 增长。
+\end{example}
+
+\paragraph{最优基线。} 记 $g=\nabla\log\pi_\theta(y)$。估计量 $(R-b)g$ 的总方差为 $\mathbb E[(R-b)^2\|g\|^2]-\|\nabla J\|^2$，第二项与 $b$ 无关。对 $b$ 求导令其为 0：
+\[
+-2\,\mathbb E\big[(R-b)\|g\|^2\big]=0\quad\Longrightarrow\quad b^\star=\frac{\mathbb E[R\|g\|^2]}{\mathbb E[\|g\|^2]} ,
+\]
+即按梯度大小加权的平均奖励，不一定等于普通平均 $\mathbb E[R]$（第 16 章进阶）。上例中两个结果的 $\|g\|^2$ 都是 $0.25$，所以 $b^\star=\mathbb E[R]=10.5$。练习 3 给出一个两者不同、而且“用平均奖励作基线反而增大方差”的例子，这正是第 16 章进阶实验中观察到的现象。
+
+\paragraph{更一般的控制变量。} 基线是\textbf{控制变量}（control variate）的特例：若 $h$ 的期望 $\mathbb E h$ 已知，则 $f-c\,(h-\mathbb Eh)$ 与 $f$ 期望相同，选好 $c$ 可使方差变小（$f$ 与 $h$ 越相关越好）。
+
+\paragraph{组内基线。} 同一道题采 $G$ 个回答，奖励 $r_1,\dots,r_G$。\textbf{留一基线}（leave-one-out, RLOO）$b_i=\frac1{G-1}\sum_{j\ne i}r_j$ 只用别的样本，与 $y^{(i)}$ 独立，所以严格无偏。GRPO 用的组均值 $\bar r$ 包含 $r_i$ 自己，期望变成 $(1-\frac1G)\nabla J$：方向不变、只缩短，相当于学习率乘上 $1-1/G$（第 16 章进阶练习 3）。
+
+\section{重要性采样与概率比}
+
+\paragraph{核心恒等式。} 想求 $\mathbb E_{y\sim p}[f(y)]$，但样本来自另一个分布 $q$。只要 $p(y)f(y)\ne0$ 处都有 $q(y)>0$，就有
+\begin{equation}
+\mathbb E_{y\sim p}[f(y)]=\sum_yp(y)f(y)=\sum_yq(y)\frac{p(y)}{q(y)}f(y)=\mathbb E_{y\sim q}\big[w(y)f(y)\big],\qquad w(y)=\frac{p(y)}{q(y)} .
+\label{eq:mp-10-is}
+\end{equation}
+$w$ 叫\textbf{重要性权重}（importance weight），也就是\textbf{概率比}。于是 $\frac1N\sum_iw(y_i)f(y_i)$（$y_i\sim q$）是无偏估计。注意 $\mathbb E_q[w]=\sum_yp(y)=1$。
+
+\begin{example}
+旧策略 $q$ 在三个答案上的概率为 $(0.5,0.3,0.2)$，新策略 $p$ 为 $(0.6,0.3,0.1)$，只有第一个答案得奖励 1。目标 $\mathbb E_p[R]=0.6$。权重 $w=(1.2,1.0,0.5)$，$\mathbb E_q[w]=0.6+0.3+0.1=1$，$\mathbb E_q[wR]=0.5\times1.2=0.6$，无偏。单样本方差：$\mathbb E_q[(wR)^2]-0.6^2=0.5\times1.44-0.36=0.36$，比直接从 $p$ 抽的 $0.6\times0.4=0.24$ 大。重要性采样的代价是方差：$p$ 与 $q$ 差得越远，权重越不均匀，方差越大。
+\end{example}
+
+\paragraph{有效样本量与自归一化。} 衡量权重有多不均匀的常用指标是\textbf{有效样本量}（effective sample size）$N_{\text{eff}}=(\sum_iw_i)^2/\sum_iw_i^2$：权重全相等时为 $N$，一个权重独大时接近 1。$p$ 只知道到相差一个常数时，可用\textbf{自归一化}估计 $\sum_iw_if(y_i)/\sum_iw_i$，它略有偏差但常更稳定。
+
+\paragraph{为什么 PPO 要截断。} PPO 用旧策略 $\pi_{\text{old}}$ 生成一批回答，再对 $\theta$ 更新多步，目标是 $\mathbb E_{\pi_{\text{old}}}[\rho A]$，$\rho=\pi_\theta/\pi_{\text{old}}$，这就是式 \eqref{eq:mp-10-is}。对整段回答，$\rho$ 是各词比值的\textbf{乘积}：100 个词每个比值都只是 $1.05$，乘起来就是 $1.05^{100}\approx131.5$；都是 $0.95$ 则约 $0.0059$。权重极端，方差爆炸。所以 PPO 和 GRPO 逐词计算比值，并把它截断在 $[1-\epsilon,1+\epsilon]$ 内（第 16 章进阶）：以少量偏差换取有界的方差。
+
+\paragraph{KL 估计量。} GRPO 用 $u-\log u-1$（$u=\pi_{\text{ref}}/\pi_\theta$，$y\sim\pi_\theta$）估计 $\mathrm{KL}(\pi_\theta\|\pi_{\text{ref}})$。它无偏的原因正是 $\mathbb E_{\pi_\theta}[u]=1$：这是“概率比的期望为 1”在另一个方向上的应用（练习 9）。
+
+\section{从分布中采样}
+
+本册第 7 章已经介绍过从类别分布采样和温度，这里把方法补全，并说明 top-$k$/top-$p$ 在数学上是什么。计算机能产生的基本随机数是 $[0,1)$ 上的均匀随机数 $U$。其他分布都由它变换而来。
+
+\paragraph{逆累积分布函数法（inverse CDF）。} 设 $F(x)=P(X\le x)$ 是连续、严格递增的累积分布函数。令 $X=F^{-1}(U)$，则 $P(X\le x)=P(U\le F(x))=F(x)$，所以 $X$ 恰好服从 $F$。例：指数分布 $F(x)=1-e^{-\lambda x}$，解出 $X=-\ln(1-U)/\lambda$；$\lambda=2$、$U=0.5$ 时 $X\approx0.347$。
+
+\paragraph{类别分布。} 离散版本：把概率排成一列并求累积和，抽 $U$，取\textbf{第一个累积和大于 $U$ 的位置}。每个词占据长度等于其概率的一段区间，$U$ 落在哪段就选哪个词。
+
+\begin{example}
+五个词的概率为 $(0.5,0.2,0.15,0.1,0.05)$，累积和为 $(0.5,0.7,0.85,0.95,1.0)$。$U=0.62$：第一个大于 0.62 的累积和是 0.7，选第 2 个词。$U=0.97$ 则选第 5 个词。用二分查找，每次采样 $O(\log V)$。PyTorch 的 \texttt{torch.multinomial} 做的就是这件事（第 6、8、9、11、16 章进阶的代码都用到了它）。
+\end{example}
+
+\begin{center}
+\begin{tikzpicture}[x=10cm,y=1cm]
+\foreach \a/\b/\c/\t in {0/0.5/blue!15/1,0.5/0.7/green!20/2,0.7/0.85/orange!25/3,0.85/0.95/red!20/4,0.95/1/gray!25/5}
+  {\fill[\c] (\a,0) rectangle (\b,0.6); \draw (\a,0) rectangle (\b,0.6); \node at ({(\a+\b)/2},0.3) {\small \t};}
+\draw[->,thick] (0.62,1.1)--(0.62,0.65);
+\node[above] at (0.62,1.1) {\small $U=0.62$};
+\node[below] at (0,0) {\small 0}; \node[below] at (1,0) {\small 1};
+\end{tikzpicture}
+\end{center}
+
+\paragraph{温度。} $p_\tau(w)\propto p(w)^{1/\tau}$：$\tau<1$ 使分布更尖，$\tau>1$ 更平（第 9 章进阶）。采样方法不变，只是换了分布。
+
+\paragraph{截断分布：top-$k$ 与 top-$p$。} 二者都是先选一个集合 $S$，再从\textbf{条件分布}中采样：
+\[
+\tilde p(w)=p(w\mid w\in S)=\frac{p(w)\,\mathbb 1[w\in S]}{\sum_{w'\in S}p(w')} .
+\]
+top-$k$ 的 $S$ 是概率最大的 $k$ 个词；top-$p$（核采样）的 $S$ 是累积概率首次达到 $p$ 的最小前缀（规则：加入某词之前的累积概率仍 $<p$ 就保留它）。等价的看法是\textbf{拒绝采样}：从 $p$ 抽，若不在 $S$ 中就重抽；被接受的样本恰好服从 $\tilde p$，平均接受率是 $p(S)$。
+
+\begin{example}
+仍用 $(0.5,0.2,0.15,0.1,0.05)$。top-$2$：$S$ 为前两个词，$\tilde p=(0.5,0.2)/0.7\approx(0.714,0.286)$。top-$p$，$p=0.9$：加入前的累积和依次为 $0,0.5,0.7,0.85,0.95$，前四个都 $<0.9$，保留 4 个词，$\tilde p=(0.5,0.2,0.15,0.1)/0.95\approx(0.526,0.211,0.158,0.105)$。
+\end{example}
+
+\paragraph{选学：Gumbel-max 技巧。} 对每个词独立抽 $U_w$，令 $G_w=-\log(-\log U_w)$（服从 Gumbel 分布），则
+\[
+\argmax_w\big(\log p(w)+G_w\big)\ \text{恰好服从}\ p .
+\]
+\textbf{证明}：令 $E_w=-\log U_w$，它服从参数为 1 的指数分布（$P(E_w>t)=P(U_w<e^{-t})=e^{-t}$）。$\log p(w)-\log E_w$ 最大等价于 $E_w/p(w)$ 最小，而 $P(E_w/p(w)>t)=e^{-p(w)t}$，即 $E_w/p(w)$ 服从速率为 $p(w)$ 的指数分布。对独立的、速率为 $\lambda_w$ 的指数变量 $T_w$，
+\[
+P(T_w\text{ 最小})=\int_0^\infty\lambda_we^{-\lambda_wt}\prod_{v\ne w}e^{-\lambda_vt}\,dt=\frac{\lambda_w}{\sum_v\lambda_v},
+\]
+取 $\lambda_w=p(w)$ 即得 $p(w)$。证明中 $\log p(w)$ 可以换成未归一化的 logit $z_w$（此时 $\lambda_w=e^{z_w}$），所以可以不算 softmax 直接采样。保留加了噪声之后最大的 $k$ 个，还能得到不放回地抽 $k$ 个的样本。
+
+\section{二项尾概率与多数投票}
+
+\paragraph{多数投票的精确失败概率。} $N$ 个独立的“投票者”（采样回答、扰动副本），每个出错的概率为 $\alpha$。出错票数 $T\sim\mathrm{Bin}(N,\alpha)$，取 $N$ 为奇数，多数出错的概率是二项分布的\textbf{尾概率}
+\begin{equation}
+P_{\text{fail}}=P\Big(T>\frac N2\Big)=\sum_{t>N/2}\binom Nt\alpha^t(1-\alpha)^{N-t}
+\label{eq:mp-10-vote}
+\end{equation}
+（第 21 章进阶）。本册第 9 章的 Hoeffding 上界是 $\exp(-2N(\frac12-\alpha)^2)$。
+
+\begin{example}
+$\alpha=0.2$：
+\begin{center}
+\small
+\begin{tabular}{ccccc}
+\toprule
+$N$ & 1 & 5 & 9 & 15\\
+\midrule
+精确 \eqref{eq:mp-10-vote} & 0.200 & 0.0579 & 0.0196 & 0.0042\\
+Hoeffding 上界 & 0.835 & 0.407 & 0.198 & 0.067\\
+\bottomrule
+\end{tabular}
+\end{center}
+以 $N=5$ 为例：$P(T\ge3)=\binom53(0.2)^3(0.8)^2+\binom54(0.2)^4(0.8)+(0.2)^5=0.0512+0.0064+0.00032=0.05792$。Hoeffding 给出正确的“指数下降”趋势，但数值上松很多。
+
+反过来，若 $\alpha=0.6>\frac12$，多数出错的概率随 $N$ \textbf{上升}：$N=1,5,9,15$ 时为 $0.6,0.683,0.733,0.787$。投票只会放大单个投票者原有的倾向（这就是 Condorcet 陪审团定理的两面）。第 13 章进阶强调的正是这一点：若模型最常见的答案本身是错的，投得越多越肯定地错。
+\end{example}
+
+\paragraph{单个副本的存活概率：超几何分布。} SmoothLLM 在长 $L$ 的输入里随机改 $m$ 个不同位置，攻击后缀占 $M$ 个字符。落进后缀的位置数 $H$ 服从\textbf{超几何分布}（hypergeometric）：从 $L$ 个位置中不放回地选 $m$ 个，恰有 $h$ 个落入后缀的概率是 $\binom Mh\binom{L-M}{m-h}/\binom Lm$（数“好的选法”除以“全部选法”）。若改动后缀中任意一个字符即可破坏攻击，攻击存活要求 $H=0$：
+\[
+\alpha=\frac{\binom{L-M}{m}}{\binom{L}{m}} .
+\]
+小例子：$L=20$，$M=4$，$m=3$，$\alpha=\binom{16}3/\binom{20}3=560/1140\approx0.491$。
+
+\paragraph{覆盖率。} best-of-$N$ 在有可靠验证器时，只要 $N$ 次中至少一次正确即可：$1-(1-p)^N$（第 17 章进阶）。这是“至少一个”的事件，而多数投票是“过半数”的事件，二者的尾概率完全不同：前者对任何 $p>0$ 都趋于 1，后者只在 $p>\frac12$（或正确答案是最大类）时趋于 1。
+
+\begin{summarybox}
+\begin{itemize}
+  \item 蒙特卡洛：用样本平均估计期望，无偏，标准误 $\sigma_f/\sqrt N$，与维数无关；稀有事件需要 $N\approx(1-p)/(p\varepsilon^2)$。
+  \item 期望的非线性函数用插件估计会有偏；pass@$k$ 的无偏估计是 $1-\binom{n-c}k/\binom nk$。
+  \item 对数导数技巧：$\nabla\mathbb E_{\pi_\theta}[R]=\mathbb E[R\nabla\log\pi_\theta]$，奖励不必可导；得分函数期望为 0。
+  \item 基线：减去不依赖当前样本的 $b$ 不引入偏差，却能大幅减小方差；最优基线是按 $\|g\|^2$ 加权的平均奖励；RLOO 无偏，GRPO 组均值把梯度缩小 $1-1/G$。
+  \item 重要性采样：$\mathbb E_p[f]=\mathbb E_q[(p/q)f]$，概率比期望为 1；分布差得越远方差越大；序列级比值是乘积，PPO 因此逐词计算并截断。
+  \item 采样：逆 CDF、累积和加二分查找；温度改分布，top-$k$/top-$p$ 是截断后的条件分布；Gumbel-max 用 $\argmax$ 实现采样。
+  \item 多数投票失败概率是二项尾；$\alpha<\frac12$ 时随 $N$ 指数下降，$\alpha>\frac12$ 时反而上升。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+（需要多少样本）(a) 一道题的真实正确率约为 0.3，要让蒙特卡洛估计的标准误不超过 0.01，需要多少次采样？(b) 若某事件概率约为 0.001，要让相对误差不超过 10\%，需要多少次？
+\end{exercise}
+\begin{solution}
+(a) $\sqrt{0.21/N}\le0.01\Rightarrow N\ge0.21/0.0001=2100$。(b) $N\ge(1-0.001)/(0.001\times0.1^2)=99{,}900$。稀有事件的估计要多出近 50 倍的样本。
+\end{solution}
+
+\begin{exercise}
+（softmax 的得分函数）三类 softmax 策略，当前 $\pi=(0.5,0.3,0.2)$。写出 $a=1,2,3$ 时的得分向量 $\nabla_{\bm\theta}\log\pi_a$（用 $\mathbb 1[a=k]-\pi_k$），并验证其期望为零向量。
+\end{exercise}
+\begin{solution}
+$a=1$：$(0.5,-0.3,-0.2)$；$a=2$：$(-0.5,0.7,-0.2)$；$a=3$：$(-0.5,-0.3,0.8)$。期望：第一分量 $0.5(0.5)+0.3(-0.5)+0.2(-0.5)=0.25-0.15-0.1=0$；第二分量 $0.5(-0.3)+0.3(0.7)+0.2(-0.3)=-0.15+0.21-0.06=0$；第三分量 $0.5(-0.2)+0.3(-0.2)+0.2(0.8)=-0.1-0.06+0.16=0$。
+\end{solution}
+
+\begin{exercise}
+（基线不一定越“平均”越好）伯努利策略 $\pi(1)=\sigma=0.8$，$R(1)=1$，$R(0)=0$。得分函数 $g(1)=1-\sigma=0.2$，$g(0)=-\sigma=-0.8$。分别计算基线 $b=0$、$b=\mathbb E[R]=0.8$ 和 $b=b^\star$ 时单样本估计 $(R-b)g$ 的方差。
+\end{exercise}
+\begin{solution}
+真梯度 $\sigma(1-\sigma)=0.16$。方差 $=\mathbb E[(R-b)^2g^2]-0.16^2$。$b=0$：$0.8\times1\times0.04-0.0256=0.0064$。$b=0.8$：$0.8\times0.2^2\times0.04+0.2\times0.8^2\times0.64-0.0256=0.00128+0.08192-0.0256=0.0576$，是不用基线时的 9 倍。$b^\star=\mathbb E[Rg^2]/\mathbb E[g^2]=0.8\times0.04/(0.8\times0.04+0.2\times0.64)=0.032/0.16=0.2$：两种结果的估计值都是 $0.16$（$0.8\times0.2$ 和 $(-0.2)(-0.8)$），方差为 0。原因：正确率高时，罕见的错误回答 $\|g\|^2$ 大，最优基线应向它的奖励 0 靠拢，而不是向平均奖励 0.8 靠拢。（两个结果、一个参数时最优基线总能把方差降到 0，这是特例。）
+\end{solution}
+
+\begin{exercise}
+（重要性采样）从 $q$ 抽了 4 个样本，重要性权重为 $(2.0,0.5,0.5,0.6)$，对应的 $f$ 值为 $(1,0,1,1)$。求普通重要性采样估计、自归一化估计和有效样本量。
+\end{exercise}
+\begin{solution}
+普通：$(2.0+0+0.5+0.6)/4=3.1/4=0.775$。自归一化：$3.1/(2.0+0.5+0.5+0.6)=3.1/3.6\approx0.861$。有效样本量：$3.6^2/(4+0.25+0.25+0.36)=12.96/4.86\approx2.67$：4 个样本只相当于约 2.7 个“等权”样本。
+\end{solution}
+
+\begin{exercise}
+（pass@$k$ 无偏）(a) 对 $n=3$、$k=2$，按 \eqref{eq:mp-10-passk} 写出 $c=0,1,2,3$ 时的估计值，并证明它的期望是 $1-(1-p)^2$。(b) $n=10$ 个样本中 $c=3$ 个正确，求 $\widehat{\text{pass@}1}$ 和 $\widehat{\text{pass@}5}$。
+\end{exercise}
+\begin{solution}
+(a) $c=0$：$1-\binom32/\binom32=0$；$c=1$：$1-\binom22/\binom32=1-\frac13=\frac23$；$c=2$：$1-\binom12/3=1$（$\binom12=0$）；$c=3$：1。期望 $=3p(1-p)^2\cdot\frac23+3p^2(1-p)+p^3=2p(1-p)^2+3p^2(1-p)+p^3$。展开：$2p-4p^2+2p^3+3p^2-3p^3+p^3=2p-p^2=1-(1-p)^2$。
+(b) pass@1：$1-\binom71/\binom{10}1=1-0.7=0.3$（就是 $c/n$）。pass@5：$1-\binom75/\binom{10}5=1-21/252\approx0.917$。
+\end{solution}
+
+\begin{exercise}
+（采样）(a) 用逆 CDF 法从参数 $\lambda=1$ 的指数分布采样，$U=0.1,0.5,0.9$ 时各得多少？(b) 词概率 $(0.4,0.3,0.2,0.1)$，$U=0.75$ 时累积和法选第几个词？(c) 对同一分布，top-$p$（$p=0.7$）的截断分布是什么？
+\end{exercise}
+\begin{solution}
+(a) $X=-\ln(1-U)$：$0.105$，$0.693$，$2.303$。(b) 累积和 $(0.4,0.7,0.9,1.0)$，第一个大于 0.75 的是 0.9，选第 3 个词。(c) 加入前的累积和为 $0,0.4,0.7,\dots$：前两个 $<0.7$ 保留，第三个加入前已是 $0.7$，不保留。截断分布为 $(0.4,0.3)/0.7\approx(0.571,0.429)$。
+\end{solution}
+
+\begin{exercise}
+（指数竞赛）设 $T_1,\dots,T_K$ 独立，$T_w$ 服从速率 $\lambda_w$ 的指数分布（$P(T_w>t)=e^{-\lambda_wt}$）。(a) 证明 $\min_wT_w$ 服从速率 $\sum_w\lambda_w$ 的指数分布。(b) 由此说明 Gumbel-max 技巧对未归一化 logit $z_w$ 也成立。
+\end{exercise}
+\begin{solution}
+(a) $P(\min_wT_w>t)=\prod_wP(T_w>t)=e^{-(\sum_w\lambda_w)t}$。(b) 正文已证 $P(T_w\text{ 最小})=\lambda_w/\sum_v\lambda_v$。$\argmax_w(z_w-\log E_w)=\argmin_w E_we^{-z_w}$，而 $E_we^{-z_w}$ 服从速率 $e^{z_w}$ 的指数分布，所以选中 $w$ 的概率为 $e^{z_w}/\sum_ve^{z_v}=\softmax(\bm z)_w$，与归一化常数无关。
+\end{solution}
+
+\begin{exercise}
+（多数投票）(a) $\alpha=0.3$，求 $N=3$ 与 $N=7$ 时多数投票的精确失败概率，并与 Hoeffding 上界比较。(b) $\alpha=0.55$、$N=7$ 呢？
+\end{exercise}
+\begin{solution}
+(a) $N=3$：$3(0.3)^2(0.7)+(0.3)^3=0.189+0.027=0.216$；Hoeffding $\exp(-2\cdot3\cdot0.04)\approx0.787$。$N=7$：$P(T\ge4)\approx0.126$；Hoeffding $\exp(-0.56)\approx0.571$。(b) $P(T\ge4)\approx0.608$，比单个投票者的 $0.55$ 还高：出错率超过一半时，投票让事情更糟。
+\end{solution}
+
+\begin{exercise}
+（KL 估计量）$\pi_\theta=(0.5,0.5)$，$\pi_{\text{ref}}=(0.25,0.75)$。(a) 计算真实的 $\mathrm{KL}(\pi_\theta\|\pi_{\text{ref}})$。(b) 在 $y\sim\pi_\theta$ 下，计算 $u-\log u-1$（$u=\pi_{\text{ref}}/\pi_\theta$）的两个取值及期望。(c) 简单估计量 $-\log u$ 也无偏吗？它有什么缺点？
+\end{exercise}
+\begin{solution}
+(a) $0.5\ln2+0.5\ln(2/3)\approx0.3466-0.2027=0.1438$。(b) $u=0.5$ 时 $0.5+0.6931-1=0.1931$；$u=1.5$ 时 $1.5-0.4055-1=0.0945$；期望 $0.1438$，与 (a) 相同。(c) $-\log u$ 的取值为 $0.693$ 和 $-0.405$，期望也是 $0.1438$，同样无偏；但单个样本可能为负（KL 永远非负），方差也更大。$u-\log u-1$ 等于 $-\log u$ 加上一个期望为零的控制变量 $u-1$，每个取值都 $\ge0$。
+\end{solution}

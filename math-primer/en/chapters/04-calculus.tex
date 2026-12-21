@@ -1,0 +1,496 @@
+\chapter{Single-Variable Calculus}
+\label{mp:04}
+
+\begin{intuition}
+Training a language model is, at heart, turning billions of ``knobs'' (parameters). Every turn changes, a little, the probability the model gives to the correct next word. Calculus answers the most basic question: \textbf{if I turn this knob a tiny bit to the right, does the loss go up or down, and by how much?}
+
+Take an example with a single knob. The model gives the correct answer a score $z$ (a logit), a sigmoid turns it into a probability $p=\sigma(z)$, and the loss is $L=-\log p$. By the end of this chapter you will be able to compute, without effort,
+\[
+\frac{dL}{dz}=\sigma(z)-1 .
+\]
+This number is always negative: making $z$ larger always lowers the loss. And the closer $p$ gets to 1, the closer this number gets to 0, which says ``this is already learned, stop pushing so hard.'' Logistic regression, word vectors, the reward model of RLHF and DPO in the main book all use variations of this one line.
+\end{intuition}
+
+This chapter starts from the high-school idea of ``slope'' and goes step by step to the single-variable tools that the Advanced parts of the main book need: derivatives and the rules for computing them, the chain rule, the derivatives of the common activation functions, convexity and extrema, first-order Taylor approximation, integrals, and the simplest differential equation $dx/dt=ax$ (the basis of the state-space-model discretization in Chapter 24, Advanced). The multivariable case (partial derivatives, gradients, Jacobian matrices) is in Chapter 5 of this booklet; more on gradient descent is in Chapter 6 of this booklet.
+
+\section*{Where the notes use this}
+
+\begin{center}\small
+\begin{tabular}{p{4.2cm}p{3.2cm}p{6.6cm}}
+\toprule
+Item in this chapter & Beginner parts & Advanced parts\\
+\midrule
+Definition of the derivative and the rules & Chapters 1 and 5 & Chapters 1, 3, 4, 5, 23, Advanced (set the derivative to zero for maximum likelihood)\\
+Chain rule & Chapters 1 and 5 & Chapters 1, 5, 6, 8, 13, 15, 16, Advanced, and more (backpropagation, log-derivative trick)\\
+Derivatives of sigmoid, tanh, ReLU & Chapters 5 and 8 & Chapters 5, 6, 8, Advanced; Chapters 15, 23, Advanced (derivative of $-\log\sigma$)\\
+Derivatives of piecewise functions (ReLU, min, clipping) & Chapter 5 & Chapter 5, Advanced; Chapter 16, Advanced (PPO clipped objective)\\
+Softplus & --- & Chapter 24, Advanced ($\Delta=\mathrm{softplus}(z)$)\\
+Stationary points, second derivatives, convexity & Chapter 5 (convex functions) & Chapters 3, 4, 6, 17, 23, Advanced\\
+First-order (Taylor) approximation & --- & Chapter 21, Advanced (first-order screening of candidate tokens); Chapter 24, Advanced ($\bar A\approx I+\Delta A$)\\
+Integrals & --- & Chapter 2, Advanced (integral bounds on harmonic numbers); Chapter 24, Advanced (ZOH integral, quantization error $s^2/12$)\\
+Exponential decay and $dx/dt=ax$ & Chapter 8 (the product $0.9^{50}$) & Chapter 8, Advanced; Chapter 24, Advanced (SSM discretization)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Functions, limits and continuity}
+
+A \textbf{function} is a machine that takes in a number and puts out a number, written $y=f(x)$. Examples: $f(x)=x^2$, or the sigmoid $\sigma(x)=1/(1+e^{-x})$.
+
+A \textbf{limit} answers ``when $x$ gets arbitrarily close to some value, what does $f(x)$ get arbitrarily close to?'' We write
+\[
+\lim_{x\to a}f(x)=L .
+\]
+The key word is ``close'', not ``equal'': $x$ may never actually reach $a$.
+
+\begin{example}[title={Worked example: a ``0/0'' limit}]
+Look at $g(h)=\dfrac{e^h-1}{h}$. Plugging in $h=0$ gives $0/0$, which means nothing. But let $h$ get smaller and smaller:
+\[
+g(1)\approx1.7183,\quad g(0.1)\approx1.0517,\quad g(0.01)\approx1.0050,\quad g(0.001)\approx1.0005 .
+\]
+The values clearly approach 1, so $\lim_{h\to0}\frac{e^h-1}{h}=1$. We will see shortly that this is exactly why ``the derivative of $e^x$ is $e^x$.''
+\end{example}
+
+A function is \textbf{continuous} at $a$ if $\lim_{x\to a}f(x)=f(a)$: the graph has no break there, and you can draw it without lifting your pen. Polynomials, $e^x$, $\log x$ (for $x>0$), sigmoid, tanh and ReLU are all continuous. ReLU $=\max(0,x)$ is continuous at $x=0$ but has a ``corner'' there, and the next section shows that the corner has no derivative.
+
+\section{The derivative: instantaneous rate of change}
+
+\subsection{From average speed to instantaneous speed}
+
+Driving 120 km in 2 hours is an average speed of 60 km/h. But the speedometer shows the speed ``right now''. Mathematically, take a very short time $h$, compute the average rate of change over that short stretch, and let $h\to0$:
+\begin{equation}
+f'(x)=\lim_{h\to0}\frac{f(x+h)-f(x)}{h}.
+\label{eq:mp-04-def}
+\end{equation}
+This is the \textbf{derivative}. Geometrically, $\frac{f(x+h)-f(x)}{h}$ is the slope of the secant line through two points; as $h\to0$ the secant becomes the \textbf{tangent line}, and the derivative is the slope of the tangent. The notations $f'(x)$, $\frac{df}{dx}$ and $\frac{d}{dx}f(x)$ all mean the same thing.
+
+\begin{example}[title={Worked example: the derivative of $x^2$ from the definition}]
+For $f(x)=x^2$:
+\[
+\frac{(x+h)^2-x^2}{h}=\frac{2xh+h^2}{h}=2x+h\ \xrightarrow{h\to0}\ 2x .
+\]
+So $f'(x)=2x$. At $x=3$ the slope is 6: when $x$ goes from 3 to 3.01, $f$ goes from 9 to about $9+6\times0.01=9.06$ (the true value is 9.0601).
+\end{example}
+
+\subsection{Points with no derivative}
+
+ReLU at $x=0$: approaching from the right, $\frac{\max(0,h)-0}{h}=1$; approaching from the left, the result is 0. The two sides disagree, so the limit does not exist and ReLU is \textbf{not differentiable} at 0. Deep-learning frameworks use the convention of taking 0 at that point (any value between 0 and 1 would do for training, because landing exactly on 0 has probability essentially zero). Hence
+\[
+\mathrm{ReLU}'(x)=\mathbb 1[x>0]=\begin{cases}1,&x>0\\0,&x\le0\end{cases}
+\]
+where $\mathbb 1[\cdot]$ is the \textbf{indicator function}: 1 if the condition holds, 0 otherwise. The same reasoning applies to $\min$, $\max$, clipping and other piecewise functions: differentiate as usual inside each piece, and agree on a value at the corners. The PPO exercise in Chapter 16, Advanced differentiates $\min(\rho A,\ \mathrm{clip}(\rho)A)$ piece by piece in exactly this way.
+
+\section{Rules for differentiation}
+
+Differentiating everything from the definition is too slow. The rules below cover every single-variable function in the notes.
+
+\begin{mathbox}[title={Basic table of derivatives}]
+\begin{tabular}{ll}
+Constant & $(c)'=0$\\
+Power & $(x^n)'=nx^{n-1}$ ($n$ any real number, e.g.\ $(\sqrt x)'=\tfrac{1}{2\sqrt x}$, $(x^{-1})'=-x^{-2}$)\\
+Exponential & $(e^x)'=e^x$,\quad $(a^x)'=a^x\ln a$\\
+Logarithm & $(\ln x)'=\dfrac1x$ ($x>0$)\\
+Linearity & $(af+bg)'=af'+bg'$\\
+Product & $(fg)'=f'g+fg'$\\
+Quotient & $\left(\dfrac fg\right)'=\dfrac{f'g-fg'}{g^2}$
+\end{tabular}
+\end{mathbox}
+
+In machine learning, $\log$ always means the natural logarithm $\ln$ (base $e\approx2.71828$), and this booklet follows that convention unless $\log_2$ is written explicitly.
+
+\paragraph{Why is $(e^x)'=e^x$?} By the definition, $\frac{e^{x+h}-e^x}{h}=e^x\cdot\frac{e^h-1}{h}$, and the previous section showed $\frac{e^h-1}{h}\to1$. In fact $e$ is \textbf{defined} as ``the base that makes the slope of $a^x$ at 0 exactly 1.'' For a general base, $a^x=e^{x\ln a}$, and the chain rule of the next section gives $(a^x)'=a^x\ln a$.
+
+\paragraph{Why is $(\ln x)'=1/x$?} $\ln$ is the inverse of $e^x$: if $y=\ln x$ then $x=e^y$. Differentiating both sides of $x=e^y$ with respect to $x$ gives $1=e^y\,y'$, so $y'=1/e^y=1/x$.
+
+\paragraph{Why does the product rule hold?} $f(x+h)g(x+h)-f(x)g(x)=[f(x+h)-f(x)]g(x+h)+f(x)[g(x+h)-g(x)]$; divide both sides by $h$ and let $h\to0$ to get $f'g+fg'$. The quotient rule follows from the product rule plus the chain rule.
+
+\begin{example}[title={Worked example: a few derivatives}]
+(1) $f(x)=3x^2-2x+1$: $f'(x)=6x-2$, $f'(2)=10$.\\
+(2) $f(x)=xe^x$, product rule: $f'(x)=e^x+xe^x=(1+x)e^x$.\\
+(3) $f(x)=\dfrac{x}{1+x^2}$, quotient rule: $f'(x)=\dfrac{(1+x^2)-x\cdot2x}{(1+x^2)^2}=\dfrac{1-x^2}{(1+x^2)^2}$.
+\end{example}
+
+\section{The chain rule}
+
+Most functions are ``nested dolls'': compute the inside first, then the outside. For example $e^{-x}$ first computes $u=-x$ and then $e^u$. The \textbf{chain rule} says:
+\begin{equation}
+\frac{d}{dx}f\big(g(x)\big)=f'\big(g(x)\big)\cdot g'(x),\qquad\text{or}\quad \frac{dy}{dx}=\frac{dy}{du}\cdot\frac{du}{dx}.
+\label{eq:mp-04-chain}
+\end{equation}
+The intuition is ``rates of change multiply'': when $x$ moves a little, $u$ moves $g'(x)$ times as much; when $u$ moves a little, $y$ moves $f'(u)$ times as much; so $y$ moves $f'(u)\,g'(x)$ times as much. Chapter 1 of the main book explained it with gears.
+
+\paragraph{Justification (brief).} Write $u=g(x)$ and $\Delta u=g(x+h)-g(x)$. When $\Delta u\ne0$,
+\[
+\frac{f(g(x+h))-f(g(x))}{h}=\frac{f(u+\Delta u)-f(u)}{\Delta u}\cdot\frac{\Delta u}{h}\ \longrightarrow\ f'(u)\,g'(x),
+\]
+because $\Delta u\to0$ as $h\to0$. (The case $\Delta u=0$ needs one more step, with the same conclusion.)
+
+\begin{example}[title={Worked example: the chain rule}]
+(1) $(e^{-x})'=e^{-x}\cdot(-1)=-e^{-x}$.\\
+(2) $\big(\ln(1+x^2)\big)'=\dfrac{1}{1+x^2}\cdot2x=\dfrac{2x}{1+x^2}$.\\
+(3) $(e^{2x}x)'=2e^{2x}x+e^{2x}=e^{2x}(2x+1)$ (a chain rule inside the product rule).\\
+(4) Three nested layers: $\big(\ln(1+e^{3x})\big)'=\dfrac{1}{1+e^{3x}}\cdot e^{3x}\cdot3$.
+\end{example}
+
+\paragraph{The log-derivative.} By the chain rule, $(\ln f(x))'=f'(x)/f(x)$, i.e.\ $f'=f\cdot(\ln f)'$. In Chapters 16 and 23, Advanced this little formula is called the ``log-derivative trick'', written $\nabla\pi=\pi\nabla\log\pi$, and it is the starting point of the policy gradient (REINFORCE). The multivariable version is in Chapter 5 of this booklet.
+
+\section{Derivatives of the activation-function family}
+
+A few ``old friends'' appear again and again in neural networks. Work out their derivatives once, and many derivations in the Advanced parts reduce to plugging in.
+
+\paragraph{Sigmoid.} $\sigma(z)=\dfrac{1}{1+e^{-z}}=(1+e^{-z})^{-1}$. By the chain rule:
+\begin{equation}
+\sigma'(z)=-(1+e^{-z})^{-2}\cdot(-e^{-z})=\frac{1}{1+e^{-z}}\cdot\frac{e^{-z}}{1+e^{-z}}=\sigma(z)\big(1-\sigma(z)\big).
+\label{eq:mp-04-sigmoid}
+\end{equation}
+Two more useful facts: $1-\sigma(z)=\sigma(-z)$ (multiply numerator and denominator by $e^z$), and $\sigma'(z)\le\frac14$, with the maximum at $z=0$ (because $p(1-p)$ is largest at $p=\tfrac12$).
+
+\paragraph{Tanh.} $\tanh z=\dfrac{e^z-e^{-z}}{e^z+e^{-z}}=2\sigma(2z)-1$. By the chain rule, $\tanh'(z)=4\sigma'(2z)=4\sigma(2z)(1-\sigma(2z))$; substituting $\sigma(2z)=\frac{1+\tanh z}{2}$ gives
+\begin{equation}
+\tanh'(z)=1-\tanh^2(z),\qquad \max_z\tanh'(z)=\tanh'(0)=1 .
+\label{eq:mp-04-tanh}
+\end{equation}
+
+\paragraph{ReLU.} Computed in the previous section: $\mathrm{ReLU}'(z)=\mathbb 1[z>0]$.
+
+\paragraph{Softplus.} $\mathrm{softplus}(z)=\log(1+e^z)$ is a ``smooth version'' of ReLU: about $z$ when $z$ is large, about 0 when $z$ is very negative. Its derivative is exactly the sigmoid:
+\begin{equation}
+\mathrm{softplus}'(z)=\frac{e^z}{1+e^z}=\sigma(z).
+\label{eq:mp-04-softplus}
+\end{equation}
+
+\paragraph{$\log\sigma$ and $-\log\sigma$.} Since $\log\sigma(z)=-\log(1+e^{-z})=-\mathrm{softplus}(-z)$,
+\begin{equation}
+\frac{d}{dz}\log\sigma(z)=\sigma(-z)=1-\sigma(z),\qquad \frac{d}{dz}\big[-\log\sigma(z)\big]=\sigma(z)-1=-\sigma(-z).
+\label{eq:mp-04-logsig}
+\end{equation}
+This is exactly the formula in the intuition box at the start.
+
+\begin{center}\small
+\begin{tabular}{lcccc}
+\toprule
+Function & Formula & Derivative & Derivative at 0 & Largest derivative\\
+\midrule
+sigmoid & $\frac{1}{1+e^{-z}}$ & $\sigma(1-\sigma)$ & $0.25$ & $0.25$\\
+tanh & $2\sigma(2z)-1$ & $1-\tanh^2$ & $1$ & $1$\\
+ReLU & $\max(0,z)$ & $\mathbb 1[z>0]$ & $0$ by convention & $1$\\
+softplus & $\log(1+e^z)$ & $\sigma(z)$ & $0.5$ & approaches $1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\begin{tikzpicture}[x=0.6cm,y=2.4cm]
+  \draw[->] (-5.5,0) -- (5.8,0) node[right] {$z$};
+  \draw[->] (0,-0.1) -- (0,1.15);
+  \draw[thick,blue!70!black,domain=-5:5,samples=80] plot (\x,{1/(1+exp(-\x))});
+  \draw[thick,dashed,red!70!black,domain=-5:5,samples=80] plot (\x,{1/(1+exp(-\x))*(1-1/(1+exp(-\x)))});
+  \node[blue!70!black] at (3.6,0.85) {$\sigma(z)$};
+  \node[red!70!black] at (2.9,0.28) {$\sigma'(z)$};
+  \draw (0.1,1) -- (-0.1,1) node[left] {$1$};
+  \draw (0.1,0.25) -- (-0.1,0.25) node[left,fill=white,inner sep=1pt] {$0.25$};
+\end{tikzpicture}
+\end{center}
+
+\begin{keyidea}
+The derivative of the sigmoid is at most $\tfrac14$, and almost zero when $|z|$ is large (``saturation''). Each sigmoid layer shrinks a signal to at most a quarter: $0.25^{10}\approx9.5\times10^{-7}$. This is the \textbf{vanishing gradient} of Chapter 8, and the origin of $\gamma=\sup|\sigma'|=\tfrac14$ and $\gamma=\sup|\tanh'|=1$ in Chapter 8, Advanced. ReLU has derivative exactly 1 on the positive half-line, which is why deep networks prefer it.
+\end{keyidea}
+
+\paragraph{NLP connection.} The formula ``$\partial L/\partial z=\hat y-y$'' in Chapter 5, Advanced is Eq.~\eqref{eq:mp-04-sigmoid} plugged into binary cross-entropy; the identity $\frac{d}{dx}\log\sigma(x)=\sigma(-x)$ used for SGNS in Chapter 6, Advanced is Eq.~\eqref{eq:mp-04-logsig}; in Chapters 15 and 23, Advanced, the reward-model loss $-\log\sigma(r_w-r_l)$ has derivative $-\sigma(r_l-r_w)$ with respect to $r_w$, which equals $-\sigma(-1)\approx-0.2689$ when $r_w-r_l=1$.
+
+\section{Monotonicity, extrema and convexity}
+
+\subsection{The sign of the derivative tells the direction}
+
+If $f'(x)>0$ on an interval, $f$ is \textbf{monotonically increasing} there; if $f'(x)<0$, it is decreasing. For example, the derivative of $\ln x$ is $1/x>0$, so $\ln$ is increasing: $a<b\iff\ln a<\ln b$. This is why ``maximize the probability'' and ``maximize the log-probability'' give the same answer (used again and again in the main book, e.g.\ the length-bias discussion in Chapter 9, Advanced).
+
+\subsection{Stationary points and extrema}
+
+A point where the derivative is zero is a \textbf{stationary point}. At an interior lowest or highest point of a smooth function the tangent must be horizontal, so every extremum is a stationary point; the converse fails ($x^3$ has zero derivative at 0, but 0 is not an extremum).
+
+The \textbf{second derivative} $f''(x)$ is the derivative of the derivative. It describes ``how the slope itself changes'', i.e.\ which way the curve bends:
+\begin{itemize}
+  \item If $f'(x_0)=0$ and $f''(x_0)>0$: the curve bends up (like a bowl), and $x_0$ is a \textbf{local minimum}.
+  \item If $f'(x_0)=0$ and $f''(x_0)<0$: the curve bends down (like a hat), and $x_0$ is a \textbf{local maximum}.
+  \item If $f''(x_0)=0$: this test says nothing.
+\end{itemize}
+
+\subsection{Convex and concave functions}
+
+A function $f$ is a \textbf{convex function} if the chord between any two points of its graph lies on or above the graph:
+\begin{equation}
+f\big(\lambda a+(1-\lambda)b\big)\le\lambda f(a)+(1-\lambda)f(b),\qquad 0\le\lambda\le1 .
+\label{eq:mp-04-convex}
+\end{equation}
+With the inequality reversed, $f$ is a \textbf{concave function}. For twice-differentiable functions there is a handy test:
+\[
+f''(x)\ge0\ \text{everywhere}\iff f\ \text{is convex};\qquad f''(x)\le0\ \text{everywhere}\iff f\ \text{is concave}.
+\]
+For example $x^2$ ($f''=2$), $e^x$ and softplus ($f''=\sigma(1-\sigma)\ge0$) are convex; $\ln x$ ($f''=-1/x^2$) is concave, so $-\ln x$ is convex.
+
+\begin{keyidea}
+Every stationary point of a convex function is a \textbf{global} minimum. Reason: the tangent line of a convex function lies below the graph everywhere, i.e.\ $f(y)\ge f(x)+f'(x)(y-x)$; if $f'(x)=0$, then $f(y)\ge f(x)$ for all $y$. Likewise, a stationary point of a concave function is a global maximum. When Chapters 3 and 4, Advanced say ``$\log$ is concave, so this stationary point is the global maximum'', this is the fact they use.
+\end{keyidea}
+
+\begin{example}[title={Worked example: maximum likelihood for a coin}]
+In $n=10$ tosses we see $k=7$ heads. The log-likelihood of the heads probability $\theta$ is
+\[
+\ell(\theta)=k\ln\theta+(n-k)\ln(1-\theta)=7\ln\theta+3\ln(1-\theta),\qquad 0<\theta<1 .
+\]
+Differentiate: $\ell'(\theta)=\dfrac7\theta-\dfrac{3}{1-\theta}$. Setting it to zero: $7(1-\theta)=3\theta$, $\theta=0.7$. The second derivative $\ell''(\theta)=-\dfrac{7}{\theta^2}-\dfrac{3}{(1-\theta)^2}<0$ everywhere, so $\ell$ is concave and $\theta=0.7=k/n$ is the global maximum. Chapter 23, Advanced uses exactly this derivation.
+\end{example}
+
+\paragraph{The link with gradient descent.} Chapter 1 of the main book described one-dimensional gradient descent $\theta\leftarrow\theta-\eta f'(\theta)$. A positive derivative moves you left, a negative one moves you right, until the derivative is zero. For a convex function this ``bottom'' is the global minimum; for a non-convex function (such as the loss of a neural network) you may stop at a local minimum or on a flat region.
+
+\section{Taylor expansion and first-order approximation}
+
+Another way to read the derivative: near $x$, the function is almost a straight line.
+\begin{equation}
+f(x+h)\approx f(x)+f'(x)\,h\qquad(\text{first-order approximation, }h\text{ small}).
+\label{eq:mp-04-linear}
+\end{equation}
+For more accuracy, add a correction for the bending:
+\begin{equation}
+f(x+h)=f(x)+f'(x)h+\frac{f''(x)}{2}h^2+\frac{f'''(x)}{6}h^3+\cdots
+\label{eq:mp-04-taylor}
+\end{equation}
+This is the \textbf{Taylor expansion}. Stopping at the $h^1$ term leaves an error roughly proportional to $h^2$; stopping at the $h^2$ term leaves an error roughly proportional to $h^3$.
+
+\begin{mathbox}[title={The most common expansions around 0}]
+\[
+e^h=1+h+\frac{h^2}{2}+\frac{h^3}{6}+\cdots,\qquad
+\ln(1+h)=h-\frac{h^2}{2}+\frac{h^3}{3}-\cdots,\qquad
+\sigma(h)=\frac12+\frac h4-\frac{h^3}{48}+\cdots
+\]
+\end{mathbox}
+
+\begin{example}[title={Worked example: how good are the approximations?}]
+The true value of $e^{0.1}$ is $1.105171$; first order gives $1+0.1=1.1$ (error $0.0052$), second order gives $1.1+0.005=1.105$ (error $0.00017$).\\
+The true value of $\ln1.05$ is $0.048790$; first order gives $0.05$, second order $0.05-0.00125=0.04875$.\\
+$\sqrt{4.1}$: with $f(x)=\sqrt x$, $f'(4)=\tfrac14$, first order gives $2+0.1\times\tfrac14=2.025$; the true value is $2.024846$.
+\end{example}
+
+\paragraph{Why does each gradient-descent step lower the loss?} Put $h=-\eta f'(\theta)$ into Eq.~\eqref{eq:mp-04-linear}:
+\[
+f\big(\theta-\eta f'(\theta)\big)\approx f(\theta)-\eta\,f'(\theta)^2\le f(\theta).
+\]
+As long as the step size $\eta$ is small enough (so that the first-order approximation is accurate), the loss goes down. When the step is too large, the neglected $h^2$ term takes over, and you get the ``jumping back and forth across the valley'' described in Chapter 1.
+
+\paragraph{NLP connection.} The GCG attack in Chapter 21, Advanced uses a ``first-order approximation'' to estimate quickly how much the loss would change if one position were replaced by another token, and then evaluates the screened candidates exactly; Chapter 24, Advanced says that as $\Delta\to0$, $\bar A=e^{\Delta A}\approx I+\Delta A$ and $\bar B\approx\Delta B$, which is $e^{h}\approx1+h$ applied to matrices. Chapter 5 of this booklet also uses the Taylor expansion to explain the error of ``gradient checking with finite differences''.
+
+\section{Integrals: area and accumulation}
+
+\subsection{Riemann sums}
+
+The derivative ``chops a quantity finely''; the integral ``adds up many tiny pieces''. To find the area between the curve $y=f(x)$ and the horizontal axis on $[a,b]$, cut the interval into $n$ pieces of width $\Delta x=(b-a)/n$, approximate with rectangles, and let $n\to\infty$:
+\[
+\int_a^bf(x)\,dx=\lim_{n\to\infty}\sum_{i=1}^{n}f(x_i)\,\Delta x .
+\]
+This is the \textbf{definite integral}. The sign $\int$ is a stretched S (for Sum), and $dx$ reminds you of ``the width of each piece''.
+
+\begin{example}[title={Worked example: estimating $\int_0^1x^2dx$ with rectangles}]
+Take $n=10$. Using the height at the right end of each piece: $\frac1{10}\sum_{i=1}^{10}(i/10)^2=0.385$; using the left end: $0.285$. The true value $\tfrac13\approx0.333$ is sandwiched in between. The larger $n$, the closer the two.
+\end{example}
+
+Besides ``area'', the integral has an equally important reading: \textbf{accumulation}. If $v(t)$ is a speed, $\int_0^Tv(t)\,dt$ is the total distance; if $r(t)$ is the rate at which water flows into a tank, the integral is the total amount of water.
+
+\subsection{The fundamental theorem of calculus}
+
+We never actually need to take the limit to compute an integral, thanks to a theorem that links derivatives and integrals. If $F'(x)=f(x)$ (we call $F$ an \textbf{antiderivative} of $f$), then
+\begin{equation}
+\int_a^bf(x)\,dx=F(b)-F(a).
+\label{eq:mp-04-ftc}
+\end{equation}
+Intuition: $F$ is the ``running total'', and its rate of change is the ``inflow at each moment'' $f$; adding up all the inflow must give the total change $F(b)-F(a)$. Put another way, $\frac{d}{dx}\int_a^xf(t)\,dt=f(x)$: differentiating an accumulated quantity gives back what was being accumulated.
+
+\begin{example}[title={Worked example: a few integrals}]
+(1) $\int_0^1x^2dx=\left[\tfrac{x^3}{3}\right]_0^1=\tfrac13$.\\
+(2) $\int_1^N\frac1x\,dx=\ln N-\ln1=\ln N$; in particular $\int_1^e\frac{dx}{x}=1$.\\
+(3) $\int_0^\Delta e^{-s}ds=\left[-e^{-s}\right]_0^\Delta=1-e^{-\Delta}$.\\
+(4) $\frac1s\int_{-s/2}^{s/2}e^2\,de=\frac1s\cdot\frac{2(s/2)^3}{3}=\frac{s^2}{12}$. (Here $e$ is the integration variable ``error'', not Euler's number.)
+\end{example}
+
+\paragraph{NLP connection.} Example (4) is the quantization error of Chapter 24, Advanced: if the rounding error is uniformly distributed on $[-s/2,s/2]$, its mean squared error is this average, $s^2/12$. Example (2) is used for Zipf's law in Chapter 2, Advanced: since $1/x$ is decreasing, the height $\frac1r$ of each rectangle lies between $\int_r^{r+1}\frac{dx}{x}$ and $\int_{r-1}^{r}\frac{dx}{x}$, and adding up gives a sandwich for the harmonic number $H_N=\sum_{r=1}^N\frac1r$:
+\begin{equation}
+\ln(N+1)\le H_N\le1+\ln N .
+\label{eq:mp-04-harmonic}
+\end{equation}
+For example, with $N=10$: $2.398\le H_{10}=2.929\le3.303$.
+
+\section{The simplest differential equation: $dx/dt=ax$}
+
+\subsection{The equation and its solution}
+
+Many things change at a rate proportional to their own size: interest on savings, radioactive decay, and ``memory that forgets a fixed fraction''. We write
+\begin{equation}
+\frac{dx}{dt}=a\,x(t),\qquad x(0)=x_0 .
+\label{eq:mp-04-ode}
+\end{equation}
+This is an \textbf{ordinary differential equation} (ODE): the unknown is a whole function $x(t)$, and what we know is how its rate of change relates to itself. It is also written $\dot x=ax$ (a dot over a letter means the derivative with respect to time).
+
+The \textbf{solution} is $x(t)=x_0e^{at}$. Check: $\frac{d}{dt}x_0e^{at}=a\,x_0e^{at}$, and at $t=0$ it equals $x_0$.
+
+\textbf{Why is this the only solution?} Let $x(t)$ be any solution, and look at $q(t)=e^{-at}x(t)$. By the product rule and the chain rule:
+\[
+q'(t)=-ae^{-at}x(t)+e^{-at}x'(t)=e^{-at}\big(x'(t)-ax(t)\big)=0 .
+\]
+A function whose derivative is zero everywhere is constant, so $q(t)=q(0)=x_0$, i.e.\ $x(t)=x_0e^{at}$. This trick of ``multiplying by $e^{-at}$'' is called an \textbf{integrating factor}, and it is the first step (in matrix form) of the zero-order-hold derivation in Chapter 24, Advanced.
+
+\begin{keyidea}
+$a<0$: exponential decay, and $x$ halves every $\ln2/|a|$ time units (the \textbf{half-life}); $a>0$: exponential growth; $a=0$: no change. Seen in discrete steps, each small step $\Delta$ multiplies the state by the same factor $e^{a\Delta}$. ``Multiply by the same number at every step'' is the continuous-time version of the repeated products of gradients in an RNN (Chapter 8).
+\end{keyidea}
+
+\subsection{Two discretizations}
+
+A computer can only compute one step at a time. Cut time into small cells of size $\Delta$; there are two common approaches.
+
+\paragraph{Euler's method.} Use the first-order approximation $x(t+\Delta)\approx x(t)+\Delta\cdot x'(t)$ to get $x_{k+1}=(1+a\Delta)x_k$. It is simple but has an error, which shrinks as the step gets smaller.
+
+\paragraph{The exact solution.} From the form of the solution, $x(t+\Delta)=e^{a\Delta}x(t)$ holds \textbf{exactly}. Note that $1+a\Delta$ is precisely the first-order Taylor approximation of $e^{a\Delta}$.
+
+\begin{example}[title={Worked example: decay and Euler's method}]
+$\frac{dx}{dt}=-0.5x$, $x(0)=4$. The exact solution gives $x(2)=4e^{-1}\approx1.4715$, and the half-life is $\ln2/0.5\approx1.386$. Euler's method with step $\Delta=0.5$ takes 4 steps, each multiplying by $1-0.25=0.75$: $x(2)\approx4\times0.75^4\approx1.2656$, too small by about $0.21$.
+\end{example}
+
+\subsection{Adding an input: zero-order hold}
+
+In a state-space model (SSM) the state does not just decay on its own; it is also driven by an input $u$:
+\[
+\frac{dx}{dt}=a\,x+b\,u .
+\]
+If the input stays constant at $u_k$ during a step $\Delta$ (\textbf{zero-order hold}, ZOH), the same integrating factor gives the exact state after one step (Exercise~\ref{ex:mp-04-zoh} asks you to derive it):
+\begin{equation}
+x_{k+1}=\bar a\,x_k+\bar b\,u_k,\qquad \bar a=e^{a\Delta},\qquad \bar b=\frac{e^{a\Delta}-1}{a}\,b .
+\label{eq:mp-04-zoh}
+\end{equation}
+With $a=-1,b=1$ we get $\bar a=e^{-\Delta}$ and $\bar b=1-e^{-\Delta}$, which add up to exactly 1: the new state is a weighted average of the old state and the new input, exactly like a GRU gate. If we further set $\Delta=\mathrm{softplus}(z)$, then $e^{-\Delta}=\frac{1}{1+e^z}$ and $\bar b=1-\frac{1}{1+e^z}=\sigma(z)$, precisely a sigmoid gate. This is the single-variable version of Mamba's ``the step size is a gate'' result in Chapter 24, Advanced.
+
+The small program below takes $a=-1,b=1,u=1,x_0=0$ and a total time of $0.5$, and compares the exact one-step ZOH value with Euler's method using different numbers of steps:
+\begin{lstlisting}
+import math
+
+# dx/dt = a*x + b*u with constant input u; exact solution vs Euler steps
+a, b, u, x0, T = -1.0, 1.0, 1.0, 0.0, 0.5
+
+def euler(n):
+    x, dt = x0, T / n
+    for _ in range(n):
+        x = x + dt * (a * x + b * u)
+    return x
+
+Abar = math.exp(a * T)                 # zero-order hold, one step of size T
+Bbar = (math.exp(a * T) - 1.0) / a * b
+exact = Abar * x0 + Bbar * u
+print("ZOH one step : %.6f" % exact)
+for n in (1, 10, 100, 1000):
+    x = euler(n)
+    print("Euler n=%4d : %.6f  error %.1e" % (n, x, abs(x - exact)))
+\end{lstlisting}
+Output:
+\begin{lstlisting}[numbers=none]
+ZOH one step : 0.393469
+Euler n=   1 : 0.500000  error 1.1e-01
+Euler n=  10 : 0.401263  error 7.8e-03
+Euler n= 100 : 0.394230  error 7.6e-04
+Euler n=1000 : 0.393545  error 7.6e-05
+\end{lstlisting}
+Each tenfold increase in the number of steps makes Euler's error about ten times smaller (the error is proportional to the step size, hence a ``first-order method''), while ZOH is exact in one step. The code in Chapter 24, Advanced checks the ZOH formula in the same way.
+
+\begin{summarybox}
+\begin{itemize}
+  \item The derivative $f'(x)=\lim_{h\to0}\frac{f(x+h)-f(x)}{h}$ is the slope of the tangent, the instantaneous rate of change; at a corner (such as ReLU at 0) there is no derivative, and frameworks agree on a value.
+  \item Table: $(x^n)'=nx^{n-1}$, $(e^x)'=e^x$, $(\ln x)'=1/x$; linearity, product and quotient rules; the chain rule ``rates multiply''; the log-derivative $f'=f(\ln f)'$.
+  \item Activations: $\sigma'=\sigma(1-\sigma)\le\frac14$, $\tanh'=1-\tanh^2\le1$, $\mathrm{ReLU}'=\mathbb 1[z>0]$, $\mathrm{softplus}'=\sigma$, $(-\log\sigma(z))'=\sigma(z)-1$.
+  \item The sign of the derivative gives monotonicity; stationary points plus the second derivative classify extrema; $f''\ge0$ means convex; a stationary point of a convex function is a global minimum, of a concave function a global maximum.
+  \item Taylor: $f(x+h)\approx f(x)+f'(x)h$; it explains why gradient descent works and approximations such as $e^h\approx1+h$.
+  \item Integrals are area and accumulation; the fundamental theorem $\int_a^bf=F(b)-F(a)$; integrals can sandwich sums (harmonic number $\approx\ln N$).
+  \item The unique solution of $\dot x=ax$ is $x_0e^{at}$; exact discretization multiplies by $e^{a\Delta}$, Euler by $1+a\Delta$; ZOH with an input gives $\bar a=e^{a\Delta}$, $\bar b=\frac{e^{a\Delta}-1}{a}b$, which connects to gating.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+(a) Use the definition of the derivative to find the derivative of $f(x)=3x^2-2x+1$ at $x=2$, and check it with the rules. (b) Find the derivative of $g(x)=\dfrac{1}{x}$ (from the definition).
+\end{exercise}
+\begin{solution}
+(a) $\frac{f(2+h)-f(2)}{h}=\frac{3(4+4h+h^2)-2(2+h)+1-9}{h}=\frac{10h+3h^2}{h}=10+3h\to10$. Rules: $f'(x)=6x-2$, $f'(2)=10$, which agrees.\\
+(b) $\frac{1/(x+h)-1/x}{h}=\frac{x-(x+h)}{hx(x+h)}=\frac{-1}{x(x+h)}\to-\frac1{x^2}$, which agrees with the power rule $(x^{-1})'=-x^{-2}$.
+\end{solution}
+
+\begin{exercise}
+Differentiate: (a) $e^{2x}\,x$; (b) $\ln(x^2+1)$; (c) $\mathrm{softplus}(3x)$; (d) $\sigma(x)^2$.
+\end{exercise}
+\begin{solution}
+(a) $2e^{2x}x+e^{2x}=e^{2x}(2x+1)$. (b) $\frac{2x}{x^2+1}$. (c) Chain rule: $3\sigma(3x)$. (d) $2\sigma(x)\sigma'(x)=2\sigma(x)^2(1-\sigma(x))$.
+\end{solution}
+
+\begin{exercise}
+(a) Prove $\sigma'(z)=\sigma(z)(1-\sigma(z))$ and $1-\sigma(z)=\sigma(-z)$. (b) Compute $\sigma'(0)$ and $\sigma'(2)$. (c) If a signal passes through 10 sigmoids in a row (looking only at the largest derivative of each layer), at most what fraction of it is left?
+\end{exercise}
+\begin{solution}
+(a) See Eq.~\eqref{eq:mp-04-sigmoid}; $1-\sigma(z)=\frac{e^{-z}}{1+e^{-z}}$, and multiplying numerator and denominator by $e^z$ gives $\frac{1}{e^z+1}=\sigma(-z)$.\\
+(b) $\sigma(0)=0.5$, $\sigma'(0)=0.25$; $\sigma(2)\approx0.8808$, $\sigma'(2)\approx0.8808\times0.1192\approx0.1050$.\\
+(c) $0.25^{10}\approx9.54\times10^{-7}$, less than one millionth: this is the vanishing gradient.
+\end{solution}
+
+\begin{exercise}
+(a) Prove $\tanh z=2\sigma(2z)-1$, and derive $\tanh'(z)=1-\tanh^2(z)$ from it. (b) Compute $\tanh(0.5)$ and $\tanh'(0.5)$.
+\end{exercise}
+\begin{solution}
+(a) $2\sigma(2z)-1=\frac{2}{1+e^{-2z}}-1=\frac{1-e^{-2z}}{1+e^{-2z}}$; multiplying numerator and denominator by $e^z$ gives $\frac{e^z-e^{-z}}{e^z+e^{-z}}=\tanh z$. Differentiating: $\tanh'(z)=4\sigma(2z)(1-\sigma(2z))$; since $\sigma(2z)=\frac{1+\tanh z}{2}$ and $1-\sigma(2z)=\frac{1-\tanh z}{2}$, multiplying and then multiplying by 4 gives $(1+\tanh z)(1-\tanh z)=1-\tanh^2z$.\\
+(b) $\tanh(0.5)\approx0.4621$, $\tanh'(0.5)\approx1-0.2135=0.7864$.
+\end{solution}
+
+\begin{exercise}
+A coin is tossed $n$ times and shows $k$ heads ($0<k<n$). (a) Find the maximizer of the log-likelihood $\ell(\theta)=k\ln\theta+(n-k)\ln(1-\theta)$. (b) Use the second derivative to show it is the global maximum. (c) What happens if $k=0$?
+\end{exercise}
+\begin{solution}
+(a) $\ell'(\theta)=\frac k\theta-\frac{n-k}{1-\theta}=0\Rightarrow k(1-\theta)=(n-k)\theta\Rightarrow\theta=k/n$.\\
+(b) $\ell''(\theta)=-\frac{k}{\theta^2}-\frac{n-k}{(1-\theta)^2}<0$, so $\ell$ is concave on $(0,1)$ and the stationary point is the global maximum.\\
+(c) $\ell(\theta)=n\ln(1-\theta)$ is strictly decreasing on $(0,1)$ and has no interior stationary point; the ``maximum'' is at the boundary $\theta\to0$. This is the problem of Chapter 3 that ``an unseen event gets probability 0'', which calls for smoothing.
+\end{solution}
+
+\begin{exercise}
+(a) Estimate $e^{0.1}$ and $\ln(1.05)$ with first- and second-order Taylor approximations, and compare with the true values. (b) Use the first-order approximation to explain why gradient descent $\theta\leftarrow\theta-\eta f'(\theta)$ lowers $f$ when $f'(\theta)\ne0$ and $\eta$ is small enough.
+\end{exercise}
+\begin{solution}
+(a) $e^{0.1}$: first order $1.1$, second order $1.105$, true $1.105171$. $\ln1.05$: first order $0.05$, second order $0.04875$, true $0.048790$.\\
+(b) $f(\theta-\eta f'(\theta))=f(\theta)-\eta f'(\theta)^2+O(\eta^2)$. For small enough $\eta$, the negative first-order term $-\eta f'(\theta)^2$ beats the $O(\eta^2)$ term, so $f$ strictly decreases.
+\end{solution}
+
+\begin{exercise}
+(a) Compute $\int_1^e\frac{dx}{x}$ and $\int_0^2(3x^2+1)\,dx$. (b) Prove $\ln(N+1)\le H_N\le1+\ln N$ by sandwiching with integrals, and check it for $N=10$.
+\end{exercise}
+\begin{solution}
+(a) $\ln e-\ln1=1$; $[x^3+x]_0^2=8+2=10$.\\
+(b) For $x\in[r,r+1]$ we have $\frac1x\le\frac1r$, so $\frac1r\ge\int_r^{r+1}\frac{dx}{x}$; summing over $r=1..N$ gives $H_N\ge\int_1^{N+1}\frac{dx}x=\ln(N+1)$. For $r\ge2$ and $x\in[r-1,r]$ we have $\frac1x\ge\frac1r$, so $\frac1r\le\int_{r-1}^{r}\frac{dx}x$; summing gives $H_N\le1+\int_1^N\frac{dx}x=1+\ln N$. For $N=10$: $\ln11\approx2.398\le H_{10}\approx2.929\le1+\ln10\approx3.303$.
+\end{solution}
+
+\begin{exercise}
+$\frac{dx}{dt}=-0.5x$, $x(0)=4$. (a) Write the solution and find $x(2)$ and the half-life. (b) Use Euler's method with step $0.5$ up to $t=2$; how large is the error? (c) If after discretization each step multiplies by $\bar a=0.9$, how many steps are needed at least before the state falls below $1\%$ of its starting value?
+\end{exercise}
+\begin{solution}
+(a) $x(t)=4e^{-0.5t}$, $x(2)=4e^{-1}\approx1.4715$; half-life $\ln2/0.5\approx1.386$.\\
+(b) Each step multiplies by $1+(-0.5)(0.5)=0.75$; after four steps $4\times0.75^4\approx1.2656$, an error of about $0.206$.\\
+(c) We need $0.9^j<0.01$, i.e.\ $j>\ln0.01/\ln0.9\approx43.7$, so at least 44 steps ($0.9^{43}\approx0.0108$, $0.9^{44}\approx0.0097$). This is the same as the exercise in Chapter 24, Advanced.
+\end{solution}
+
+\begin{exercise}[label={ex:mp-04-zoh}]
+(At the level of Chapter 24, Advanced.) Consider $\frac{dx}{dt}=ax+bu$ with $a\ne0$, and an input held constant at $u_k$ on $[t_k,t_k+\Delta]$. (a) Derive Eq.~\eqref{eq:mp-04-zoh} using the integrating factor $e^{-at}$. (b) Take $a=-1,b=1,\Delta=0.5$ and find $\bar a,\bar b$. (c) Show that $\bar b=\sigma(z)$ when $\Delta=\mathrm{softplus}(z)$, and check it at $z=0.7$. (d) What are the first-order approximations of $\bar a,\bar b$ as $\Delta\to0$?
+\end{exercise}
+\begin{solution}
+(a) $\frac{d}{dt}\big(e^{-at}x\big)=e^{-at}(x'-ax)=e^{-at}bu_k$. Integrate from $t_k$ to $t_k+\Delta$: $e^{-a(t_k+\Delta)}x_{k+1}-e^{-at_k}x_k=bu_k\int_{t_k}^{t_k+\Delta}e^{-at}dt=bu_k\,e^{-at_k}\frac{1-e^{-a\Delta}}{a}$. Multiply both sides by $e^{a(t_k+\Delta)}$: $x_{k+1}=e^{a\Delta}x_k+\frac{e^{a\Delta}-1}{a}bu_k$.\\
+(b) $\bar a=e^{-0.5}\approx0.6065$, $\bar b=1-e^{-0.5}\approx0.3935$.\\
+(c) $\bar b=1-e^{-\Delta}$, and $e^{-\mathrm{softplus}(z)}=\frac{1}{1+e^z}$, so $\bar b=\frac{e^z}{1+e^z}=\sigma(z)$. At $z=0.7$: $\mathrm{softplus}(0.7)\approx1.1033$ and $1-e^{-1.1033}\approx0.6682=\sigma(0.7)$.\\
+(d) $e^{a\Delta}\approx1+a\Delta$, so $\bar a\approx1+a\Delta$ and $\bar b\approx\frac{a\Delta}{a}b=\Delta b$. This is the single-variable version of $\bar A\approx I+\Delta A$, $\bar B\approx\Delta B$ in Chapter 24, Advanced.
+\end{solution}
+
+\begin{exercise}
+(A single-variable version of the scaling laws, matching Chapter 17, Advanced.) Let $f(N)=400N^{-1/2}+N^{1/2}$ for $N>0$. (a) Find the minimizer and the minimum value. (b) Use the second derivative to show that it is a minimum. (c) Check that at the optimum the ``marginal benefits'' of the two terms are equal: $\alpha\cdot400N^{-\alpha}=\beta\cdot N^{\beta}$ with $\alpha=\beta=\tfrac12$.
+\end{exercise}
+\begin{solution}
+(a) $f'(N)=-200N^{-3/2}+\tfrac12N^{-1/2}=0\Rightarrow\tfrac12N=200\Rightarrow N=400$, and $f(400)=400/20+20=40$.\\
+(b) $f''(N)=300N^{-5/2}-\tfrac14N^{-3/2}$; at $N=400$: $300/3.2\times10^{6}-\tfrac14/8000=9.375\times10^{-5}-3.125\times10^{-5}=6.25\times10^{-5}>0$, so it is a local minimum; and since $f'(N)<0$ for $N<400$ and $f'(N)>0$ for $N>400$, it is the global minimum.\\
+(c) $\tfrac12\times400\times400^{-1/2}=10$ and $\tfrac12\times400^{1/2}=10$: equal.
+\end{solution}

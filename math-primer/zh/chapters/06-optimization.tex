@@ -1,0 +1,572 @@
+\chapter{优化}
+\label{mp:06}
+
+\begin{intuition}
+训练一个语言模型，说到底只做一件事：调整几十亿个参数，让“预测下一个词的平均损失”尽可能小。这就是一个\textbf{优化}（optimization）问题。一个现代大模型的训练配方几乎每一行都是本章的内容：“优化器 AdamW，峰值学习率 $3\times10^{-4}$，前 2000 步线性预热，之后余弦衰减，梯度按全局范数裁剪到 1.0，权重衰减 0.1”。
+
+优化不只出现在“训练”里。第 3 章说“数数就是最大似然”：二元模型的 $P(\text{cat}\mid\text{the})$ 等于 $c(\text{the cat})/c(\text{the})$。为什么恰好是这个比例？因为它是“在概率之和为 1 的约束下，让训练语料的似然最大”这个\textbf{带约束的优化问题}的解。第 15 章的 DPO、第 17 章“每个参数配约 20 个词元”的结论，也都是同一类问题的答案。本章从高中的“抛物线顶点”出发，一步步走到这些结论。
+\end{intuition}
+
+\paragraph{在笔记中的用处} 下表列出主书中用到本章内容的地方（都是逐一查过原文的）。
+
+\begin{center}
+\small
+\begin{tabular}{p{0.3\textwidth}p{0.62\textwidth}}
+\toprule
+本章内容 & 主书中的位置 \\
+\midrule
+梯度下降、学习率 & 第 1、5 章；第 5 章进阶（手推一步梯度更新、XOR 全批量训练）；第 15 章进阶（DPO 损失的梯度方向）；第 22 章进阶（对比损失的梯度） \\
+随机梯度下降、小批量、无偏估计 & 第 5、8 章；第 1 章进阶（小批量梯度 $G=(P-Y)/B$）；第 4 章进阶（SGD 的复杂度）；第 6 章进阶（SGNS 随机梯度）；第 16 章进阶（无偏的策略梯度估计，“相当于学习率乘 $1-1/G$”） \\
+动量、Adam、AdamW & 第 9、14 章；第 13 章进阶（Adam 每步更新约为 $\eta$，LoRA 的 $\alpha/r$；Adam 两个矩的显存）；第 17 章进阶（约 $16N$ 字节）；第 6、8、11、13、15、20、22、23 章进阶的代码 \\
+学习率预热与调度 & 第 10、14 章；第 10 章进阶（原始 Transformer 的预热与平方根倒数衰减）；第 14 章进阶（后置归一化需要预热）；第 17 章进阶（余弦调度要和训练长度匹配） \\
+梯度裁剪（全局范数） & 第 8 章；第 8 章进阶（全局范数裁剪公式、全局与逐元素裁剪的练习） \\
+凸与非凸、局部与全局最小 & 第 5 章；第 1 章进阶（LSE 是凸函数、Jensen 不等式）；第 3、4 章进阶（对数似然是凹函数，驻点即全局最大）；第 5 章进阶（Hessian 半正定、可分数据无最小点）；第 21 章进阶（离散优化与坐标下降）；第 23 章进阶 \\
+拉格朗日乘子法、KKT & 第 3 章；第 3、4、7 章进阶（n 元语法、朴素贝叶斯、HMM 的最大似然）；第 15 章进阶（KL 约束目标的闭式解）；第 17 章进阶（计算最优的 $N,D$） \\
+正则化（L1/L2、权重衰减） & 第 5、9 章；第 5 章进阶（L2 使问题严格凸、高斯先验）；第 3 章进阶练习（狄利克雷先验）；第 15 章（KL 惩罚） \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{什么是优化问题}
+
+一个优化问题有三个要素：
+\begin{itemize}
+  \item \textbf{变量}：可以调的东西，比如一个数 $x$，或者模型的全部参数 $\bm\theta\in\R^n$（$n$ 个实数排成的向量）；
+  \item \textbf{目标函数}（objective）：要变小（或变大）的那个数，训练中叫\textbf{损失}（loss），记作 $L(\bm\theta)$；
+  \item \textbf{约束}（constraint）：变量必须满足的条件，比如“概率非负且和为 1”。没有约束的叫\textbf{无约束优化}。
+\end{itemize}
+我们写
+\[
+\bm\theta^\star=\argmin_{\bm\theta}L(\bm\theta),
+\]
+意思是“让 $L$ 最小的那个 $\bm\theta$”（$\argmin$ 返回位置，$\min$ 返回最小值本身）。求最大和求最小是一回事：$\max f=-\min(-f)$，所以“最大化对数似然”就是“最小化负对数似然”，也就是最小化交叉熵。
+
+\begin{example}[title={动手算一算：高中的抛物线}]
+$f(x)=x^2-6x+10$。配方得 $f(x)=(x-3)^2+1$，所以 $x^\star=3$，最小值 $f(3)=1$。用导数也一样：$f'(x)=2x-6=0\Rightarrow x=3$；又 $f''(x)=2>0$，曲线向上弯，是最小值点。
+\end{example}
+
+几个名词：
+\begin{itemize}
+  \item \textbf{驻点}（stationary point）：导数（多元时是梯度）为零的点。
+  \item \textbf{局部最小}（local minimum）：附近一圈里最低；\textbf{全局最小}（global minimum）：整个定义域里最低。
+  \item 一元函数在驻点处 $f''>0$ 是局部最小，$f''<0$ 是局部最大，$f''=0$ 要再看。多元时把 $f''$ 换成 \textbf{Hessian 矩阵}（全部二阶偏导排成的矩阵），“$>0$”换成“正定”。
+\end{itemize}
+抛物线可以直接解出最小点，但神经网络的损失写不出“令导数为零”的解，只能一步一步往下走。这就是下面几节的梯度下降。
+
+\section{损失曲面：在山谷里找最低点}
+
+只有两个参数 $(w_1,w_2)$ 时，可以把 $L(w_1,w_2)$ 画成一片地形：高度就是损失。这叫\textbf{损失曲面}（loss surface）。从正上方看，把高度相同的点连成线，就得到\textbf{等高线}（contour）。
+
+\textbf{梯度}（gradient）$\nabla L=(\partial L/\partial w_1,\ \partial L/\partial w_2)$ 是一个向量，有两个关键性质（本册第 5 章有证明）：
+\begin{enumerate}
+  \item 它指向\textbf{上升最快}的方向，所以 $-\nabla L$ 指向下降最快的方向；
+  \item 它和所在点的等高线垂直。
+\end{enumerate}
+
+地形有几种典型形状：
+\begin{itemize}
+  \item \textbf{碗}：$L=w_1^2+w_2^2$，等高线是同心圆，往哪里走都通向底部。
+  \item \textbf{狭长山谷}：$L=\tfrac12(w_1^2+10w_2^2)$，等高线是扁椭圆。梯度主要指向陡的 $w_2$ 方向，而不是谷底，于是梯度下降会在两侧谷壁之间来回“之”字形地走。第 3 节会算出这有多慢。
+  \item \textbf{马鞍}：$L=w_1^2-w_2^2$。原点梯度为零，但沿 $w_1$ 是谷底、沿 $w_2$ 是山顶，所以它是\textbf{鞍点}（saddle point），不是最小点。参数很多时，驻点大多是鞍点而不是坏的局部最小。
+\end{itemize}
+
+\section{梯度下降与步长}
+
+\subsection{更新规则}
+
+\textbf{梯度下降}（gradient descent）从一个初始点 $\bm\theta_0$ 出发，反复做
+\begin{equation}
+\bm\theta_{t+1}=\bm\theta_t-\eta\,\nabla L(\bm\theta_t),
+\label{eq:mp-06-gd}
+\end{equation}
+其中 $\eta>0$ 是\textbf{学习率}（learning rate），即步长。为什么这样能让损失变小？在 $\bm\theta$ 附近用一阶泰勒展开（切平面近似）：
+\[
+L(\bm\theta-\eta\bm g)\approx L(\bm\theta)-\eta\,\bm g\cdot\bm g=L(\bm\theta)-\eta\|\bm g\|^2,\qquad \bm g=\nabla L(\bm\theta).
+\]
+只要 $\bm g\ne\bm 0$ 且 $\eta$ 足够小，损失就严格下降。“足够小”到底是多小？要看曲面有多弯。
+
+\subsection{一维二次函数：什么时候收敛，什么时候发散}
+
+取最简单的碗：$f(x)=\tfrac a2x^2$（$a>0$），最小点是 $x^\star=0$，$f'(x)=ax$，$f''(x)=a$ 是“弯曲程度”。代入 \eqref{eq:mp-06-gd}：
+\[
+x_{t+1}=x_t-\eta ax_t=(1-\eta a)\,x_t
+\quad\Longrightarrow\quad
+x_t=(1-\eta a)^t\,x_0 .
+\]
+每一步都乘同一个因子 $q=1-\eta a$。$x_t\to0$ 当且仅当 $|q|<1$，即
+\begin{equation}
+0<\eta<\frac{2}{a}.
+\label{eq:mp-06-stable}
+\end{equation}
+细分一下：
+\begin{itemize}
+  \item $0<\eta<1/a$：$0<q<1$，单调地靠近 0；
+  \item $\eta=1/a$：$q=0$，一步到位（这正是牛顿法的步长：$\eta=1/f''$）；
+  \item $1/a<\eta<2/a$：$-1<q<0$，每步越过谷底到另一侧，但振幅在缩小；
+  \item $\eta=2/a$：$q=-1$，在 $\pm x_0$ 之间永远来回跳；
+  \item $\eta>2/a$：$|q|>1$，越跳越远，\textbf{发散}（diverge）。
+\end{itemize}
+
+\begin{example}[title={动手算一算：$f(x)=2x^2$，$x_0=1$}]
+这里 $a=4$，稳定条件是 $\eta<0.5$。下面的小程序把五个学习率各跑 10 步：
+\begin{lstlisting}
+import numpy as np
+a, x0 = 4.0, 1.0                      # f(x) = (a/2) x^2 = 2 x^2, f'(x) = a x
+for eta in [0.1, 0.25, 0.4, 0.5, 0.6]:
+    x = x0
+    for t in range(10):
+        x = x - eta * a * x           # one gradient-descent step
+    print(f"eta={eta:<5} factor={1-eta*a:+.2f}  x_10={x:+.6f}")
+\end{lstlisting}
+真实输出：
+\begin{lstlisting}
+eta=0.1   factor=+0.60  x_10=+0.006047
+eta=0.25  factor=+0.00  x_10=+0.000000
+eta=0.4   factor=-0.60  x_10=+0.006047
+eta=0.5   factor=-1.00  x_10=+1.000000
+eta=0.6   factor=-1.40  x_10=+28.925465
+\end{lstlisting}
+$\eta=0.1$ 和 $\eta=0.4$ 的因子分别是 $0.6$ 和 $-0.6$，10 步后都是 $0.6^{10}\approx0.006$；$\eta=0.6$ 时 $1.4^{10}\approx28.9$，已经炸了。学习率只比临界值大 20\%，结果就天差地别。
+\end{example}
+
+\subsection{多维：最陡的方向决定上限，最平的方向决定速度}
+
+取 $f(x,y)=\tfrac12(a_1x^2+a_2y^2)$，$0<a_1<a_2$。两个坐标互不干扰：$x_{t+1}=(1-\eta a_1)x_t$，$y_{t+1}=(1-\eta a_2)y_t$。要两个都收敛，需要 $\eta<2/a_2$（最陡的方向说了算）；而 $x$ 方向每步只缩小到 $|1-\eta a_1|$ 倍，平缓方向走得很慢。比值
+\[
+\kappa=\frac{a_2}{a_1}
+\]
+叫\textbf{条件数}（condition number）。可以证明，最好的固定学习率是 $\eta=2/(a_1+a_2)$，此时两个方向的收缩因子绝对值都等于 $(\kappa-1)/(\kappa+1)$。例如 $a_1=1,a_2=10$：$\eta$ 必须小于 $0.2$，最好的 $\eta=2/11$ 给出每步 $9/11\approx0.818$ 的收缩。$\kappa$ 越大，越接近 1，越慢。这就是“狭长山谷”难走的定量说法。
+
+一般的二次函数 $f=\tfrac12\bm\theta^\top H\bm\theta$（$H$ 对称正定）只要换到 $H$ 的特征向量坐标系，就变成上面的形式，$a_i$ 换成 $H$ 的特征值（见本册第 3 章）。所以一般结论是：$\eta<2/\lambda_{\max}(H)$，速度由 $\kappa=\lambda_{\max}/\lambda_{\min}$ 决定。对非二次的损失，在最小点附近用 Hessian 做二次近似，同样的道理近似成立。
+
+\section{随机梯度下降与小批量}
+
+\subsection{为什么不用全部数据}
+
+训练损失是所有样本损失的平均：
+\[
+L(\bm\theta)=\frac1N\sum_{i=1}^{N}\ell_i(\bm\theta),\qquad \nabla L=\frac1N\sum_{i=1}^{N}\nabla\ell_i .
+\]
+语言模型的 $N$ 是万亿个词元，算一次完整梯度就要扫一遍全部数据，太贵。\textbf{随机梯度下降}（stochastic gradient descent, SGD）每步只随机抽 $B$ 个样本，组成一个\textbf{小批量}（mini-batch）$\mathcal B$，用
+\begin{equation}
+\hat{\bm g}=\frac1B\sum_{i\in\mathcal B}\nabla\ell_i(\bm\theta)
+\label{eq:mp-06-sgd}
+\end{equation}
+代替真梯度。$B$ 叫批量大小（batch size）。把全部数据过一遍叫一个\textbf{轮次}（epoch）。
+
+\subsection{无偏性}
+
+\begin{keyidea}[title={小批量梯度是真梯度的无偏估计}]
+若小批量的每个位置都从 $\{1,\dots,N\}$ 中均匀随机抽取，则 $\mathbb E[\hat{\bm g}]=\nabla L$。
+\end{keyidea}
+\textbf{证明}：设第 $k$ 个位置抽到的下标是 $I_k$，$P(I_k=i)=1/N$。由期望的线性性，
+\[
+\mathbb E[\hat{\bm g}]=\frac1B\sum_{k=1}^{B}\mathbb E\big[\nabla\ell_{I_k}\big]
+=\frac1B\sum_{k=1}^{B}\sum_{i=1}^{N}\frac1N\nabla\ell_i
+=\frac1B\cdot B\cdot\nabla L=\nabla L.\qquad\square
+\]
+（不放回抽样也成立，见本章练习第 2 题。）“无偏”（unbiased）的意思是：单次估计有噪声，但没有系统性的偏向，平均来说指向正确的方向。
+
+\textbf{方差}随 $B$ 减小。有放回抽样时，$B$ 个抽样相互独立，$\hat{\bm g}$ 每个分量的方差是单个样本方差的 $1/B$；标准差只按 $1/\sqrt B$ 缩小，所以把批量加大 4 倍，噪声只减半。
+
+\begin{example}[title={动手算一算：四个样本的小批量梯度}]
+一维参数 $\theta$，$\ell_i(\theta)=\tfrac12(\theta-c_i)^2$，$c=(1,2,3,6)$。在 $\theta=0$ 处 $\nabla\ell_i=\theta-c_i=-c_i$，即 $(-1,-2,-3,-6)$，真梯度是平均值 $-3$。
+
+$B=1$：$\hat g$ 等可能取四个值之一，期望 $-3$（无偏），方差 $\frac{1+4+9+36}{4}-9=3.5$。$B=2$（有放回）：期望仍是 $-3$，方差 $3.5/2=1.75$。
+\end{example}
+
+\paragraph{NLP 联系} 第 1 章进阶对小批量写出 $G=(P-Y)/B$：除以 $B$ 正是 \eqref{eq:mp-06-sgd} 里的平均。第 16 章进阶花很多篇幅讨论策略梯度估计是否\textbf{无偏}、方差多大：同样的两个问题。在那里，GRPO 用组均值作基线后，估计的期望变成 $(1-\frac1G)\nabla J$，方向不变，只是“相当于学习率乘以 $1-1/G$”；而再除以组标准差后就不再是无偏的了。
+
+噪声还有一个后果：步长固定时，SGD 最终不会停在最低点，而是在它附近一个大小和 $\eta$ 有关的范围里晃动。要真正收敛，学习率需要逐渐减小（经典条件是 $\sum_t\eta_t=\infty$ 且 $\sum_t\eta_t^2<\infty$，例如 $\eta_t\propto1/t$）。这是第 6 节学习率衰减的一个理由。
+
+\section{动量、Adam 与 AdamW}
+
+\subsection{动量}
+
+\textbf{动量}（momentum）让参数像一个有惯性的小球：
+\begin{equation}
+\bm v_{t}=\mu\,\bm v_{t-1}+\bm g_t,\qquad \bm\theta_{t+1}=\bm\theta_t-\eta\,\bm v_t,
+\label{eq:mp-06-momentum}
+\end{equation}
+$\bm v$ 是“速度”，$\mu\in[0,1)$ 常取 $0.9$。展开得 $\bm v_t=\bm g_t+\mu\bm g_{t-1}+\mu^2\bm g_{t-2}+\cdots$：最近梯度的加权和，越旧权重越小。两个效果：
+\begin{itemize}
+  \item 方向一致的分量会累加。若梯度一直是常数 $g$，则 $v_t=g(1+\mu+\cdots+\mu^{t-1})\to g/(1-\mu)$。$\mu=0.9$ 时 $v$ 依次是 $1,\ 1.9,\ 2.71,\dots\to10$（取 $g=1$），平缓方向上等效步长放大 10 倍。
+  \item 来回反号的分量（狭长山谷里的“之”字）会相互抵消。
+\end{itemize}
+
+\subsection{Adam}
+
+不同参数的梯度大小可能差几个数量级（常见词与罕见词的词向量就是这样）。\textbf{Adam} 给每个参数一个自己的步长。对每个分量（下面的平方、除法、开方都逐元素进行）：
+\begin{align}
+\bm m_t&=\beta_1\bm m_{t-1}+(1-\beta_1)\,\bm g_t, &
+\bm v_t&=\beta_2\bm v_{t-1}+(1-\beta_2)\,\bm g_t^2,\notag\\
+\hat{\bm m}_t&=\frac{\bm m_t}{1-\beta_1^t}, &
+\hat{\bm v}_t&=\frac{\bm v_t}{1-\beta_2^t},\notag\\
+\bm\theta_{t+1}&=\bm\theta_t-\eta\,\frac{\hat{\bm m}_t}{\sqrt{\hat{\bm v}_t}+\epsilon}. &&
+\label{eq:mp-06-adam}
+\end{align}
+初值 $\bm m_0=\bm v_0=\bm 0$，常用 $\beta_1=0.9$、$\beta_2=0.999$（大模型常用 $0.95$）、$\epsilon=10^{-8}$。逐项理解：
+\begin{itemize}
+  \item $\bm m$ 是梯度的\textbf{指数移动平均}（exponential moving average），即一阶矩，相当于动量；
+  \item $\bm v$ 是梯度平方的移动平均（二阶矩），$\sqrt{\bm v}$ 衡量这个参数的梯度“通常有多大”；
+  \item \textbf{偏差修正}（bias correction）：因为从 0 开始，早期的 $\bm m_t$ 偏小。若梯度恒为 $g$，则 $m_t=(1-\beta_1^t)g$，除以 $1-\beta_1^t$ 恰好得到 $g$。$\bm v$ 同理。
+\end{itemize}
+
+\begin{example}[title={动手算一算：Adam 的第一步与尺度不变性}]
+第一步：$m_1=0.1g_1$，$v_1=0.001g_1^2$，修正后 $\hat m_1=g_1$，$\hat v_1=g_1^2$，于是（忽略 $\epsilon$）更新量是 $-\eta\,g_1/|g_1|=-\eta\,\mathrm{sign}(g_1)$。梯度是 $0.02$ 还是 $-50$ 都无所谓：第一步每个参数都恰好移动 $\eta$。更一般地，把所有梯度乘以同一个常数 $c>0$，$\hat m$ 乘 $c$，$\sqrt{\hat v}$ 也乘 $c$，更新不变（忽略 $\epsilon$）。
+
+第二步若某参数的梯度反号，比如 $g_1=-50,g_2=+50$：$m_2=0.9\times(-5)+0.1\times50=0.5$，$\hat m_2=0.5/(1-0.81)\approx2.632$；$v_2=0.999\times2.5+0.001\times2500=4.9975$，$\hat v_2=4.9975/(1-0.999^2)=2500$。更新量只有 $\eta\times2.632/50\approx0.053\eta$：方向摇摆的参数会被自动“刹车”。
+\end{example}
+
+\paragraph{NLP 联系} 第 13 章进阶解释 LoRA 为什么乘 $\alpha/r$ 时，用的正是“Adam 每个参数每步大约移动 $\eta$，与梯度大小无关”。第 13、17 章进阶的显存账里，“Adam 的两个矩”就是这里每个参数各存一份的 $\bm m$ 和 $\bm v$（fp32 各 4 字节）。
+
+\subsection{权重衰减与 AdamW}
+
+在损失上加 L2 惩罚 $\tfrac\lambda2\|\bm\theta\|^2$（第 11 节），梯度多出一项 $\lambda\bm\theta$。对普通 SGD：
+\[
+\bm\theta\leftarrow\bm\theta-\eta(\bm g+\lambda\bm\theta)=(1-\eta\lambda)\,\bm\theta-\eta\bm g,
+\]
+相当于每步先把参数缩小一点，所以叫\textbf{权重衰减}（weight decay）。在 SGD 下两者完全等价。但在 Adam 里，若把 $\lambda\bm\theta$ 加进 $\bm g$，它会和梯度一起被 $\sqrt{\hat{\bm v}}$ 除：梯度大的参数反而衰减得少。\textbf{AdamW} 把衰减从梯度里“解耦”（decoupled）出来，直接作用在参数上：
+\begin{equation}
+\bm\theta_{t+1}=\bm\theta_t-\eta\Big(\frac{\hat{\bm m}_t}{\sqrt{\hat{\bm v}_t}+\epsilon}+\lambda\,\bm\theta_t\Big).
+\label{eq:mp-06-adamw}
+\end{equation}
+这就是第 9 章说的“在 SGD 下等价于 L2 正则，在 Adam 下不等价”，以及第 14 章的“AdamW 把权重衰减与梯度更新分开”。
+
+\section{学习率预热与调度}
+
+学习率不必是常数。随步数 $t$ 变化的 $\eta_t$ 叫\textbf{学习率调度}（learning-rate schedule）。
+
+\textbf{为什么后期要衰减}：第 4 节说过，固定步长的 SGD 会在最低点附近晃动，晃动范围随 $\eta$ 增大。后期把 $\eta$ 降下来，相当于让小球“冷静下来”落到谷底。
+
+\textbf{为什么前期要预热}（warmup）：训练刚开始时参数是随机的，梯度往往很大、方向不稳定；Adam 的 $\hat{\bm v}$ 只用了几步的样本，估计也很粗糙。这时用大步长容易一步冲出合理区域。所以先用很小的 $\eta$，在前 $T_w$ 步里线性升到峰值：$\eta_t=\eta_{\max}\,t/T_w$。
+
+两种常见调度：
+\begin{itemize}
+  \item \textbf{原始 Transformer}（第 10 章进阶）：
+  \[
+  \eta_t=d_{\text{model}}^{-1/2}\cdot\min\big(t^{-1/2},\ t\,T_w^{-3/2}\big).
+  \]
+  $t\le T_w$ 时第二项较小，线性上升；之后第一项较小，按 $1/\sqrt t$ 衰减；两者在 $t=T_w$ 相等。原文 $d_{\text{model}}=512$，$T_w=4000$，峰值约 $512^{-1/2}\times4000^{-1/2}\approx6.99\times10^{-4}$。
+  \item \textbf{线性预热 + 余弦衰减}（cosine schedule），在总步数 $T$ 内：
+  \begin{equation}
+  \eta_t=\eta_{\min}+\tfrac12(\eta_{\max}-\eta_{\min})\Big(1+\cos\frac{\pi(t-T_w)}{T-T_w}\Big),\qquad T_w\le t\le T.
+  \label{eq:mp-06-cosine}
+  \end{equation}
+  $t=T_w$ 时余弦为 1，$\eta=\eta_{\max}$；$t=T$ 时余弦为 $-1$，$\eta=\eta_{\min}$；正中间恰好是两者的平均。
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}[x=0.9cm,y=2.4cm]
+  \draw[->] (0,0) -- (10.6,0) node[right] {$t$};
+  \draw[->] (0,0) -- (0,1.2) node[above] {$\eta_t$};
+  \draw[thick,blue] (0,0) -- (1,1);
+  \draw[thick,blue,domain=1:10,samples=60] plot (\x,{0.1+0.45*(1+cos(180*(\x-1)/9))});
+  \draw[dashed] (1,0) node[below] {$T_w$} -- (1,1);
+  \draw[dashed] (0,1) node[left] {$\eta_{\max}$} -- (1,1);
+  \draw[dashed] (0,0.1) node[left] {$\eta_{\min}$} -- (10,0.1);
+  \node[below] at (10,0) {$T$};
+  \node[above,font=\small] at (5.5,0.62) {余弦衰减};
+  \node[above left,font=\small] at (0.9,0.5) {预热};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}[title={动手算一算：余弦调度}]
+$\eta_{\max}=3\times10^{-4}$，$\eta_{\min}=3\times10^{-5}$，$T_w=2000$，$T=100000$。第 500 步还在预热：$\eta=3\times10^{-4}\times500/2000=7.5\times10^{-5}$。第 51000 步是衰减段的正中间（$51000-2000=49000$，恰为 $98000$ 的一半），余弦为 0：$\eta=(3\times10^{-4}+3\times10^{-5})/2=1.65\times10^{-4}$。
+\end{example}
+
+\paragraph{NLP 联系} 第 17 章进阶指出：Kaplan 等人的实验没有让余弦调度的长度和每次训练的长度匹配。一次按很长训练设计的调度，在中途停下来评估时学习率还很高，模型没有“冷静下来”，损失偏高，于是短训练被低估。Chinchilla 改正了这一点，结论也随之改变。
+
+\section{梯度裁剪}
+
+偶尔某一步的梯度会突然变得极大（第 8 章的梯度爆炸，或第 8 章进阶提到的损失曲面上的“悬崖”）。按 \eqref{eq:mp-06-gd} 走一步，参数会被甩得很远。\textbf{按全局范数裁剪}（clipping by global norm）把\textbf{所有}参数的梯度拼成一个长向量 $\bm g$，再
+\begin{equation}
+\bm g\leftarrow\bm g\cdot\min\Big(1,\ \frac{c}{\|\bm g\|_2}\Big),
+\label{eq:mp-06-clip}
+\end{equation}
+$c$ 是阈值（第 8 章进阶的裁剪公式把它记作 $\theta$，这里为避免和参数 $\bm\theta$ 混淆改记 $c$）。范数不超过 $c$ 时什么都不做；超过时把长度缩到 $c$，\textbf{方向不变}。因为 $-\bm g\cdot(s\bm g)=-s\|\bm g\|^2<0$（$s>0$），缩短后仍是下降方向。
+
+\begin{example}[title={动手算一算：全局裁剪与逐元素截断}]
+两层参数的梯度分别是 $(3,4)$ 和 $(12,0)$，拼起来 $\bm g=(3,4,12,0)$，$\|\bm g\|=\sqrt{9+16+144}=13$。阈值 $c=1.3$，缩放因子 $0.1$，裁剪后 $(0.3,0.4,1.2,0)$，方向与原来完全相同。
+
+若改为把每个分量截断到 $[-1,1]$，得到 $(1,1,1,0)$。它和原梯度的夹角余弦是 $\frac{3+4+12}{13\sqrt3}\approx0.844$：方向变了，大分量被削平，相对地放大了小分量。这正是第 8 章进阶练习讨论的问题。
+\end{example}
+注意第 16 章的 PPO “裁剪”是另一回事：它裁的是目标函数里的概率比 $\rho$，不是梯度。
+
+\section{凸与非凸}
+
+\subsection{定义}
+
+\textbf{凸集}（convex set）：集合里任意两点的连线段仍在集合里。例如圆盘、正方形、概率单纯形 $\{\bm p:p_i\ge0,\sum_ip_i=1\}$。
+
+\textbf{凸函数}（convex function）：定义在凸集上，且对任意 $\bm x,\bm y$ 和 $\lambda\in[0,1]$，
+\begin{equation}
+f\big(\lambda\bm x+(1-\lambda)\bm y\big)\le\lambda f(\bm x)+(1-\lambda)f(\bm y).
+\label{eq:mp-06-convex}
+\end{equation}
+几何意义：图像上任意两点连成的\textbf{弦}在图像上方（或重合）。$-f$ 是凸函数时 $f$ 叫\textbf{凹函数}（concave）。
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+  \draw[->] (-2.4,0) -- (2.6,0);
+  \draw[->] (0,-0.3) -- (0,3.3);
+  \draw[thick,domain=-2.2:2.2,samples=50] plot (\x,{0.25+0.55*\x*\x});
+  \fill (-1.6,1.658) circle (1.5pt) node[left] {$f(x)$};
+  \fill (1.8,2.032) circle (1.5pt) node[right] {$f(y)$};
+  \draw[red,thick] (-1.6,1.658) -- (1.8,2.032);
+  \node[red,font=\small,fill=white,inner sep=1pt] at (0.1,3.0) {弦在图像上方};
+\end{tikzpicture}
+\end{center}
+
+\textbf{判别法}（二阶可导时）：一元函数 $f$ 是凸的当且仅当处处 $f''(x)\ge0$；多元函数当且仅当 Hessian 处处\textbf{半正定}（对任意 $\bm v$，$\bm v^\top H\bm v\ge0$）。常见的凸函数：$x^2$、$|x|$、$e^x$、$-\log x$（$x>0$）、逻辑回归的损失 $\log(1+e^{-z})$、log-sum-exp（第 1 章进阶）。非负系数的凸函数之和仍是凸的；凸函数复合线性映射（如 $f(W\bm x)$ 作为 $W$ 的函数）仍是凸的。第 5 章进阶正是这样证明逻辑回归的损失是凸的：Hessian $\frac1N\sum_n\sigma_n(1-\sigma_n)\bm x_n\bm x_n^\top$ 半正定。
+
+\subsection{为什么凸性保证全局最小}
+
+\begin{keyidea}[title={凸函数的局部最小就是全局最小}]
+设 $f$ 在凸集上是凸函数，$\bm x$ 是局部最小点，则 $\bm x$ 是全局最小点。若 $f$ 可导，则 $\nabla f(\bm x)=\bm 0$ 就足以说明 $\bm x$ 是全局最小点。
+\end{keyidea}
+\textbf{证明}：反设存在 $\bm y$ 使 $f(\bm y)<f(\bm x)$。对 $\lambda\in(0,1]$，由 \eqref{eq:mp-06-convex}，
+\[
+f\big(\bm x+\lambda(\bm y-\bm x)\big)\le(1-\lambda)f(\bm x)+\lambda f(\bm y)<f(\bm x).
+\]
+$\lambda$ 取得很小时，这些点离 $\bm x$ 任意近，却都比 $\bm x$ 低，与“局部最小”矛盾。第二句：可导凸函数满足“切线（切平面）在图像下方”：$f(\bm y)\ge f(\bm x)+\nabla f(\bm x)\cdot(\bm y-\bm x)$；梯度为零时右边就是 $f(\bm x)$。$\square$
+
+若不等式 \eqref{eq:mp-06-convex} 对 $\bm x\ne\bm y$、$0<\lambda<1$ 严格成立（\textbf{严格凸}），最小点至多一个。对凹函数求最大值，结论完全对称：第 3、4、7 章进阶说“对数似然是凹函数，约束是线性的，驻点就是全局最大”，用的就是这条。
+
+两个提醒（第 5 章进阶）：凸不保证最小点\textbf{存在}，比如线性可分数据上的逻辑回归，损失可以无限接近 0 却达不到；加上 L2 惩罚后 Hessian 变成 $H+\lambda I$，严格凸，最小点存在且唯一。
+
+\subsection{神经网络是非凸的}
+
+多层网络的损失几乎总是非凸的。一个简单原因是\textbf{对称性}：交换两个隐藏单元（连同它们的输入、输出权重），网络计算的函数完全不变，所以最优点成对出现；而两个最优点连线的中点通常更差，违反 \eqref{eq:mp-06-convex}。最小的例子是 $f(w_1,w_2)=(w_1w_2-1)^2$（一个“两层、各一个单元”的线性网络拟合 $y=x$）：$(1,1)$ 和 $(-1,-1)$ 的损失都是 0，中点 $(0,0)$ 的损失却是 1。
+
+非凸时梯度下降没有全局保证，可能停在鞍点附近或局部最小。实践中的经验是：大网络的很多局部最小都差不多好，加上 SGD 的噪声、动量和好的初始化，训练通常顺利。当变量是离散的（比如第 21 章进阶的 GCG 攻击要选词元），梯度下降甚至不能直接用，只能用梯度挑候选、再逐个坐标比较（坐标下降）。
+
+\section{带约束的优化：拉格朗日乘子法}
+
+\subsection{从一个高中例题开始}
+
+周长固定的矩形，什么时候面积最大？即：最大化 $f(x,y)=xy$，约束 $x+y=10$。代入消元：$f=x(10-x)$，求导得 $x=5$，最大面积 25。
+
+消元并不总是方便（第 15 章有成千上万个变量，约束把它们全部绑在一起）。\textbf{拉格朗日乘子法}（Lagrange multipliers）换个角度看：在最优点，沿约束曲线无论往哪边挪一点，$f$ 都不再增加。这意味着 $f$ 的等高线与约束曲线在该点\textbf{相切}，两者的法向量平行：
+\[
+\nabla f=\lambda\,\nabla g,\qquad g(x,y)=c .
+\]
+把它写成一个函数的驻点条件更方便。定义\textbf{拉格朗日函数}（Lagrangian）
+\begin{equation}
+\mathcal L(\bm x,\lambda)=f(\bm x)-\lambda\big(g(\bm x)-c\big),
+\label{eq:mp-06-lagrangian}
+\end{equation}
+令它对每个 $x_i$ 和 $\lambda$ 的偏导都为零：对 $x_i$ 的偏导给出 $\nabla f=\lambda\nabla g$，对 $\lambda$ 的偏导给出约束本身。（$\lambda$ 前面用加号还是减号只是约定，第 3 章进阶用减号，第 15、17 章进阶用加号，只会让解出的 $\lambda$ 变号。多个约束就每个约束配一个乘子。）
+
+\begin{example}[title={动手算一算：矩形面积，以及 $\lambda$ 的含义}]
+$\mathcal L=xy-\lambda(x+y-10)$。$\partial_x:\ y-\lambda=0$；$\partial_y:\ x-\lambda=0$；约束 $x+y=10$。所以 $x=y=\lambda=5$，$f^\star=25$。
+
+$\lambda$ 有含义：它是“约束放宽一点，最优值增加多少”。把周长条件改成 $x+y=c$，最优值是 $f^\star(c)=c^2/4$，$\mathrm df^\star/\mathrm dc=c/2=5=\lambda$。经济学里把它叫“影子价格”。
+\end{example}
+
+\subsection{应用一：n 元语法的最大似然（第 3 章进阶）}
+
+固定一个上下文 $v$，设它后面跟词 $w$ 的次数是 $c(v,w)$，$c(v)=\sum_wc(v,w)$。最大化对数似然 $\sum_wc(v,w)\log\theta_w$，约束 $\sum_w\theta_w=1$。拉格朗日函数
+\[
+\mathcal L=\sum_wc(v,w)\log\theta_w-\lambda\Big(\sum_w\theta_w-1\Big).
+\]
+对 $\theta_w$ 求偏导：$c(v,w)/\theta_w-\lambda=0$，即 $\theta_w=c(v,w)/\lambda$。代回约束：$\sum_wc(v,w)/\lambda=1$，得 $\lambda=c(v)$。于是
+\[
+\hat\theta_w=\frac{c(v,w)}{c(v)} .
+\]
+这就是“数数”。它是全局最大而不只是驻点：目标是凹函数（$\log$ 凹，非负系数相加仍凹），约束集是凸的（上一节）。按上一小节的含义，$\lambda=c(v)$ 表示：总概率预算每多 $\varepsilon$，对数似然大约多 $c(v)\,\varepsilon$。
+
+\begin{example}[title={动手算一算：两种后续词}]
+“the” 后面接 “cat” 3 次、“dog” 1 次。最大化 $3\log\theta_1+\log\theta_2$，约束 $\theta_1+\theta_2=1$。$3/\theta_1=\lambda=1/\theta_2$，$\theta_1=3\theta_2$，于是 $\theta=(3/4,1/4)$，$\lambda=4=c(\text{the})$。
+\end{example}
+
+第 4 章进阶（朴素贝叶斯）和第 7 章进阶（HMM 的转移概率）是完全相同的计算，只是计数的含义不同。
+
+\subsection{应用二：KL 正则化的策略（第 15 章进阶，DPO 的出发点）}
+
+对一个提示，设有有限个候选回答 $y$，奖励 $r(y)$，参考策略 $\pi_{\text{ref}}(y)$。要找分布 $\pi$ 最大化
+\[
+J(\pi)=\sum_y\pi(y)r(y)-\beta\sum_y\pi(y)\log\frac{\pi(y)}{\pi_{\text{ref}}(y)},\qquad\text{约束 }\sum_y\pi(y)=1 .
+\]
+第一项要奖励高，第二项（$\beta$ 倍的 KL 散度）不许离参考策略太远。拉格朗日函数 $\mathcal F=J(\pi)+\lambda\big(\sum_y\pi(y)-1\big)$，对 $\pi(y)$ 求偏导（注意 $\frac{\mathrm d}{\mathrm dp}\,p\log\frac{p}{q}=\log\frac pq+1$）：
+\[
+r(y)-\beta\Big(\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}+1\Big)+\lambda=0
+\ \Longrightarrow\
+\pi(y)=\pi_{\text{ref}}(y)\,e^{r(y)/\beta}\cdot e^{(\lambda-\beta)/\beta}.
+\]
+最后一个因子与 $y$ 无关，只负责归一化。由约束确定它，得到
+\begin{equation}
+\pi^\ast(y)=\frac{\pi_{\text{ref}}(y)\,e^{r(y)/\beta}}{Z},\qquad Z=\sum_y\pi_{\text{ref}}(y)\,e^{r(y)/\beta}.
+\label{eq:mp-06-pistar}
+\end{equation}
+它是全局最大：$p\log p$ 是凸函数，所以 $-\beta\cdot\text{KL}$ 是 $\pi$ 的凹函数，加上线性的奖励项仍是凹的，约束集是单纯形。第 15 章进阶用另一种办法（把 $J$ 改写成 $\beta\log Z-\beta\,\mathrm{KL}(\pi\|\pi^\ast)$）证明了同一结论，并且还说明了最大值是 $\beta\log Z$。
+
+\begin{example}[title={动手算一算：两个回答}]
+$\pi_{\text{ref}}=(0.5,0.5)$，$r=(1,0)$。$\beta=1$：$\pi^\ast\propto(0.5e,\ 0.5)$，$\pi^\ast\approx(0.731,0.269)$，$Z\approx1.859$。核对：$J(\pi^\ast)=0.731-\mathrm{KL}\approx0.731-0.111=0.620=\beta\log Z$。$\beta=0.5$：$\pi^\ast\approx(0.881,0.119)$，更偏向高奖励；$\beta=10$：$\pi^\ast\approx(0.525,0.475)$，几乎不离开参考策略。
+\end{example}
+
+\subsection{应用三：计算最优的模型大小与数据量（第 17 章进阶）}
+
+损失模型 $L(N,D)=E+AN^{-\alpha}+BD^{-\beta}$（$N$ 是参数量，$D$ 是训练词元数；这里的 $\alpha,\beta$ 是指数，和 Adam、DPO 里的同名符号无关），计算量约束 $6ND=C$。拉格朗日函数 $\mathcal L=E+AN^{-\alpha}+BD^{-\beta}+\lambda(6ND-C)$：
+\[
+-\alpha AN^{-\alpha-1}+6\lambda D=0,\qquad -\beta BD^{-\beta-1}+6\lambda N=0 .
+\]
+第一式乘 $N$、第二式乘 $D$，右边都变成 $6\lambda ND$，所以
+\[
+\alpha AN^{-\alpha}=\beta BD^{-\beta}.
+\]
+含义：在最优点，“多一点参数”和“多一点数据”带来的边际收益相等。再代入 $D=C/(6N)$ 就得到第 17 章进阶的闭式解 $N^\star\propto C^{\beta/(\alpha+\beta)}$，$D^\star\propto C^{\alpha/(\alpha+\beta)}$。
+
+\begin{example}[title={动手算一算：一个玩具版本}]
+取 $\alpha=\beta=\tfrac12$，$A=1$，$B=4$（数字为了好算，不是真实拟合值）。平衡条件 $\tfrac12N^{-1/2}=\tfrac12\cdot4D^{-1/2}$ 给出 $D=16N$。代入 $6ND=C$：$N^\star=\tfrac14\sqrt{C/6}$，$D^\star=4\sqrt{C/6}$。$C=6\times10^{20}$ 时 $\sqrt{C/6}=10^{10}$，$N^\star=2.5\times10^9$，$D^\star=4\times10^{10}$。核对：$6\times2.5\times10^9\times4\times10^{10}=6\times10^{20}$；两边的边际收益都是 $10^{-5}$。由于 $\alpha=\beta$，“每个参数配 16 个词元”不随预算变化；计算量增加 100 倍，$N$ 和 $D$ 各增加 10 倍。
+\end{example}
+
+\section{不等式约束：KKT 条件的直觉}
+
+很多约束是不等式，比如概率 $\theta_w\ge0$，或“KL 不超过某个值”。考虑最小化 $f(\bm x)$，约束 $h(\bm x)\le0$。最优点只有两种情况：
+\begin{itemize}
+  \item \textbf{约束不起作用}（inactive）：最优点在内部，$h<0$。约束就像不存在，$\nabla f=\bm 0$，相当于乘子 $\mu=0$。
+  \item \textbf{约束起作用}（active）：最优点在边界上，$h=0$，像等式约束一样处理，但乘子有符号要求 $\mu\ge0$：$f$ 想往约束外面走，是边界把它挡住了。
+\end{itemize}
+两种情况合起来就是 \textbf{KKT 条件}（Karush--Kuhn--Tucker）的核心：$\nabla f+\mu\nabla h=\bm 0$，$\mu\ge0$，$h\le0$，以及\textbf{互补松弛}（complementary slackness）$\mu\,h=0$（两者至少一个为零）。对凸问题，KKT 条件就足以保证全局最优。本书只需要这个直觉。
+
+\begin{example}[title={动手算一算：一维的两种情况}]
+最小化 $(x-2)^2$，约束 $x\le1$：无约束最小点 $x=2$ 不满足约束，所以最优点在边界 $x=1$。由 $2(x-2)+\mu=0$ 得 $\mu=2\ge0$，符合。若约束改为 $x\le3$：$x=2$ 在内部，$\mu=0$，约束不起作用。
+\end{example}
+
+\paragraph{NLP 联系} (1) 在 n 元语法的最大似然里我们忽略了 $\theta_w\ge0$：当 $c(v,w)>0$ 时 $\log\theta_w$ 在 $\theta_w\to0$ 时趋于 $-\infty$，最优点自动远离边界，约束不起作用；当 $c(v,w)=0$ 时，最优点恰好落在边界 $\theta_w=0$ 上，这就是第 3 章“没见过的 n 元组概率为 0”的来历。(2) 第 15 章的 RLHF 目标写成“奖励 $-\beta\cdot$KL”的\textbf{惩罚}形式；它对应“在 $\mathrm{KL}\le\delta$ 的\textbf{约束}下最大化奖励”，$\beta$ 扮演一个固定下来的乘子。第 16 章进阶提到的 TRPO 用的是约束形式，PPO 用的是更简单的近似。
+
+\section{正则化：给损失加一个惩罚}
+
+\textbf{正则化}（regularization）在损失上加一项惩罚“复杂”的参数：
+\[
+\min_{\bm\theta}\ L(\bm\theta)+\lambda R(\bm\theta),\qquad
+R=\tfrac12\|\bm\theta\|_2^2\ (\text{L2})\quad\text{或}\quad R=\|\bm\theta\|_1=\sum_j|\theta_j|\ (\text{L1}).
+\]
+$\lambda\ge0$ 控制惩罚的强度。
+
+\subsection{一维里看清两者的区别}
+
+取最简单的损失 $L(w)=\tfrac12(w-a)^2$（没有惩罚时最优是 $w=a$）。
+\begin{itemize}
+  \item \textbf{L2}：最小化 $\tfrac12(w-a)^2+\tfrac\lambda2w^2$，求导 $w-a+\lambda w=0$，得 $w^\star=a/(1+\lambda)$。按比例缩小，但除非 $a=0$，永远不会恰好为 0。
+  \item \textbf{L1}：最小化 $\tfrac12(w-a)^2+\lambda|w|$。$|w|$ 在 0 处不可导，分情况：$w>0$ 时导数 $w-a+\lambda=0$ 给 $w=a-\lambda$（要求 $a>\lambda$）；$w<0$ 时给 $w=a+\lambda$（要求 $a<-\lambda$）；否则最优点是 $w=0$。合起来是\textbf{软阈值}（soft thresholding）：
+  \[
+  w^\star=\mathrm{sign}(a)\,\max\big(|a|-\lambda,\ 0\big).
+  \]
+  只要 $|a|\le\lambda$，就恰好变成 0。
+\end{itemize}
+例如 $\lambda=1$：$a=3$ 时 L2 给 $1.5$、L1 给 $2$；$a=0.5$ 时 L2 给 $0.25$、L1 给 $0$。这就是第 5 章说 L1“让很多权重恰好变成 0，相当于自动挑选特征”的数学原因。
+
+\subsection{几何图景}
+
+由上一节的拉格朗日观点，惩罚形式 $L+\lambda R$ 和约束形式“在 $R(\bm\theta)\le t$ 的范围内最小化 $L$”是对应的（每个 $\lambda$ 对应某个 $t$）。二维里，L2 的可行域是圆盘，L1 的可行域是一个转了 $45^\circ$ 的正方形（菱形），尖角正好落在坐标轴上。从无约束最优点向外画损失的等高线，第一次碰到可行域的位置就是解。圆盘没有尖角，碰到的点一般两个坐标都不为零；菱形的尖角“突出”，很容易先被碰到，而尖角处有一个坐标为 0。
+
+\begin{center}
+\begin{tikzpicture}[scale=1.5]
+  \draw[->] (-1.4,0) -- (3.3,0) node[right] {$w_1$};
+  \draw[->] (0,-1.4) -- (0,1.9) node[above] {$w_2$};
+  \draw[thick,blue,fill=blue!8] (1,0) -- (0,1) -- (-1,0) -- (0,-1) -- cycle;
+  \draw[thick,red] (0,0) circle (1);
+  \fill (2,0.5) circle (1.2pt) node[above right] {$\bm a$};
+  \draw[blue,dashed] (2,0.5) circle (1.118);
+  \draw[red,dashed] (2,0.5) circle (1.0616);
+  \fill[blue] (1,0) circle (1.5pt);
+  \fill[red] (0.970,0.243) circle (1.5pt);
+  \node[blue,font=\small] at (-0.75,-0.85) {L1};
+  \node[red,font=\small] at (-0.95,0.85) {L2};
+\end{tikzpicture}
+\end{center}
+图中损失是 $\tfrac12\|\bm w-\bm a\|^2$，$\bm a=(2,0.5)$，等高线是以 $\bm a$ 为圆心的圆（虚线）。在 $\|\bm w\|_1\le1$ 里，最近点是尖角 $(1,0)$，$w_2$ 恰好为 0；在 $\|\bm w\|_2\le1$ 里，最近点是 $\bm a/\|\bm a\|\approx(0.970,0.243)$，两个坐标都不为 0。
+
+\subsection{概率解释}
+
+最小化“负对数似然 $+\lambda R$”等于最大化“似然 $\times e^{-\lambda R}$”，也就是把 $e^{-\lambda R}$ 当作先验的\textbf{最大后验估计}（MAP）。L2 对应高斯先验，L1 对应拉普拉斯先验（第 5 章进阶）；第 3、4 章进阶的“平滑就是狄利克雷先验”是同一个思路：先验把估计往“简单”的方向拉。第 15 章的 KL 惩罚也是正则化，只是它把模型拉向参考模型，而不是拉向 0。
+
+\begin{summarybox}
+\begin{itemize}
+  \item 优化问题 = 变量 + 目标 + 约束；$\max f=-\min(-f)$，最大似然就是最小化交叉熵。
+  \item 梯度下降 $\bm\theta\leftarrow\bm\theta-\eta\nabla L$。在 $f=\tfrac a2x^2$ 上每步乘 $1-\eta a$：$\eta<2/a$ 收敛，$\eta=1/a$ 一步到位，$\eta>2/a$ 发散。多维时上限由最大曲率决定，速度由条件数决定。
+  \item SGD 用小批量平均梯度，是真梯度的无偏估计，方差按 $1/B$ 下降；固定步长会在最低点附近晃动。
+  \item 动量累加一致方向、抵消来回摆动；Adam 用一阶、二阶矩的移动平均（带偏差修正）给每个参数约 $\eta$ 的步长，对梯度尺度不变；AdamW 把权重衰减与自适应步长分开。
+  \item 预热防止早期大步乱冲，衰减让后期“冷静”；余弦调度要和训练长度匹配。
+  \item 全局范数裁剪只缩短梯度、不改方向。
+  \item 凸函数的局部最小就是全局最小（弦在图像上方的直接推论）；对数似然是凹的，所以“数数”是全局最优；神经网络是非凸的。
+  \item 拉格朗日乘子法：最优点处 $\nabla f=\lambda\nabla g$；$\lambda$ 是约束的“影子价格”。它给出 n 元语法的计数公式、DPO 的 $\pi^\ast\propto\pi_{\text{ref}}e^{r/\beta}$ 和计算最优的 $N,D$。KKT：不等式约束要么不起作用（乘子为 0），要么像等式（乘子 $\ge0$）。
+  \item L2 按比例缩小，L1 软阈值产生恰好为 0 的权重；几何上是圆与菱形；概率上是先验。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+(a) $f(x)=x^2-6x+10$。从 $x_0=0$ 出发、$\eta=0.1$，做一步梯度下降，求 $x_1$ 和 $f(x_1)$；学习率在什么范围内梯度下降收敛？(b) $f(x,y)=x^2+10y^2$，$\eta=0.09$。两个坐标每步各乘多少？$x$ 方向至少要多少步才能缩小到初值的 1\% 以内？学习率上限是多少？
+\end{exercise}
+\begin{solution}
+(a) $f'(x)=2x-6$，$f'(0)=-6$，$x_1=0-0.1\times(-6)=0.6$，$f(0.6)=0.36-3.6+10=6.76$（比 $f(0)=10$ 小）。$f(x)=(x-3)^2+1$，令 $u=x-3$，则 $f=\tfrac a2u^2+1$，$a=f''=2$。由 \eqref{eq:mp-06-stable}，$0<\eta<1$；$\eta=0.5$ 一步到位。
+
+(b) 写成 $\tfrac12(2x^2+20y^2)$，$a_1=2$，$a_2=20$。$x$：$1-0.09\times2=0.82$；$y$：$1-0.09\times20=-0.8$（每步换边，振幅乘 0.8）。$0.82^t\le0.01\Leftrightarrow t\ge\ln0.01/\ln0.82\approx23.2$，至少 24 步（$0.82^{23}\approx0.0104$，$0.82^{24}\approx0.0085$）。上限 $\eta<2/a_2=0.1$；条件数 $\kappa=10$。
+\end{solution}
+
+\begin{exercise}
+\textbf{不放回}地从 $N$ 个样本中均匀随机抽一个大小为 $B$ 的子集 $\mathcal B$。(a) 证明每个样本 $i$ 进入 $\mathcal B$ 的概率是 $B/N$。(b) 由此证明 $\hat{\bm g}=\frac1B\sum_{i\in\mathcal B}\nabla\ell_i$ 仍是无偏的。
+\end{exercise}
+\begin{solution}
+(a) 含 $i$ 的子集有 $\binom{N-1}{B-1}$ 个，全部子集有 $\binom NB$ 个，比值 $\binom{N-1}{B-1}/\binom NB=B/N$。(b) 用指示变量 $\mathbf 1[i\in\mathcal B]$ 写 $\hat{\bm g}=\frac1B\sum_{i=1}^N\mathbf 1[i\in\mathcal B]\nabla\ell_i$，取期望：$\frac1B\sum_i\frac BN\nabla\ell_i=\frac1N\sum_i\nabla\ell_i=\nabla L$。
+\end{solution}
+
+\begin{exercise}
+Adam，$\beta_1=0.9$，$\beta_2=0.999$，忽略 $\epsilon$。某参数前两步的梯度是 $g_1=g_2=0.02$。求第一步、第二步的更新量（用 $\eta$ 表示），并与正文“梯度反号”的例子比较。
+\end{exercise}
+\begin{solution}
+第一步：$\hat m_1=0.02$，$\hat v_1=0.0004$，更新 $-\eta\cdot0.02/0.02=-\eta$。第二步：$m_2=0.9\times0.002+0.1\times0.02=0.0038$，$\hat m_2=0.0038/0.19=0.02$；$v_2=0.999\times4\times10^{-7}+0.001\times4\times10^{-4}=7.996\times10^{-7}$，$\hat v_2=7.996\times10^{-7}/0.001999=4\times10^{-4}$。更新仍是 $-\eta$。梯度方向一致时每步走满 $\eta$；正文中梯度反号时第二步只有约 $0.053\eta$。偏差修正保证了恒定梯度下的 $\hat m=g$、$\hat v=g^2$。
+\end{solution}
+
+\begin{exercise}
+(a) 原始 Transformer 的调度，$d_{\text{model}}=512$，$T_w=4000$。求 $t=1000$、$4000$、$16000$ 时的学习率。(b) 余弦调度（正文例子的数值）在 $t=26500$ 时学习率是多少？
+\end{exercise}
+\begin{solution}
+(a) $512^{-1/2}\approx0.04419$。$t=1000\le T_w$：$1000\times4000^{-3/2}\approx3.953\times10^{-3}$，乘起来 $\approx1.75\times10^{-4}$；$t=4000$：$4000^{-1/2}\approx0.01581$，$\approx6.99\times10^{-4}$（峰值）；$t=16000$：$16000^{-1/2}\approx7.906\times10^{-3}$，$\approx3.49\times10^{-4}$（步数乘 4，学习率减半）。(b) $(26500-2000)/98000=0.25$，$\cos(\pi/4)\approx0.7071$，$\eta=3\times10^{-5}+\tfrac12\times2.7\times10^{-4}\times1.7071\approx2.60\times10^{-4}$。
+\end{solution}
+
+\begin{exercise}
+两层参数的梯度是 $(6,-8)$ 和 $(0,0,24)$。(a) 按全局范数裁剪到 $c=5.2$，结果是什么？(b) 若改为逐元素截断到 $[-7,7]$，结果与原梯度的夹角余弦是多少？
+\end{exercise}
+\begin{solution}
+(a) $\|\bm g\|=\sqrt{36+64+576}=26$，缩放 $5.2/26=0.2$：$(1.2,-1.6)$ 和 $(0,0,4.8)$。(b) 截断得 $(6,-7,0,0,7)$，点积 $36+56+168=260$，其范数 $\sqrt{134}\approx11.576$，余弦 $260/(26\times11.576)\approx0.864$，方向变了；而 (a) 的余弦是 1。
+\end{solution}
+
+\begin{exercise}
+(a) 证明 $f(z)=\log(1+e^{-z})$ 是凸函数。(b) 证明 $f(w_1,w_2)=(w_1w_2-1)^2$ 不是凸函数，并说明它与神经网络的关系。
+\end{exercise}
+\begin{solution}
+(a) $f'(z)=-\frac{e^{-z}}{1+e^{-z}}=-(1-\sigma(z))=\sigma(z)-1$，$f''(z)=\sigma(z)(1-\sigma(z))>0$，所以是凸的。(b) $f(1,1)=f(-1,-1)=0$，中点 $f(0,0)=1>\tfrac12\cdot0+\tfrac12\cdot0$，违反 \eqref{eq:mp-06-convex}。它是“输入 $\to$ 一个隐藏单元 $\to$ 输出”的线性网络 $\hat y=w_2w_1x$ 拟合 $y=x$ 的损失（取 $x=1$）；同时翻转两个权重的符号不改变函数，这种对称性使最优点成对出现，从而损失非凸。
+\end{solution}
+
+\begin{exercise}
+(a) 一元语法：三个词的计数是 $(5,3,2)$，用拉格朗日乘子法求最大似然估计。(b) 若再乘上对称狄利克雷先验 $\prod_w\theta_w^{\alpha-1}$（$\alpha=2$），求最大后验估计。（第 3 章进阶练习）
+\end{exercise}
+\begin{solution}
+(a) $\mathcal L=\sum_wc_w\log\theta_w-\lambda(\sum_w\theta_w-1)$，$\theta_w=c_w/\lambda$，$\lambda=10$，$\hat{\bm\theta}=(0.5,0.3,0.2)$。(b) 目标变为 $\sum_w(c_w+\alpha-1)\log\theta_w$，同样的计算给出 $\theta_w=(c_w+\alpha-1)/(N+V(\alpha-1))$，$N=10$，$V=3$：$(6,4,3)/13\approx(0.462,0.308,0.231)$，即加一平滑。
+\end{solution}
+
+\begin{exercise}
+三个回答，$\pi_{\text{ref}}=(0.5,0.3,0.2)$，$r=(0,1,2)$，$\beta=1$。(a) 求 $\pi^\ast$ 和 $Z$。(b) 验证 $\beta\log\frac{\pi^\ast(y)}{\pi_{\text{ref}}(y)}+\beta\log Z=r(y)$（这正是 DPO “把奖励写成对数概率比”的一步）。
+\end{exercise}
+\begin{solution}
+(a) 未归一化权重 $0.5$、$0.3e\approx0.8155$、$0.2e^2\approx1.4778$，$Z\approx2.7933$，$\pi^\ast\approx(0.179,0.292,0.529)$。参考策略最偏爱第一个回答，最优策略却把最大概率给了奖励最高的第三个。(b) 由 \eqref{eq:mp-06-pistar}，$\log\frac{\pi^\ast(y)}{\pi_{\text{ref}}(y)}=\frac{r(y)}{\beta}-\log Z$，移项即得。数值上 $\log Z\approx1.027$，$\log(0.179/0.5)\approx-1.027$，相加为 $0=r(y_1)$；其余两个同理得 1 和 2。
+\end{solution}
+
+\begin{exercise}
+(a) 最小化 $(x-2)^2+(y-1)^2$，约束 $x+y\le2$，用 KKT 的思路求解并给出乘子。(b) 在玩具计算最优问题（$\alpha=\beta=\tfrac12$，$A=1$，$B=4$）中，求 $C=6\times10^{22}$ 时的 $N^\star,D^\star$；并说明为什么只有 $\alpha=\beta$ 时 $D^\star/N^\star$ 与 $C$ 无关。
+\end{exercise}
+\begin{solution}
+(a) 无约束最小点 $(2,1)$ 满足 $x+y=3>2$，违反约束，所以约束起作用。$\mathcal L=(x-2)^2+(y-1)^2+\mu(x+y-2)$：$2(x-2)+\mu=0$，$2(y-1)+\mu=0$，所以 $x=2-\mu/2$，$y=1-\mu/2$；代入 $x+y=2$ 得 $3-\mu=2$，$\mu=1\ge0$，解为 $(1.5,0.5)$（$(2,1)$ 到直线的垂足）。(b) $\sqrt{C/6}=10^{11}$，$N^\star=2.5\times10^{10}$，$D^\star=4\times10^{11}$，比值仍是 16。一般地 $D^\star/N^\star=G^{-2}(C/6)^{(\alpha-\beta)/(\alpha+\beta)}$，$C$ 的指数为零当且仅当 $\alpha=\beta$。
+\end{solution}
+
+\begin{exercise}
+$\lambda=0.8$，分别用 L2（$\tfrac\lambda2\|\bm w\|^2$）和 L1（$\lambda\|\bm w\|_1$）惩罚求最小化 $\tfrac12\|\bm w-\bm a\|^2+\text{惩罚}$ 的解，$\bm a=(2,-0.6,0.3)$。哪种方法产生了零？
+\end{exercise}
+\begin{solution}
+各坐标独立。L2：$\bm a/(1+\lambda)=\bm a/1.8\approx(1.111,-0.333,0.167)$，没有零。L1 软阈值：$|a_j|-0.8$ 分别为 $1.2$、$-0.2$、$-0.5$，所以 $\bm w^\star=(1.2,0,0)$，两个小坐标变成恰好为 0。
+\end{solution}

@@ -1,0 +1,496 @@
+\chapter{单变量微积分}
+\label{mp:04}
+
+\begin{intuition}
+训练一个语言模型，本质上是在拧几十亿个“旋钮”（参数）。每拧一下，模型对正确下一个词给出的概率就会变一点。微积分回答的是最朴素的问题：\textbf{如果把某个旋钮往右拧一点点，损失会变大还是变小？变多少？}
+
+举一个只有一个旋钮的例子。模型给正确答案打了一个分数 $z$（logit），再用 sigmoid 把它变成概率 $p=\sigma(z)$，损失是 $L=-\log p$。本章最后你会能轻松算出
+\[
+\frac{dL}{dz}=\sigma(z)-1 .
+\]
+这个数永远是负的：把 $z$ 调大，损失一定下降；而且 $p$ 越接近 1，这个数越接近 0，说明“已经学会了，不用再使劲推”。主书里的逻辑回归、词向量、RLHF 的奖励模型、DPO，用的都是这一行算式的各种变形。
+\end{intuition}
+
+本章从高中的“斜率”出发，一步步走到主书进阶部分需要的单变量工具：导数和求导法则、链式法则、常见激活函数的导数、凹凸性与极值、泰勒一阶近似、积分，以及最简单的微分方程 $dx/dt=ax$（它是第 24 章进阶里状态空间模型离散化的基础）。多元的情形（偏导数、梯度、雅可比矩阵）放在本册第 5 章；梯度下降的更多细节见本册第 6 章。
+
+\section*{在笔记中的用处}
+
+\begin{center}\small
+\begin{tabular}{p{4.2cm}p{3.2cm}p{6.6cm}}
+\toprule
+本章内容 & 入门部分 & 进阶部分\\
+\midrule
+导数定义与求导法则 & 第 1 章、第 5 章 & 第 1、3、4、5、23 章进阶（令导数为零求最大似然）\\
+链式法则 & 第 1 章、第 5 章 & 第 1、5、6、8、13、15、16 章进阶等（反向传播、对数导数技巧）\\
+sigmoid、tanh、ReLU 的导数 & 第 5 章、第 8 章 & 第 5、6、8 章进阶；第 15、23 章进阶（$-\log\sigma$ 的导数）\\
+分段函数的导数（ReLU、min、截断） & 第 5 章 & 第 5 章进阶；第 16 章进阶（PPO 截断目标）\\
+softplus & — & 第 24 章进阶（$\Delta=\mathrm{softplus}(z)$）\\
+驻点、二阶导数、凹凸性 & 第 5 章（凸函数） & 第 3、4、6、17、23 章进阶\\
+一阶（泰勒）近似 & — & 第 21 章进阶（一阶筛选候选词）；第 24 章进阶（$\bar A\approx I+\Delta A$）\\
+积分 & — & 第 2 章进阶（调和数的积分夹逼）；第 24 章进阶（ZOH 积分、量化误差 $s^2/12$）\\
+指数衰减与 $dx/dt=ax$ & 第 8 章（连乘 $0.9^{50}$） & 第 8 章进阶；第 24 章进阶（SSM 离散化）\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{函数、极限与连续}
+
+\textbf{函数}（function）就是一台“输入一个数、输出一个数”的机器，记作 $y=f(x)$。例如 $f(x)=x^2$，或者 sigmoid $\sigma(x)=1/(1+e^{-x})$。
+
+\textbf{极限}（limit）回答“当 $x$ 无限靠近某个值时，$f(x)$ 无限靠近什么”。记作
+\[
+\lim_{x\to a}f(x)=L .
+\]
+关键是“靠近”而不是“等于”：$x$ 可以永远不真的到达 $a$。
+
+\begin{example}[title={动手算一算：一个“0/0”型的极限}]
+看 $g(h)=\dfrac{e^h-1}{h}$。直接代入 $h=0$ 得到 $0/0$，没有意义。但让 $h$ 越来越小：
+\[
+g(1)\approx1.7183,\quad g(0.1)\approx1.0517,\quad g(0.01)\approx1.0050,\quad g(0.001)\approx1.0005 .
+\]
+数值明显在逼近 1，所以 $\lim_{h\to0}\frac{e^h-1}{h}=1$。后面会看到，这正是“$e^x$ 的导数还是 $e^x$”的原因。
+\end{example}
+
+函数在 $a$ 点\textbf{连续}（continuous），意思是 $\lim_{x\to a}f(x)=f(a)$：图像在这里没有断开，用笔画的时候不用抬笔。多项式、$e^x$、$\log x$（在 $x>0$ 上）、sigmoid、tanh、ReLU 都是连续的。ReLU $=\max(0,x)$ 在 $x=0$ 处连续，但有一个“尖角”，下一节会看到尖角处没有导数。
+
+\section{导数：瞬时变化率}
+
+\subsection{从平均速度到瞬时速度}
+
+开车 2 小时走了 120 公里，平均速度 60 公里/小时。但速度表上显示的是“此刻”的速度。数学上，取一个很短的时间 $h$，算这一小段里的平均变化率，再让 $h\to0$：
+\begin{equation}
+f'(x)=\lim_{h\to0}\frac{f(x+h)-f(x)}{h}.
+\label{eq:mp-04-def}
+\end{equation}
+这就是\textbf{导数}（derivative）。几何上，$\frac{f(x+h)-f(x)}{h}$ 是过两点的割线的斜率，$h\to0$ 时割线变成\textbf{切线}（tangent line），导数就是切线的斜率。常用记号有 $f'(x)$、$\frac{df}{dx}$、$\frac{d}{dx}f(x)$，它们是一回事。
+
+\begin{example}[title={动手算一算：用定义求 $x^2$ 的导数}]
+$f(x)=x^2$：
+\[
+\frac{(x+h)^2-x^2}{h}=\frac{2xh+h^2}{h}=2x+h\ \xrightarrow{h\to0}\ 2x .
+\]
+所以 $f'(x)=2x$。在 $x=3$ 处斜率是 6：$x$ 从 3 变成 3.01，$f$ 大约从 9 变成 $9+6\times0.01=9.06$（真实值 9.0601）。
+\end{example}
+
+\subsection{没有导数的点}
+
+ReLU 在 $x=0$ 处：从右边逼近，$\frac{\max(0,h)-0}{h}=1$；从左边逼近，结果是 0。左右不一致，极限不存在，所以 ReLU 在 0 点\textbf{不可导}。深度学习框架的约定是在这一点取 0（取 0 到 1 之间任何值都不影响训练，因为恰好落在 0 上的概率几乎为零）。于是
+\[
+\mathrm{ReLU}'(x)=\mathbb 1[x>0]=\begin{cases}1,&x>0\\0,&x\le0\end{cases}
+\]
+这里 $\mathbb 1[\cdot]$ 是\textbf{示性函数}（indicator function）：条件成立取 1，否则取 0。同样的道理适用于 $\min$、$\max$、截断（clip）等分段函数：在每一段内部照常求导，只在拐点处约定一个值。第 16 章进阶的 PPO 练习就是这样对 $\min(\rho A,\ \mathrm{clip}(\rho)A)$ 逐段求导的。
+
+\section{求导法则}
+
+用定义一个个求导太慢。下面这些法则足以应付笔记里的全部单变量函数。
+
+\begin{mathbox}[title={基本求导表}]
+\begin{tabular}{ll}
+常数 & $(c)'=0$\\
+幂函数 & $(x^n)'=nx^{n-1}$（$n$ 可以是任意实数，例如 $(\sqrt x)'=\tfrac{1}{2\sqrt x}$，$(x^{-1})'=-x^{-2}$）\\
+指数 & $(e^x)'=e^x$，\quad $(a^x)'=a^x\ln a$\\
+对数 & $(\ln x)'=\dfrac1x$（$x>0$）\\
+线性 & $(af+bg)'=af'+bg'$\\
+乘积 & $(fg)'=f'g+fg'$\\
+商 & $\left(\dfrac fg\right)'=\dfrac{f'g-fg'}{g^2}$
+\end{tabular}
+\end{mathbox}
+
+在机器学习里，$\log$ 一律指自然对数 $\ln$（以 $e\approx2.71828$ 为底），本册也这样约定，除非特别写成 $\log_2$。
+
+\paragraph{为什么 $(e^x)'=e^x$？} 由定义，$\frac{e^{x+h}-e^x}{h}=e^x\cdot\frac{e^h-1}{h}$，而上一节算过 $\frac{e^h-1}{h}\to1$。事实上，$e$ 就是被\textbf{定义}成“使 $a^x$ 在 0 点斜率恰好为 1 的那个底数”。对一般的底，$a^x=e^{x\ln a}$，用下一节的链式法则得到 $(a^x)'=a^x\ln a$。
+
+\paragraph{为什么 $(\ln x)'=1/x$？} $\ln$ 是 $e^x$ 的反函数：若 $y=\ln x$，则 $x=e^y$。在 $x=e^y$ 两边对 $x$ 求导，得 $1=e^y\,y'$，所以 $y'=1/e^y=1/x$。
+
+\paragraph{为什么乘积法则成立？} $f(x+h)g(x+h)-f(x)g(x)=[f(x+h)-f(x)]g(x+h)+f(x)[g(x+h)-g(x)]$，两边除以 $h$ 再令 $h\to0$ 即得 $f'g+fg'$。商法则可由乘积法则加链式法则推出。
+
+\begin{example}[title={动手算一算：几个导数}]
+(1) $f(x)=3x^2-2x+1$，$f'(x)=6x-2$，$f'(2)=10$。\\
+(2) $f(x)=xe^x$，乘积法则：$f'(x)=e^x+xe^x=(1+x)e^x$。\\
+(3) $f(x)=\dfrac{x}{1+x^2}$，商法则：$f'(x)=\dfrac{(1+x^2)-x\cdot2x}{(1+x^2)^2}=\dfrac{1-x^2}{(1+x^2)^2}$。
+\end{example}
+
+\section{链式法则}
+
+多数函数是“套娃”：先算里面，再算外面。例如 $e^{-x}$ 是先算 $u=-x$，再算 $e^u$。\textbf{链式法则}（chain rule）说：
+\begin{equation}
+\frac{d}{dx}f\big(g(x)\big)=f'\big(g(x)\big)\cdot g'(x),\qquad\text{或写成}\quad \frac{dy}{dx}=\frac{dy}{du}\cdot\frac{du}{dx}.
+\label{eq:mp-04-chain}
+\end{equation}
+直觉是“变化率相乘”：$x$ 动一点，$u$ 动 $g'(x)$ 倍；$u$ 动一点，$y$ 动 $f'(u)$ 倍；所以 $y$ 动 $f'(u)\,g'(x)$ 倍。主书第 1 章用齿轮比喻过它。
+
+\paragraph{理由（简要）.} 记 $u=g(x)$，$\Delta u=g(x+h)-g(x)$。当 $\Delta u\ne0$ 时
+\[
+\frac{f(g(x+h))-f(g(x))}{h}=\frac{f(u+\Delta u)-f(u)}{\Delta u}\cdot\frac{\Delta u}{h}\ \longrightarrow\ f'(u)\,g'(x),
+\]
+因为 $h\to0$ 时 $\Delta u\to0$。（$\Delta u=0$ 的情形需要多一步处理，结论不变。）
+
+\begin{example}[title={动手算一算：链式法则}]
+(1) $(e^{-x})'=e^{-x}\cdot(-1)=-e^{-x}$。\\
+(2) $\big(\ln(1+x^2)\big)'=\dfrac{1}{1+x^2}\cdot2x=\dfrac{2x}{1+x^2}$。\\
+(3) $(e^{2x}x)'=2e^{2x}x+e^{2x}=e^{2x}(2x+1)$（乘积法则里套了一次链式法则）。\\
+(4) 三层套娃：$\big(\ln(1+e^{3x})\big)'=\dfrac{1}{1+e^{3x}}\cdot e^{3x}\cdot3$。
+\end{example}
+
+\paragraph{对数导数.} 由链式法则，$(\ln f(x))'=f'(x)/f(x)$，即 $f'=f\cdot(\ln f)'$。这行小公式在第 16、23 章进阶里叫“对数导数技巧”（log-derivative trick），写成 $\nabla\pi=\pi\nabla\log\pi$，是策略梯度（REINFORCE）的出发点。多变量版本见本册第 5 章。
+
+\section{激活函数家族的导数}
+
+神经网络里反复出现几位“老朋友”。把它们的导数一次算清楚，进阶部分里的很多推导就只剩代入。
+
+\paragraph{sigmoid.} $\sigma(z)=\dfrac{1}{1+e^{-z}}=(1+e^{-z})^{-1}$。用链式法则：
+\begin{equation}
+\sigma'(z)=-(1+e^{-z})^{-2}\cdot(-e^{-z})=\frac{1}{1+e^{-z}}\cdot\frac{e^{-z}}{1+e^{-z}}=\sigma(z)\big(1-\sigma(z)\big).
+\label{eq:mp-04-sigmoid}
+\end{equation}
+还有两个常用事实：$1-\sigma(z)=\sigma(-z)$（把分子分母同乘 $e^z$ 即得），以及 $\sigma'(z)\le\frac14$，在 $z=0$ 取到最大值（因为 $p(1-p)$ 在 $p=\tfrac12$ 时最大）。
+
+\paragraph{tanh.} $\tanh z=\dfrac{e^z-e^{-z}}{e^z+e^{-z}}=2\sigma(2z)-1$。由链式法则，$\tanh'(z)=4\sigma'(2z)=4\sigma(2z)(1-\sigma(2z))$；把 $\sigma(2z)=\frac{1+\tanh z}{2}$ 代入，得
+\begin{equation}
+\tanh'(z)=1-\tanh^2(z),\qquad \max_z\tanh'(z)=\tanh'(0)=1 .
+\label{eq:mp-04-tanh}
+\end{equation}
+
+\paragraph{ReLU.} 上一节算过：$\mathrm{ReLU}'(z)=\mathbb 1[z>0]$。
+
+\paragraph{softplus.} $\mathrm{softplus}(z)=\log(1+e^z)$，它是 ReLU 的“光滑版”：$z$ 很大时约等于 $z$，$z$ 很负时约等于 0。导数恰好是 sigmoid：
+\begin{equation}
+\mathrm{softplus}'(z)=\frac{e^z}{1+e^z}=\sigma(z).
+\label{eq:mp-04-softplus}
+\end{equation}
+
+\paragraph{$\log\sigma$ 与 $-\log\sigma$.} 因为 $\log\sigma(z)=-\log(1+e^{-z})=-\mathrm{softplus}(-z)$，
+\begin{equation}
+\frac{d}{dz}\log\sigma(z)=\sigma(-z)=1-\sigma(z),\qquad \frac{d}{dz}\big[-\log\sigma(z)\big]=\sigma(z)-1=-\sigma(-z).
+\label{eq:mp-04-logsig}
+\end{equation}
+这正是开头直觉框里的算式。
+
+\begin{center}\small
+\begin{tabular}{lcccc}
+\toprule
+函数 & 公式 & 导数 & 在 0 点的导数 & 导数的最大值\\
+\midrule
+sigmoid & $\frac{1}{1+e^{-z}}$ & $\sigma(1-\sigma)$ & $0.25$ & $0.25$\\
+tanh & $2\sigma(2z)-1$ & $1-\tanh^2$ & $1$ & $1$\\
+ReLU & $\max(0,z)$ & $\mathbb 1[z>0]$ & 约定为 $0$ & $1$\\
+softplus & $\log(1+e^z)$ & $\sigma(z)$ & $0.5$ & 趋近 $1$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\begin{tikzpicture}[x=0.6cm,y=2.4cm]
+  \draw[->] (-5.5,0) -- (5.8,0) node[right] {$z$};
+  \draw[->] (0,-0.1) -- (0,1.15);
+  \draw[thick,blue!70!black,domain=-5:5,samples=80] plot (\x,{1/(1+exp(-\x))});
+  \draw[thick,dashed,red!70!black,domain=-5:5,samples=80] plot (\x,{1/(1+exp(-\x))*(1-1/(1+exp(-\x)))});
+  \node[blue!70!black] at (3.6,0.85) {$\sigma(z)$};
+  \node[red!70!black] at (2.9,0.28) {$\sigma'(z)$};
+  \draw (0.1,1) -- (-0.1,1) node[left] {$1$};
+  \draw (0.1,0.25) -- (-0.1,0.25) node[left,fill=white,inner sep=1pt] {$0.25$};
+\end{tikzpicture}
+\end{center}
+
+\begin{keyidea}
+sigmoid 的导数最多只有 $\tfrac14$，而且在 $|z|$ 很大时几乎为零（“饱和”）。一个信号每经过一层 sigmoid 就至少缩小到四分之一：$0.25^{10}\approx9.5\times10^{-7}$。这就是第 8 章讲的\textbf{梯度消失}，也是第 8 章进阶里取 $\gamma=\sup|\sigma'|=\tfrac14$、$\gamma=\sup|\tanh'|=1$ 的来历。ReLU 在正半轴导数恒为 1，所以深网络更爱用它。
+\end{keyidea}
+
+\paragraph{NLP 联系.} 第 5 章进阶的式“$\partial L/\partial z=\hat y-y$”就是把式 \eqref{eq:mp-04-sigmoid} 代进二元交叉熵；第 6 章进阶推导 SGNS 时用的 $\frac{d}{dx}\log\sigma(x)=\sigma(-x)$ 就是式 \eqref{eq:mp-04-logsig}；第 15、23 章进阶里奖励模型的损失 $-\log\sigma(r_w-r_l)$ 对 $r_w$ 的导数是 $-\sigma(r_l-r_w)$，在 $r_w-r_l=1$ 时等于 $-\sigma(-1)\approx-0.2689$。
+
+\section{单调性、极值与凹凸性}
+
+\subsection{导数的符号告诉你方向}
+
+若在某个区间上 $f'(x)>0$，$f$ 在这个区间上\textbf{单调递增}（monotonically increasing）；$f'(x)<0$ 则单调递减。例如 $\ln x$ 的导数 $1/x>0$，所以 $\ln$ 是递增的：$a<b\iff\ln a<\ln b$。这就是“最大化概率”和“最大化对数概率”给出同一个答案的原因（主书反复用到，例如第 9 章进阶的长度偏差讨论）。
+
+\subsection{驻点与极值}
+
+导数为零的点叫\textbf{驻点}（stationary point）。在光滑函数的内部最低点或最高点，切线一定是水平的，所以极值点一定是驻点；反过来不一定（$x^3$ 在 0 点导数为零，但不是极值）。
+
+\textbf{二阶导数}（second derivative）$f''(x)$ 是导数的导数，描述“斜率本身怎么变”，即弯曲方向：
+\begin{itemize}
+  \item 若 $f'(x_0)=0$ 且 $f''(x_0)>0$：曲线向上弯（像碗），$x_0$ 是\textbf{局部最小值}。
+  \item 若 $f'(x_0)=0$ 且 $f''(x_0)<0$：曲线向下弯（像帽子），$x_0$ 是\textbf{局部最大值}。
+  \item 若 $f''(x_0)=0$：这个检验不下结论。
+\end{itemize}
+
+\subsection{凸函数与凹函数}
+
+函数 $f$ 叫\textbf{凸函数}（convex function），如果图像上任意两点之间的弦都在图像上方或与图像重合：
+\begin{equation}
+f\big(\lambda a+(1-\lambda)b\big)\le\lambda f(a)+(1-\lambda)f(b),\qquad 0\le\lambda\le1 .
+\label{eq:mp-04-convex}
+\end{equation}
+反过来不等号的叫\textbf{凹函数}（concave function）。对二阶可导的函数，有一个好用的判别法：
+\[
+f''(x)\ge0\ \text{处处成立}\iff f\ \text{是凸的};\qquad f''(x)\le0\ \text{处处成立}\iff f\ \text{是凹的}.
+\]
+例如 $x^2$（$f''=2$）、$e^x$、softplus（$f''=\sigma(1-\sigma)\ge0$）是凸的；$\ln x$（$f''=-1/x^2$）是凹的，所以 $-\ln x$ 是凸的。
+
+\begin{keyidea}
+凸函数的任何驻点都是\textbf{全局}最小值。理由：凸函数的切线处处在图像下方，即 $f(y)\ge f(x)+f'(x)(y-x)$；若 $f'(x)=0$，则对所有 $y$ 有 $f(y)\ge f(x)$。同理，凹函数的驻点是全局最大值。第 3、4 章进阶说“$\log$ 是凹的，所以这个驻点就是全局最大值”，用的就是这条。
+\end{keyidea}
+
+\begin{example}[title={动手算一算：抛硬币的最大似然}]
+抛 $n=10$ 次出现 $k=7$ 次正面，正面概率 $\theta$ 的对数似然是
+\[
+\ell(\theta)=k\ln\theta+(n-k)\ln(1-\theta)=7\ln\theta+3\ln(1-\theta),\qquad 0<\theta<1 .
+\]
+求导：$\ell'(\theta)=\dfrac7\theta-\dfrac{3}{1-\theta}$。令其为零：$7(1-\theta)=3\theta$，$\theta=0.7$。二阶导数 $\ell''(\theta)=-\dfrac{7}{\theta^2}-\dfrac{3}{(1-\theta)^2}<0$ 处处成立，$\ell$ 是凹的，所以 $\theta=0.7=k/n$ 是全局最大值。第 23 章进阶用的正是这个推导。
+\end{example}
+
+\paragraph{和梯度下降的关系.} 主书第 1 章讲过一维梯度下降 $\theta\leftarrow\theta-\eta f'(\theta)$。导数为正就往左走，为负就往右走，走到导数为零为止。对凸函数，这个“底”就是全局最低点；对非凸函数（例如神经网络的损失），可能停在局部最低点或平坦处。
+
+\section{泰勒展开与一阶近似}
+
+导数的另一种读法是：在 $x$ 附近，函数几乎就是一条直线。
+\begin{equation}
+f(x+h)\approx f(x)+f'(x)\,h\qquad(\text{一阶近似，}h\text{ 很小}).
+\label{eq:mp-04-linear}
+\end{equation}
+想更准，再加上弯曲的修正：
+\begin{equation}
+f(x+h)=f(x)+f'(x)h+\frac{f''(x)}{2}h^2+\frac{f'''(x)}{6}h^3+\cdots
+\label{eq:mp-04-taylor}
+\end{equation}
+这叫\textbf{泰勒展开}（Taylor expansion）。截到 $h^1$ 项时，误差大约和 $h^2$ 成正比；截到 $h^2$ 项时，误差大约和 $h^3$ 成正比。
+
+\begin{mathbox}[title={在 0 附近最常用的几个展开}]
+\[
+e^h=1+h+\frac{h^2}{2}+\frac{h^3}{6}+\cdots,\qquad
+\ln(1+h)=h-\frac{h^2}{2}+\frac{h^3}{3}-\cdots,\qquad
+\sigma(h)=\frac12+\frac h4-\frac{h^3}{48}+\cdots
+\]
+\end{mathbox}
+
+\begin{example}[title={动手算一算：近似有多准}]
+$e^{0.1}$ 的真实值是 $1.105171$；一阶近似 $1+0.1=1.1$（误差 $0.0052$），二阶近似 $1.1+0.005=1.105$（误差 $0.00017$）。\\
+$\ln1.05$ 的真实值是 $0.048790$；一阶近似 $0.05$，二阶近似 $0.05-0.00125=0.04875$。\\
+$\sqrt{4.1}$：$f(x)=\sqrt x$，$f'(4)=\tfrac14$，一阶近似 $2+0.1\times\tfrac14=2.025$，真实值 $2.024846$。
+\end{example}
+
+\paragraph{为什么梯度下降每一步会让损失下降？} 把 $h=-\eta f'(\theta)$ 代入式 \eqref{eq:mp-04-linear}：
+\[
+f\big(\theta-\eta f'(\theta)\big)\approx f(\theta)-\eta\,f'(\theta)^2\le f(\theta).
+\]
+只要步长 $\eta$ 足够小（让一阶近似足够准），损失就下降。步长太大时被忽略的 $h^2$ 项占了上风，就会出现第 1 章说的“跨过谷底来回震荡”。
+
+\paragraph{NLP 联系.} 第 21 章进阶的 GCG 攻击用“一阶近似”快速估计“把某个位置换成另一个词，损失大约变多少”，再对筛出的候选做精确计算；第 24 章进阶说 $\Delta\to0$ 时 $\bar A=e^{\Delta A}\approx I+\Delta A$、$\bar B\approx\Delta B$，就是把 $e^{h}\approx1+h$ 用在矩阵上。本册第 5 章还会用泰勒展开解释“有限差分检验梯度”的误差。
+
+\section{积分：面积与累积}
+
+\subsection{黎曼和}
+
+导数把一个量“拆细”，积分把很多细小的量“加起来”。要算曲线 $y=f(x)$ 在 $[a,b]$ 上与横轴围成的面积，把区间切成 $n$ 段，每段宽 $\Delta x=(b-a)/n$，用矩形去近似，再让 $n\to\infty$：
+\[
+\int_a^bf(x)\,dx=\lim_{n\to\infty}\sum_{i=1}^{n}f(x_i)\,\Delta x .
+\]
+这就是\textbf{定积分}（definite integral）。$\int$ 是拉长的 S（Sum），$dx$ 提醒你“每一份的宽度”。
+
+\begin{example}[title={动手算一算：用矩形估计 $\int_0^1x^2dx$}]
+取 $n=10$。用每段右端点的高度：$\frac1{10}\sum_{i=1}^{10}(i/10)^2=0.385$；用左端点：$0.285$。真实值 $\tfrac13\approx0.333$ 被夹在中间。$n$ 越大，两者越接近。
+\end{example}
+
+除了“面积”，积分还有一个同样重要的读法：\textbf{累积}。若 $v(t)$ 是速度，$\int_0^Tv(t)\,dt$ 是总路程；若 $r(t)$ 是流入水箱的速率，积分是总水量。
+
+\subsection{微积分基本定理}
+
+计算积分不用真的去求极限，因为有一条把导数和积分连起来的定理。若 $F'(x)=f(x)$（称 $F$ 为 $f$ 的\textbf{原函数}，antiderivative），则
+\begin{equation}
+\int_a^bf(x)\,dx=F(b)-F(a).
+\label{eq:mp-04-ftc}
+\end{equation}
+直觉：$F$ 是“累计总量”，它的变化率就是“每时刻的流入量” $f$；把所有流入量加起来，当然等于总量的变化 $F(b)-F(a)$。另一种说法是 $\frac{d}{dx}\int_a^xf(t)\,dt=f(x)$：对累积量求导，得到被累积的东西。
+
+\begin{example}[title={动手算一算：几个积分}]
+(1) $\int_0^1x^2dx=\left[\tfrac{x^3}{3}\right]_0^1=\tfrac13$。\\
+(2) $\int_1^N\frac1x\,dx=\ln N-\ln1=\ln N$；特别地 $\int_1^e\frac{dx}{x}=1$。\\
+(3) $\int_0^\Delta e^{-s}ds=\left[-e^{-s}\right]_0^\Delta=1-e^{-\Delta}$。\\
+(4) $\frac1s\int_{-s/2}^{s/2}e^2\,de=\frac1s\cdot\frac{2(s/2)^3}{3}=\frac{s^2}{12}$。（这里 $e$ 是积分变量“误差”，不是自然常数。）
+\end{example}
+
+\paragraph{NLP 联系.} 例 (4) 是第 24 章进阶的量化误差：若舍入误差在 $[-s/2,s/2]$ 上均匀分布，它的均方误差就是这个平均值 $s^2/12$。例 (2) 用在第 2 章进阶的 Zipf 定律里：因为 $1/x$ 递减，每个矩形的高度 $\frac1r$ 夹在 $\int_r^{r+1}\frac{dx}{x}$ 与 $\int_{r-1}^{r}\frac{dx}{x}$ 之间，加起来得到调和数 $H_N=\sum_{r=1}^N\frac1r$ 的夹逼
+\begin{equation}
+\ln(N+1)\le H_N\le1+\ln N .
+\label{eq:mp-04-harmonic}
+\end{equation}
+例如 $N=10$：$2.398\le H_{10}=2.929\le3.303$。
+
+\section{最简单的微分方程：$dx/dt=ax$}
+
+\subsection{方程与解}
+
+很多东西的变化速度和它自己的大小成正比：存款的利息、放射性衰变、以及“记忆按比例遗忘”。写成
+\begin{equation}
+\frac{dx}{dt}=a\,x(t),\qquad x(0)=x_0 .
+\label{eq:mp-04-ode}
+\end{equation}
+这是一个\textbf{常微分方程}（ordinary differential equation, ODE）：未知的是整个函数 $x(t)$，已知的是它的变化率与它自身的关系。也常写成 $\dot x=ax$（字母上的点表示对时间求导）。
+
+\textbf{解}是 $x(t)=x_0e^{at}$。验证：$\frac{d}{dt}x_0e^{at}=a\,x_0e^{at}$，且 $t=0$ 时等于 $x_0$。
+
+\textbf{为什么只有这一个解？} 设 $x(t)$ 是任意一个解，看 $q(t)=e^{-at}x(t)$。乘积法则加链式法则：
+\[
+q'(t)=-ae^{-at}x(t)+e^{-at}x'(t)=e^{-at}\big(x'(t)-ax(t)\big)=0 .
+\]
+导数处处为零的函数是常数，所以 $q(t)=q(0)=x_0$，即 $x(t)=x_0e^{at}$。这个“乘上 $e^{-at}$”的技巧叫\textbf{积分因子}（integrating factor），第 24 章进阶推导零阶保持时的第一步就是它（矩阵版）。
+
+\begin{keyidea}
+$a<0$：指数衰减，$x$ 每过时间 $\ln2/|a|$ 减半（\textbf{半衰期}）；$a>0$：指数增长；$a=0$：保持不变。离散地看，每走一小步 $\Delta$，状态乘上同一个因子 $e^{a\Delta}$。“每一步乘同一个数”正是 RNN 里梯度连乘（第 8 章）的连续时间版本。
+\end{keyidea}
+
+\subsection{两种离散化}
+
+计算机只能一步一步算。把时间切成步长 $\Delta$ 的小格子，有两种常见做法。
+
+\paragraph{欧拉法.} 用一阶近似 $x(t+\Delta)\approx x(t)+\Delta\cdot x'(t)$，得到 $x_{k+1}=(1+a\Delta)x_k$。它简单，但有误差，步长越小越准。
+
+\paragraph{精确解.} 由解的形式，$x(t+\Delta)=e^{a\Delta}x(t)$ \textbf{精确}成立。注意 $1+a\Delta$ 正是 $e^{a\Delta}$ 的一阶泰勒近似。
+
+\begin{example}[title={动手算一算：衰减与欧拉法}]
+$\frac{dx}{dt}=-0.5x$，$x(0)=4$。精确解 $x(2)=4e^{-1}\approx1.4715$，半衰期 $\ln2/0.5\approx1.386$。用欧拉法、步长 $\Delta=0.5$ 走 4 步：每步乘 $1-0.25=0.75$，$x(2)\approx4\times0.75^4\approx1.2656$，偏小了约 $0.21$。
+\end{example}
+
+\subsection{加上输入：零阶保持}
+
+状态空间模型（SSM）里，状态不只自己衰减，还被输入 $u$ 推动：
+\[
+\frac{dx}{dt}=a\,x+b\,u .
+\]
+若在一步 $\Delta$ 内输入保持常数 $u_k$（\textbf{零阶保持}，zero-order hold, ZOH），用同样的积分因子可以解出一步之后的精确状态（练习~\ref{ex:mp-04-zoh} 让你自己推）：
+\begin{equation}
+x_{k+1}=\bar a\,x_k+\bar b\,u_k,\qquad \bar a=e^{a\Delta},\qquad \bar b=\frac{e^{a\Delta}-1}{a}\,b .
+\label{eq:mp-04-zoh}
+\end{equation}
+当 $a=-1,b=1$ 时，$\bar a=e^{-\Delta}$，$\bar b=1-e^{-\Delta}$，两者相加恰好为 1：新状态是旧状态和新输入的加权平均，和 GRU 的门一模一样。若再令 $\Delta=\mathrm{softplus}(z)$，则 $e^{-\Delta}=\frac{1}{1+e^z}$，$\bar b=1-\frac{1}{1+e^z}=\sigma(z)$，正好是 sigmoid 门。这就是第 24 章进阶里 Mamba “步长即门控”结论的单变量版本。
+
+下面的小程序取 $a=-1,b=1,u=1,x_0=0$、总时长 $0.5$，比较 ZOH 一步的精确值和不同步数的欧拉法：
+\begin{lstlisting}
+import math
+
+# dx/dt = a*x + b*u with constant input u; exact solution vs Euler steps
+a, b, u, x0, T = -1.0, 1.0, 1.0, 0.0, 0.5
+
+def euler(n):
+    x, dt = x0, T / n
+    for _ in range(n):
+        x = x + dt * (a * x + b * u)
+    return x
+
+Abar = math.exp(a * T)                 # zero-order hold, one step of size T
+Bbar = (math.exp(a * T) - 1.0) / a * b
+exact = Abar * x0 + Bbar * u
+print("ZOH one step : %.6f" % exact)
+for n in (1, 10, 100, 1000):
+    x = euler(n)
+    print("Euler n=%4d : %.6f  error %.1e" % (n, x, abs(x - exact)))
+\end{lstlisting}
+输出：
+\begin{lstlisting}[numbers=none]
+ZOH one step : 0.393469
+Euler n=   1 : 0.500000  error 1.1e-01
+Euler n=  10 : 0.401263  error 7.8e-03
+Euler n= 100 : 0.394230  error 7.6e-04
+Euler n=1000 : 0.393545  error 7.6e-05
+\end{lstlisting}
+步数每多 10 倍，欧拉法的误差大约小 10 倍（误差和步长成正比，所以叫“一阶方法”），而 ZOH 一步就精确。第 24 章进阶的代码用同样的方式检查 ZOH 公式。
+
+\begin{summarybox}
+\begin{itemize}
+  \item 导数 $f'(x)=\lim_{h\to0}\frac{f(x+h)-f(x)}{h}$ 是切线斜率、瞬时变化率；尖角处（如 ReLU 在 0）不可导，框架约定一个值。
+  \item 求导表：$(x^n)'=nx^{n-1}$，$(e^x)'=e^x$，$(\ln x)'=1/x$；线性、乘积、商法则；链式法则“变化率相乘”；对数导数 $f'=f(\ln f)'$。
+  \item 激活函数：$\sigma'=\sigma(1-\sigma)\le\frac14$，$\tanh'=1-\tanh^2\le1$，$\mathrm{ReLU}'=\mathbb 1[z>0]$，$\mathrm{softplus}'=\sigma$，$(-\log\sigma(z))'=\sigma(z)-1$。
+  \item 导数符号决定单调性；驻点加二阶导数判断极值；$f''\ge0$ 即凸，凸函数的驻点是全局最小，凹函数的驻点是全局最大。
+  \item 泰勒：$f(x+h)\approx f(x)+f'(x)h$；它解释了梯度下降为什么有效，以及 $e^h\approx1+h$ 这类近似。
+  \item 积分是面积与累积；基本定理 $\int_a^bf=F(b)-F(a)$；积分可以夹逼求和（调和数 $\approx\ln N$）。
+  \item $\dot x=ax$ 的唯一解是 $x_0e^{at}$；精确离散化乘 $e^{a\Delta}$，欧拉法乘 $1+a\Delta$；带输入的 ZOH 给出 $\bar a=e^{a\Delta}$、$\bar b=\frac{e^{a\Delta}-1}{a}b$，与门控相通。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+(a) 用导数的定义求 $f(x)=3x^2-2x+1$ 在 $x=2$ 处的导数，并用求导法则核对。(b) 求 $g(x)=\dfrac{1}{x}$ 的导数（用定义）。
+\end{exercise}
+\begin{solution}
+(a) $\frac{f(2+h)-f(2)}{h}=\frac{3(4+4h+h^2)-2(2+h)+1-9}{h}=\frac{10h+3h^2}{h}=10+3h\to10$。法则：$f'(x)=6x-2$，$f'(2)=10$，一致。\\
+(b) $\frac{1/(x+h)-1/x}{h}=\frac{x-(x+h)}{hx(x+h)}=\frac{-1}{x(x+h)}\to-\frac1{x^2}$，与幂法则 $(x^{-1})'=-x^{-2}$ 一致。
+\end{solution}
+
+\begin{exercise}
+求导：(a) $e^{2x}\,x$；(b) $\ln(x^2+1)$；(c) $\mathrm{softplus}(3x)$；(d) $\sigma(x)^2$。
+\end{exercise}
+\begin{solution}
+(a) $2e^{2x}x+e^{2x}=e^{2x}(2x+1)$。(b) $\frac{2x}{x^2+1}$。(c) 链式法则：$3\sigma(3x)$。(d) $2\sigma(x)\sigma'(x)=2\sigma(x)^2(1-\sigma(x))$。
+\end{solution}
+
+\begin{exercise}
+(a) 证明 $\sigma'(z)=\sigma(z)(1-\sigma(z))$ 和 $1-\sigma(z)=\sigma(-z)$。(b) 算出 $\sigma'(0)$ 和 $\sigma'(2)$。(c) 若一个信号依次经过 10 个 sigmoid（每层只看导数的最大值），最多还剩原来的多少倍？
+\end{exercise}
+\begin{solution}
+(a) 见式 \eqref{eq:mp-04-sigmoid}；$1-\sigma(z)=\frac{e^{-z}}{1+e^{-z}}$，分子分母同乘 $e^z$ 得 $\frac{1}{e^z+1}=\sigma(-z)$。\\
+(b) $\sigma(0)=0.5$，$\sigma'(0)=0.25$；$\sigma(2)\approx0.8808$，$\sigma'(2)\approx0.8808\times0.1192\approx0.1050$。\\
+(c) $0.25^{10}\approx9.54\times10^{-7}$，不到百万分之一：这就是梯度消失。
+\end{solution}
+
+\begin{exercise}
+(a) 证明 $\tanh z=2\sigma(2z)-1$，并由此推出 $\tanh'(z)=1-\tanh^2(z)$。(b) 计算 $\tanh(0.5)$ 和 $\tanh'(0.5)$。
+\end{exercise}
+\begin{solution}
+(a) $2\sigma(2z)-1=\frac{2}{1+e^{-2z}}-1=\frac{1-e^{-2z}}{1+e^{-2z}}$，分子分母同乘 $e^z$ 得 $\frac{e^z-e^{-z}}{e^z+e^{-z}}=\tanh z$。求导：$\tanh'(z)=4\sigma(2z)(1-\sigma(2z))$；由 $\sigma(2z)=\frac{1+\tanh z}{2}$，$1-\sigma(2z)=\frac{1-\tanh z}{2}$，相乘再乘 4 得 $(1+\tanh z)(1-\tanh z)=1-\tanh^2z$。\\
+(b) $\tanh(0.5)\approx0.4621$，$\tanh'(0.5)\approx1-0.2135=0.7864$。
+\end{solution}
+
+\begin{exercise}
+抛硬币 $n$ 次出现 $k$ 次正面（$0<k<n$）。(a) 求对数似然 $\ell(\theta)=k\ln\theta+(n-k)\ln(1-\theta)$ 的最大值点。(b) 用二阶导数说明这是全局最大值。(c) 若 $k=0$ 会怎样？
+\end{exercise}
+\begin{solution}
+(a) $\ell'(\theta)=\frac k\theta-\frac{n-k}{1-\theta}=0\Rightarrow k(1-\theta)=(n-k)\theta\Rightarrow\theta=k/n$。\\
+(b) $\ell''(\theta)=-\frac{k}{\theta^2}-\frac{n-k}{(1-\theta)^2}<0$，$\ell$ 在 $(0,1)$ 上凹，驻点即全局最大。\\
+(c) $\ell(\theta)=n\ln(1-\theta)$ 在 $(0,1)$ 上严格递减，没有内部驻点；“最大值”出现在边界 $\theta\to0$。这就是第 3 章“没见过的事件概率被估成 0”的问题，需要平滑。
+\end{solution}
+
+\begin{exercise}
+(a) 用一阶和二阶泰勒近似估计 $e^{0.1}$ 和 $\ln(1.05)$，并和真实值比较。(b) 用一阶近似说明：梯度下降 $\theta\leftarrow\theta-\eta f'(\theta)$ 在 $f'(\theta)\ne0$ 且 $\eta$ 足够小时会让 $f$ 下降。
+\end{exercise}
+\begin{solution}
+(a) $e^{0.1}$：一阶 $1.1$，二阶 $1.105$，真实 $1.105171$。$\ln1.05$：一阶 $0.05$，二阶 $0.04875$，真实 $0.048790$。\\
+(b) $f(\theta-\eta f'(\theta))=f(\theta)-\eta f'(\theta)^2+O(\eta^2)$。当 $\eta$ 足够小时，负的一阶项 $-\eta f'(\theta)^2$ 压过 $O(\eta^2)$ 项，所以 $f$ 严格下降。
+\end{solution}
+
+\begin{exercise}
+(a) 计算 $\int_1^e\frac{dx}{x}$ 和 $\int_0^2(3x^2+1)\,dx$。(b) 用积分夹逼证明 $\ln(N+1)\le H_N\le1+\ln N$，并对 $N=10$ 验证。
+\end{exercise}
+\begin{solution}
+(a) $\ln e-\ln1=1$；$[x^3+x]_0^2=8+2=10$。\\
+(b) 对 $x\in[r,r+1]$ 有 $\frac1x\le\frac1r$，所以 $\frac1r\ge\int_r^{r+1}\frac{dx}{x}$，对 $r=1..N$ 求和得 $H_N\ge\int_1^{N+1}\frac{dx}x=\ln(N+1)$。对 $r\ge2$，$x\in[r-1,r]$ 有 $\frac1x\ge\frac1r$，所以 $\frac1r\le\int_{r-1}^{r}\frac{dx}x$，求和得 $H_N\le1+\int_1^N\frac{dx}x=1+\ln N$。$N=10$：$\ln11\approx2.398\le H_{10}\approx2.929\le1+\ln10\approx3.303$。
+\end{solution}
+
+\begin{exercise}
+$\frac{dx}{dt}=-0.5x$，$x(0)=4$。(a) 写出解并求 $x(2)$ 和半衰期。(b) 用欧拉法、步长 $0.5$ 走到 $t=2$，误差多大？(c) 若离散化后每步乘 $\bar a=0.9$，至少要多少步才能让状态小于原来的 $1\%$？
+\end{exercise}
+\begin{solution}
+(a) $x(t)=4e^{-0.5t}$，$x(2)=4e^{-1}\approx1.4715$；半衰期 $\ln2/0.5\approx1.386$。\\
+(b) 每步乘 $1+(-0.5)(0.5)=0.75$，四步后 $4\times0.75^4\approx1.2656$，误差约 $0.206$。\\
+(c) 需要 $0.9^j<0.01$，即 $j>\ln0.01/\ln0.9\approx43.7$，至少 44 步（$0.9^{43}\approx0.0108$，$0.9^{44}\approx0.0097$）。这和第 24 章进阶的练习相同。
+\end{solution}
+
+\begin{exercise}[label={ex:mp-04-zoh}]
+（达到第 24 章进阶的水平）考虑 $\frac{dx}{dt}=ax+bu$，$a\ne0$，在 $[t_k,t_k+\Delta]$ 上输入恒为 $u_k$。(a) 用积分因子 $e^{-at}$ 推出式 \eqref{eq:mp-04-zoh}。(b) 取 $a=-1,b=1,\Delta=0.5$，求 $\bar a,\bar b$。(c) 证明 $\Delta=\mathrm{softplus}(z)$ 时 $\bar b=\sigma(z)$，并在 $z=0.7$ 时验证。(d) $\Delta\to0$ 时 $\bar a,\bar b$ 的一阶近似是什么？
+\end{exercise}
+\begin{solution}
+(a) $\frac{d}{dt}\big(e^{-at}x\big)=e^{-at}(x'-ax)=e^{-at}bu_k$。从 $t_k$ 积到 $t_k+\Delta$：$e^{-a(t_k+\Delta)}x_{k+1}-e^{-at_k}x_k=bu_k\int_{t_k}^{t_k+\Delta}e^{-at}dt=bu_k\,e^{-at_k}\frac{1-e^{-a\Delta}}{a}$。两边乘 $e^{a(t_k+\Delta)}$：$x_{k+1}=e^{a\Delta}x_k+\frac{e^{a\Delta}-1}{a}bu_k$。\\
+(b) $\bar a=e^{-0.5}\approx0.6065$，$\bar b=1-e^{-0.5}\approx0.3935$。\\
+(c) $\bar b=1-e^{-\Delta}$，而 $e^{-\mathrm{softplus}(z)}=\frac{1}{1+e^z}$，所以 $\bar b=\frac{e^z}{1+e^z}=\sigma(z)$。$z=0.7$：$\mathrm{softplus}(0.7)\approx1.1033$，$1-e^{-1.1033}\approx0.6682=\sigma(0.7)$。\\
+(d) $e^{a\Delta}\approx1+a\Delta$，所以 $\bar a\approx1+a\Delta$，$\bar b\approx\frac{a\Delta}{a}b=\Delta b$。这正是第 24 章进阶里 $\bar A\approx I+\Delta A$、$\bar B\approx\Delta B$ 的单变量版本。
+\end{solution}
+
+\begin{exercise}
+（规模定律的单变量版本，对应第 17 章进阶）设 $f(N)=400N^{-1/2}+N^{1/2}$，$N>0$。(a) 求最小值点和最小值。(b) 用二阶导数说明它是最小值。(c) 验证在最优点两项的“边际收益”相等：$\alpha\cdot400N^{-\alpha}=\beta\cdot N^{\beta}$，其中 $\alpha=\beta=\tfrac12$。
+\end{exercise}
+\begin{solution}
+(a) $f'(N)=-200N^{-3/2}+\tfrac12N^{-1/2}=0\Rightarrow\tfrac12N=200\Rightarrow N=400$，$f(400)=400/20+20=40$。\\
+(b) $f''(N)=300N^{-5/2}-\tfrac14N^{-3/2}$；在 $N=400$：$300/3.2\times10^{6}-\tfrac14/8000=9.375\times10^{-5}-3.125\times10^{-5}=6.25\times10^{-5}>0$，是局部最小；又因为 $f'(N)<0$（$N<400$）、$f'(N)>0$（$N>400$），它是全局最小。\\
+(c) $\tfrac12\times400\times400^{-1/2}=10$，$\tfrac12\times400^{1/2}=10$，相等。
+\end{solution}

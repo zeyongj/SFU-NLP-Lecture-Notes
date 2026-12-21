@@ -1,0 +1,572 @@
+\chapter{Optimization}
+\label{mp:06}
+
+\begin{intuition}
+Training a language model comes down to one thing: adjust billions of parameters so that the average loss of ``predict the next word'' is as small as possible. That is an \textbf{optimization} problem. Almost every line of a modern large-model training recipe is material from this chapter: ``optimizer AdamW, peak learning rate $3\times10^{-4}$, linear warmup for the first 2000 steps, cosine decay afterwards, gradients clipped by global norm to 1.0, weight decay 0.1''.
+
+Optimization does not only appear in ``training''. Chapter 3 says that ``counting is maximum likelihood'': in a bigram model $P(\text{cat}\mid\text{the})$ equals $c(\text{the cat})/c(\text{the})$. Why exactly this ratio? Because it is the solution of a \textbf{constrained optimization problem}: make the likelihood of the training corpus as large as possible, subject to the probabilities summing to 1. DPO in Chapter 15 and the ``about 20 tokens per parameter'' conclusion of Chapter 17 are answers to the same kind of problem. This chapter starts from the high-school ``vertex of a parabola'' and works its way up to these results step by step.
+\end{intuition}
+
+\paragraph{Where the notes use this} The table lists the places in the main book that use this chapter (each one checked against the text).
+
+\begin{center}
+\small
+\begin{tabular}{p{0.3\textwidth}p{0.62\textwidth}}
+\toprule
+This chapter & Where in the main book \\
+\midrule
+Gradient descent, learning rate & Chapters 1, 5; Chapter 5, Advanced (one gradient step by hand, full-batch training on XOR); Chapter 15, Advanced (direction of the gradient of the DPO loss); Chapter 22, Advanced (gradient of the contrastive loss) \\
+Stochastic gradient descent, minibatches, unbiased estimates & Chapters 5, 8; Chapter 1, Advanced (minibatch gradient $G=(P-Y)/B$); Chapter 4, Advanced (cost of SGD); Chapter 6, Advanced (stochastic gradients for SGNS); Chapter 16, Advanced (unbiased policy-gradient estimates, ``like multiplying the learning rate by $1-1/G$'') \\
+Momentum, Adam, AdamW & Chapters 9, 14; Chapter 13, Advanced (Adam's update is about $\eta$ per step, LoRA's $\alpha/r$; memory for Adam's two moments); Chapter 17, Advanced (about $16N$ bytes); code in Chapters 6, 8, 11, 13, 15, 20, 22, 23, Advanced \\
+Learning-rate warmup and schedules & Chapters 10, 14; Chapter 10, Advanced (warmup and inverse-square-root decay of the original Transformer); Chapter 14, Advanced (post-norm needs warmup); Chapter 17, Advanced (the cosine schedule must match the training length) \\
+Gradient clipping (global norm) & Chapter 8; Chapter 8, Advanced (the global-norm clipping formula, exercise on global versus elementwise clipping) \\
+Convex and non-convex, local and global minima & Chapter 5; Chapter 1, Advanced (LSE is convex, Jensen's inequality); Chapters 3, 4, Advanced (the log-likelihood is concave, so a stationary point is the global maximum); Chapter 5, Advanced (positive semidefinite Hessian, no minimizer on separable data); Chapter 21, Advanced (discrete optimization and coordinate descent); Chapter 23, Advanced \\
+Lagrange multipliers, KKT & Chapter 3; Chapters 3, 4, 7, Advanced (maximum likelihood for n-grams, Naive Bayes, HMMs); Chapter 15, Advanced (closed-form solution of the KL-constrained objective); Chapter 17, Advanced (compute-optimal $N,D$) \\
+Regularization (L1/L2, weight decay) & Chapters 5, 9; Chapter 5, Advanced (L2 makes the problem strictly convex, Gaussian prior); Chapter 3, Advanced exercise (Dirichlet prior); Chapter 15 (KL penalty) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{What an optimization problem is}
+
+An optimization problem has three ingredients:
+\begin{itemize}
+  \item \textbf{Variables}: the things we can adjust, such as a number $x$, or all the parameters of a model $\bm\theta\in\R^n$ (a vector of $n$ real numbers);
+  \item \textbf{Objective}: the number we want to make small (or large); in training it is called the \textbf{loss}, written $L(\bm\theta)$;
+  \item \textbf{Constraints}: conditions the variables must satisfy, such as ``probabilities are non-negative and sum to 1''. A problem without constraints is called \textbf{unconstrained}.
+\end{itemize}
+We write
+\[
+\bm\theta^\star=\argmin_{\bm\theta}L(\bm\theta),
+\]
+meaning ``the $\bm\theta$ that makes $L$ smallest'' ($\argmin$ returns the location, $\min$ returns the minimum value itself). Maximizing and minimizing are the same thing: $\max f=-\min(-f)$, so ``maximize the log-likelihood'' is ``minimize the negative log-likelihood'', which is minimizing the cross-entropy.
+
+\begin{example}[title={Work it out: the high-school parabola}]
+$f(x)=x^2-6x+10$. Completing the square gives $f(x)=(x-3)^2+1$, so $x^\star=3$ and the minimum is $f(3)=1$. Derivatives give the same: $f'(x)=2x-6=0\Rightarrow x=3$; and $f''(x)=2>0$, so the curve bends upward and this is a minimum.
+\end{example}
+
+Some vocabulary:
+\begin{itemize}
+  \item \textbf{Stationary point}: a point where the derivative (the gradient, with several variables) is zero.
+  \item \textbf{Local minimum}: lowest within some small neighbourhood; \textbf{global minimum}: lowest over the whole domain.
+  \item In one variable, $f''>0$ at a stationary point means a local minimum, $f''<0$ a local maximum, and $f''=0$ needs a closer look. With several variables, replace $f''$ by the \textbf{Hessian matrix} (all second partial derivatives arranged in a matrix) and ``$>0$'' by ``positive definite''.
+\end{itemize}
+For a parabola we can solve for the minimum directly, but for the loss of a neural network there is no formula from ``set the derivative to zero''; we can only walk downhill step by step. That is gradient descent, the subject of the next sections.
+
+\section{Loss surfaces: finding the bottom of a valley}
+
+With only two parameters $(w_1,w_2)$ we can draw $L(w_1,w_2)$ as a landscape whose height is the loss. This is the \textbf{loss surface}. Looking straight down and joining the points of equal height gives \textbf{contour lines}.
+
+The \textbf{gradient} $\nabla L=(\partial L/\partial w_1,\ \partial L/\partial w_2)$ is a vector with two key properties (proved in Chapter 5 of this booklet):
+\begin{enumerate}
+  \item it points in the direction of \textbf{steepest ascent}, so $-\nabla L$ points in the direction of steepest descent;
+  \item it is perpendicular to the contour line through that point.
+\end{enumerate}
+
+Landscapes come in a few typical shapes:
+\begin{itemize}
+  \item \textbf{A bowl}: $L=w_1^2+w_2^2$. The contours are concentric circles, and every downhill path leads to the bottom.
+  \item \textbf{A long narrow valley}: $L=\tfrac12(w_1^2+10w_2^2)$. The contours are flat ellipses. The gradient points mostly along the steep $w_2$ direction rather than toward the bottom, so gradient descent zig-zags between the two walls of the valley. Section 3 computes how slow this is.
+  \item \textbf{A saddle}: $L=w_1^2-w_2^2$. The gradient is zero at the origin, but along $w_1$ it is a valley floor and along $w_2$ a hilltop, so it is a \textbf{saddle point}, not a minimum. With many parameters, most stationary points are saddle points rather than bad local minima.
+\end{itemize}
+
+\section{Gradient descent and the step size}
+
+\subsection{The update rule}
+
+\textbf{Gradient descent} starts from an initial point $\bm\theta_0$ and repeats
+\begin{equation}
+\bm\theta_{t+1}=\bm\theta_t-\eta\,\nabla L(\bm\theta_t),
+\label{eq:mp-06-gd}
+\end{equation}
+where $\eta>0$ is the \textbf{learning rate}, i.e.\ the step size. Why does this reduce the loss? Near $\bm\theta$, use the first-order Taylor expansion (the tangent-plane approximation):
+\[
+L(\bm\theta-\eta\bm g)\approx L(\bm\theta)-\eta\,\bm g\cdot\bm g=L(\bm\theta)-\eta\|\bm g\|^2,\qquad \bm g=\nabla L(\bm\theta).
+\]
+As long as $\bm g\ne\bm 0$ and $\eta$ is small enough, the loss strictly decreases. How small is ``small enough''? That depends on how curved the surface is.
+
+\subsection{A one-dimensional quadratic: when it converges and when it diverges}
+
+Take the simplest bowl, $f(x)=\tfrac a2x^2$ ($a>0$), with minimum $x^\star=0$, $f'(x)=ax$, and $f''(x)=a$ measuring the curvature. Substituting into \eqref{eq:mp-06-gd}:
+\[
+x_{t+1}=x_t-\eta ax_t=(1-\eta a)\,x_t
+\quad\Longrightarrow\quad
+x_t=(1-\eta a)^t\,x_0 .
+\]
+Every step multiplies by the same factor $q=1-\eta a$. We have $x_t\to0$ if and only if $|q|<1$, that is,
+\begin{equation}
+0<\eta<\frac{2}{a}.
+\label{eq:mp-06-stable}
+\end{equation}
+In more detail:
+\begin{itemize}
+  \item $0<\eta<1/a$: $0<q<1$, a monotone approach to 0;
+  \item $\eta=1/a$: $q=0$, done in one step (this is exactly Newton's step size, $\eta=1/f''$);
+  \item $1/a<\eta<2/a$: $-1<q<0$, each step overshoots to the other side of the valley, but the swings shrink;
+  \item $\eta=2/a$: $q=-1$, bouncing between $\pm x_0$ forever;
+  \item $\eta>2/a$: $|q|>1$, the swings grow and the iteration \textbf{diverges}.
+\end{itemize}
+
+\begin{example}[title={Work it out: $f(x)=2x^2$, $x_0=1$}]
+Here $a=4$, and the stability condition is $\eta<0.5$. The small program below runs 10 steps for each of five learning rates:
+\begin{lstlisting}
+import numpy as np
+a, x0 = 4.0, 1.0                      # f(x) = (a/2) x^2 = 2 x^2, f'(x) = a x
+for eta in [0.1, 0.25, 0.4, 0.5, 0.6]:
+    x = x0
+    for t in range(10):
+        x = x - eta * a * x           # one gradient-descent step
+    print(f"eta={eta:<5} factor={1-eta*a:+.2f}  x_10={x:+.6f}")
+\end{lstlisting}
+Actual output:
+\begin{lstlisting}
+eta=0.1   factor=+0.60  x_10=+0.006047
+eta=0.25  factor=+0.00  x_10=+0.000000
+eta=0.4   factor=-0.60  x_10=+0.006047
+eta=0.5   factor=-1.00  x_10=+1.000000
+eta=0.6   factor=-1.40  x_10=+28.925465
+\end{lstlisting}
+For $\eta=0.1$ and $\eta=0.4$ the factors are $0.6$ and $-0.6$, and after 10 steps both give $0.6^{10}\approx0.006$; for $\eta=0.6$ we get $1.4^{10}\approx28.9$, which has blown up. A learning rate only 20\% above the critical value makes all the difference.
+\end{example}
+
+\subsection{Several dimensions: the steepest direction sets the limit, the flattest sets the speed}
+
+Take $f(x,y)=\tfrac12(a_1x^2+a_2y^2)$ with $0<a_1<a_2$. The two coordinates do not interact: $x_{t+1}=(1-\eta a_1)x_t$ and $y_{t+1}=(1-\eta a_2)y_t$. For both to converge we need $\eta<2/a_2$ (the steepest direction decides), while the $x$ direction only shrinks by a factor $|1-\eta a_1|$ per step, so progress along the gentle direction is slow. The ratio
+\[
+\kappa=\frac{a_2}{a_1}
+\]
+is called the \textbf{condition number}. One can show that the best fixed learning rate is $\eta=2/(a_1+a_2)$, at which both directions shrink by a factor of absolute value $(\kappa-1)/(\kappa+1)$. For example, with $a_1=1,a_2=10$: $\eta$ must be below $0.2$, and the best $\eta=2/11$ gives a contraction of $9/11\approx0.818$ per step. The larger $\kappa$, the closer this is to 1 and the slower the progress. This is the quantitative version of ``a long narrow valley is hard to walk down''.
+
+A general quadratic $f=\tfrac12\bm\theta^\top H\bm\theta$ (with $H$ symmetric positive definite) becomes the form above once we switch to the coordinate system of the eigenvectors of $H$, with the $a_i$ replaced by the eigenvalues of $H$ (see Chapter 3 of this booklet). So in general: $\eta<2/\lambda_{\max}(H)$, and the speed is governed by $\kappa=\lambda_{\max}/\lambda_{\min}$. For a non-quadratic loss, a quadratic approximation with the Hessian near the minimum makes the same reasoning hold approximately.
+
+\section{Stochastic gradient descent and minibatches}
+
+\subsection{Why not use all the data}
+
+The training loss is the average of the per-example losses:
+\[
+L(\bm\theta)=\frac1N\sum_{i=1}^{N}\ell_i(\bm\theta),\qquad \nabla L=\frac1N\sum_{i=1}^{N}\nabla\ell_i .
+\]
+For a language model $N$ is trillions of tokens, and one exact gradient would require a pass over all the data, which is far too expensive. \textbf{Stochastic gradient descent} (SGD) samples only $B$ examples at each step, forming a \textbf{minibatch} $\mathcal B$, and uses
+\begin{equation}
+\hat{\bm g}=\frac1B\sum_{i\in\mathcal B}\nabla\ell_i(\bm\theta)
+\label{eq:mp-06-sgd}
+\end{equation}
+in place of the true gradient. $B$ is the batch size. One pass over all the data is called an \textbf{epoch}.
+
+\subsection{Unbiasedness}
+
+\begin{keyidea}[title={The minibatch gradient is an unbiased estimate of the true gradient}]
+If each position of the minibatch is drawn uniformly at random from $\{1,\dots,N\}$, then $\mathbb E[\hat{\bm g}]=\nabla L$.
+\end{keyidea}
+\textbf{Proof}: let $I_k$ be the index drawn at position $k$, with $P(I_k=i)=1/N$. By linearity of expectation,
+\[
+\mathbb E[\hat{\bm g}]=\frac1B\sum_{k=1}^{B}\mathbb E\big[\nabla\ell_{I_k}\big]
+=\frac1B\sum_{k=1}^{B}\sum_{i=1}^{N}\frac1N\nabla\ell_i
+=\frac1B\cdot B\cdot\nabla L=\nabla L.\qquad\square
+\]
+(It also holds for sampling without replacement; see exercise 2 of this chapter.) ``Unbiased'' means that a single estimate is noisy but has no systematic tilt: on average it points in the right direction.
+
+The \textbf{variance} decreases with $B$. With sampling with replacement the $B$ draws are independent, so the variance of each component of $\hat{\bm g}$ is $1/B$ times the single-example variance; the standard deviation only shrinks like $1/\sqrt B$, so making the batch 4 times larger only halves the noise.
+
+\begin{example}[title={Work it out: minibatch gradients with four examples}]
+One parameter $\theta$, $\ell_i(\theta)=\tfrac12(\theta-c_i)^2$, $c=(1,2,3,6)$. At $\theta=0$, $\nabla\ell_i=\theta-c_i=-c_i$, i.e.\ $(-1,-2,-3,-6)$, and the true gradient is the mean, $-3$.
+
+$B=1$: $\hat g$ takes each of the four values with equal probability, with mean $-3$ (unbiased) and variance $\frac{1+4+9+36}{4}-9=3.5$. $B=2$ (with replacement): the mean is still $-3$ and the variance is $3.5/2=1.75$.
+\end{example}
+
+\paragraph{NLP connection} Chapter 1, Advanced writes $G=(P-Y)/B$ for a minibatch: the division by $B$ is exactly the average in \eqref{eq:mp-06-sgd}. Chapter 16, Advanced spends a lot of space on whether policy-gradient estimates are \textbf{unbiased} and how large their variance is: the same two questions. There, after GRPO uses the group mean as a baseline, the expectation of the estimate becomes $(1-\frac1G)\nabla J$, same direction, ``like multiplying the learning rate by $1-1/G$''; dividing further by the group standard deviation makes it no longer unbiased.
+
+The noise has another consequence: with a fixed step size SGD does not settle at the minimum but keeps jittering in a region around it whose size depends on $\eta$. To truly converge the learning rate has to shrink over time (the classical conditions are $\sum_t\eta_t=\infty$ and $\sum_t\eta_t^2<\infty$, for example $\eta_t\propto1/t$). This is one reason for the learning-rate decay of Section 6.
+
+\section{Momentum, Adam and AdamW}
+
+\subsection{Momentum}
+
+\textbf{Momentum} makes the parameters behave like a ball with inertia:
+\begin{equation}
+\bm v_{t}=\mu\,\bm v_{t-1}+\bm g_t,\qquad \bm\theta_{t+1}=\bm\theta_t-\eta\,\bm v_t,
+\label{eq:mp-06-momentum}
+\end{equation}
+where $\bm v$ is the ``velocity'' and $\mu\in[0,1)$ is usually $0.9$. Unrolling gives $\bm v_t=\bm g_t+\mu\bm g_{t-1}+\mu^2\bm g_{t-2}+\cdots$: a weighted sum of recent gradients, with older ones weighted less. Two effects:
+\begin{itemize}
+  \item Components that keep the same sign add up. If the gradient is a constant $g$, then $v_t=g(1+\mu+\cdots+\mu^{t-1})\to g/(1-\mu)$. With $\mu=0.9$ (and $g=1$), $v$ goes $1,\ 1.9,\ 2.71,\dots\to10$, so along a gentle direction the effective step is 10 times larger.
+  \item Components that keep flipping sign (the zig-zag in a narrow valley) cancel out.
+\end{itemize}
+
+\subsection{Adam}
+
+The gradients of different parameters can differ by orders of magnitude (word vectors of frequent versus rare words are an example). \textbf{Adam} gives each parameter its own step size. For each component (squares, divisions and square roots below are all elementwise):
+\begin{align}
+\bm m_t&=\beta_1\bm m_{t-1}+(1-\beta_1)\,\bm g_t, &
+\bm v_t&=\beta_2\bm v_{t-1}+(1-\beta_2)\,\bm g_t^2,\notag\\
+\hat{\bm m}_t&=\frac{\bm m_t}{1-\beta_1^t}, &
+\hat{\bm v}_t&=\frac{\bm v_t}{1-\beta_2^t},\notag\\
+\bm\theta_{t+1}&=\bm\theta_t-\eta\,\frac{\hat{\bm m}_t}{\sqrt{\hat{\bm v}_t}+\epsilon}. &&
+\label{eq:mp-06-adam}
+\end{align}
+Initial values are $\bm m_0=\bm v_0=\bm 0$; common settings are $\beta_1=0.9$, $\beta_2=0.999$ (large models often use $0.95$) and $\epsilon=10^{-8}$. Term by term:
+\begin{itemize}
+  \item $\bm m$ is an \textbf{exponential moving average} of the gradient, the first moment; it plays the role of momentum;
+  \item $\bm v$ is a moving average of the squared gradient (the second moment), and $\sqrt{\bm v}$ measures how large this parameter's gradient ``usually'' is;
+  \item \textbf{Bias correction}: because the averages start at 0, the early $\bm m_t$ are too small. If the gradient is always $g$, then $m_t=(1-\beta_1^t)g$, and dividing by $1-\beta_1^t$ gives exactly $g$. The same goes for $\bm v$.
+\end{itemize}
+
+\begin{example}[title={Work it out: Adam's first step and scale invariance}]
+First step: $m_1=0.1g_1$, $v_1=0.001g_1^2$; after correction $\hat m_1=g_1$, $\hat v_1=g_1^2$, so (ignoring $\epsilon$) the update is $-\eta\,g_1/|g_1|=-\eta\,\mathrm{sign}(g_1)$. Whether the gradient is $0.02$ or $-50$ makes no difference: on the first step every parameter moves by exactly $\eta$. More generally, if all gradients are multiplied by the same constant $c>0$, $\hat m$ is multiplied by $c$ and so is $\sqrt{\hat v}$, and the update is unchanged (ignoring $\epsilon$).
+
+If a parameter's gradient flips sign on the second step, say $g_1=-50,g_2=+50$: $m_2=0.9\times(-5)+0.1\times50=0.5$, $\hat m_2=0.5/(1-0.81)\approx2.632$; $v_2=0.999\times2.5+0.001\times2500=4.9975$, $\hat v_2=4.9975/(1-0.999^2)=2500$. The update is only $\eta\times2.632/50\approx0.053\eta$: a parameter whose direction wobbles is braked automatically.
+\end{example}
+
+\paragraph{NLP connection} When Chapter 13, Advanced explains why LoRA multiplies by $\alpha/r$, it uses exactly ``Adam moves each parameter by about $\eta$ per step, independent of the gradient's size''. In the memory ledgers of Chapters 13 and 17, Advanced, ``Adam's two moments'' are the $\bm m$ and $\bm v$ stored here once per parameter (4 bytes each in fp32).
+
+\subsection{Weight decay and AdamW}
+
+Adding an L2 penalty $\tfrac\lambda2\|\bm\theta\|^2$ to the loss (Section 11) adds a term $\lambda\bm\theta$ to the gradient. For plain SGD:
+\[
+\bm\theta\leftarrow\bm\theta-\eta(\bm g+\lambda\bm\theta)=(1-\eta\lambda)\,\bm\theta-\eta\bm g,
+\]
+which shrinks the parameters a little at every step; hence the name \textbf{weight decay}. Under SGD the two are exactly equivalent. But in Adam, if $\lambda\bm\theta$ is added to $\bm g$, it gets divided by $\sqrt{\hat{\bm v}}$ together with the gradient, so parameters with large gradients are decayed less. \textbf{AdamW} \textbf{decouples} the decay from the gradient and applies it directly to the parameters:
+\begin{equation}
+\bm\theta_{t+1}=\bm\theta_t-\eta\Big(\frac{\hat{\bm m}_t}{\sqrt{\hat{\bm v}_t}+\epsilon}+\lambda\,\bm\theta_t\Big).
+\label{eq:mp-06-adamw}
+\end{equation}
+This is what Chapter 9 means by ``under SGD it is equivalent to L2 regularization, but under Adam it is not'', and Chapter 14 by ``AdamW separates weight decay from the gradient update''.
+
+\section{Learning-rate warmup and schedules}
+
+The learning rate need not be constant. A learning rate $\eta_t$ that changes with the step $t$ is called a \textbf{learning-rate schedule}.
+
+\textbf{Why decay late in training}: as Section 4 said, SGD with a fixed step jitters around the minimum, and the jitter grows with $\eta$. Lowering $\eta$ late in training lets the ball ``calm down'' and settle at the bottom of the valley.
+
+\textbf{Why warm up early}: at the start of training the parameters are random, and the gradients are often large and unstable in direction; Adam's $\hat{\bm v}$ is based on only a few steps of samples and is a rough estimate. A large step at this point can easily throw the parameters out of a sensible region. So we start with a tiny $\eta$ and increase it linearly to its peak over the first $T_w$ steps: $\eta_t=\eta_{\max}\,t/T_w$.
+
+Two common schedules:
+\begin{itemize}
+  \item \textbf{The original Transformer} (Chapter 10, Advanced):
+  \[
+  \eta_t=d_{\text{model}}^{-1/2}\cdot\min\big(t^{-1/2},\ t\,T_w^{-3/2}\big).
+  \]
+  For $t\le T_w$ the second term is smaller and the rate rises linearly; afterwards the first term is smaller and the rate decays like $1/\sqrt t$; the two are equal at $t=T_w$. The paper uses $d_{\text{model}}=512$ and $T_w=4000$, giving a peak of about $512^{-1/2}\times4000^{-1/2}\approx6.99\times10^{-4}$.
+  \item \textbf{Linear warmup plus cosine decay} (cosine schedule), over a total of $T$ steps:
+  \begin{equation}
+  \eta_t=\eta_{\min}+\tfrac12(\eta_{\max}-\eta_{\min})\Big(1+\cos\frac{\pi(t-T_w)}{T-T_w}\Big),\qquad T_w\le t\le T.
+  \label{eq:mp-06-cosine}
+  \end{equation}
+  At $t=T_w$ the cosine is 1 and $\eta=\eta_{\max}$; at $t=T$ the cosine is $-1$ and $\eta=\eta_{\min}$; exactly halfway the rate is the average of the two.
+\end{itemize}
+
+\begin{center}
+\begin{tikzpicture}[x=0.9cm,y=2.4cm]
+  \draw[->] (0,0) -- (10.6,0) node[right] {$t$};
+  \draw[->] (0,0) -- (0,1.2) node[above] {$\eta_t$};
+  \draw[thick,blue] (0,0) -- (1,1);
+  \draw[thick,blue,domain=1:10,samples=60] plot (\x,{0.1+0.45*(1+cos(180*(\x-1)/9))});
+  \draw[dashed] (1,0) node[below] {$T_w$} -- (1,1);
+  \draw[dashed] (0,1) node[left] {$\eta_{\max}$} -- (1,1);
+  \draw[dashed] (0,0.1) node[left] {$\eta_{\min}$} -- (10,0.1);
+  \node[below] at (10,0) {$T$};
+  \node[above,font=\small] at (5.5,0.62) {cosine decay};
+  \node[above left,font=\small] at (0.9,0.5) {warmup};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}[title={Work it out: a cosine schedule}]
+$\eta_{\max}=3\times10^{-4}$, $\eta_{\min}=3\times10^{-5}$, $T_w=2000$, $T=100000$. Step 500 is still in warmup: $\eta=3\times10^{-4}\times500/2000=7.5\times10^{-5}$. Step 51000 is exactly the middle of the decay phase ($51000-2000=49000$, half of $98000$), where the cosine is 0: $\eta=(3\times10^{-4}+3\times10^{-5})/2=1.65\times10^{-4}$.
+\end{example}
+
+\paragraph{NLP connection} Chapter 17, Advanced points out that the experiments of Kaplan et al.\ did not match the length of the cosine schedule to the length of each training run. A schedule designed for a long run still has a high learning rate when it is stopped midway for evaluation; the model has not ``calmed down'' and its loss is too high, so the shorter runs were underestimated. Chinchilla corrected this, and the conclusion changed with it.
+
+\section{Gradient clipping}
+
+Occasionally the gradient at some step becomes enormous (the exploding gradients of Chapter 8, or the ``cliffs'' in the loss surface mentioned in Chapter 8, Advanced). One step of \eqref{eq:mp-06-gd} then throws the parameters far away. \textbf{Clipping by global norm} concatenates the gradients of \textbf{all} parameters into one long vector $\bm g$ and sets
+\begin{equation}
+\bm g\leftarrow\bm g\cdot\min\Big(1,\ \frac{c}{\|\bm g\|_2}\Big),
+\label{eq:mp-06-clip}
+\end{equation}
+where $c$ is the threshold (the clipping formula of Chapter 8, Advanced calls it $\theta$; we write $c$ here to avoid confusion with the parameters $\bm\theta$). If the norm is at most $c$ nothing happens; otherwise the length is cut to $c$ and the \textbf{direction is unchanged}. Since $-\bm g\cdot(s\bm g)=-s\|\bm g\|^2<0$ for $s>0$, the shortened vector is still a descent direction.
+
+\begin{example}[title={Work it out: global clipping versus elementwise truncation}]
+The gradients of two layers are $(3,4)$ and $(12,0)$; concatenated, $\bm g=(3,4,12,0)$ and $\|\bm g\|=\sqrt{9+16+144}=13$. With threshold $c=1.3$ the scale factor is $0.1$ and the clipped gradient is $(0.3,0.4,1.2,0)$, in exactly the same direction as before.
+
+If instead each component is truncated to $[-1,1]$, we get $(1,1,1,0)$. The cosine of its angle with the original gradient is $\frac{3+4+12}{13\sqrt3}\approx0.844$: the direction has changed, the large component has been flattened and the small ones relatively magnified. This is precisely the question discussed in an exercise of Chapter 8, Advanced.
+\end{example}
+Note that the ``clipping'' in PPO (Chapter 16) is something else: it clips the probability ratio $\rho$ in the objective, not the gradient.
+
+\section{Convex and non-convex}
+
+\subsection{Definitions}
+
+\textbf{Convex set}: for any two points of the set, the line segment between them stays inside the set. Examples: a disc, a square, the probability simplex $\{\bm p:p_i\ge0,\sum_ip_i=1\}$.
+
+\textbf{Convex function}: defined on a convex set, such that for any $\bm x,\bm y$ and $\lambda\in[0,1]$,
+\begin{equation}
+f\big(\lambda\bm x+(1-\lambda)\bm y\big)\le\lambda f(\bm x)+(1-\lambda)f(\bm y).
+\label{eq:mp-06-convex}
+\end{equation}
+Geometrically: the \textbf{chord} joining any two points of the graph lies above the graph (or on it). If $-f$ is convex, $f$ is called \textbf{concave}.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+  \draw[->] (-2.4,0) -- (2.6,0);
+  \draw[->] (0,-0.3) -- (0,3.3);
+  \draw[thick,domain=-2.2:2.2,samples=50] plot (\x,{0.25+0.55*\x*\x});
+  \fill (-1.6,1.658) circle (1.5pt) node[left] {$f(x)$};
+  \fill (1.8,2.032) circle (1.5pt) node[right] {$f(y)$};
+  \draw[red,thick] (-1.6,1.658) -- (1.8,2.032);
+  \node[red,font=\small,fill=white,inner sep=1pt] at (0.1,3.0) {chord above the graph};
+\end{tikzpicture}
+\end{center}
+
+\textbf{Tests} (for twice-differentiable functions): a function of one variable is convex if and only if $f''(x)\ge0$ everywhere; a function of several variables if and only if the Hessian is \textbf{positive semidefinite} everywhere ($\bm v^\top H\bm v\ge0$ for every $\bm v$). Common convex functions: $x^2$, $|x|$, $e^x$, $-\log x$ ($x>0$), the logistic loss $\log(1+e^{-z})$, and log-sum-exp (Chapter 1, Advanced). A sum of convex functions with non-negative coefficients is convex; a convex function composed with a linear map (such as $f(W\bm x)$ as a function of $W$) is convex. This is exactly how Chapter 5, Advanced proves that the logistic-regression loss is convex: the Hessian $\frac1N\sum_n\sigma_n(1-\sigma_n)\bm x_n\bm x_n^\top$ is positive semidefinite.
+
+\subsection{Why convexity guarantees a global minimum}
+
+\begin{keyidea}[title={For a convex function, a local minimum is a global minimum}]
+Let $f$ be convex on a convex set and let $\bm x$ be a local minimum. Then $\bm x$ is a global minimum. If $f$ is differentiable, $\nabla f(\bm x)=\bm 0$ is already enough for $\bm x$ to be a global minimum.
+\end{keyidea}
+\textbf{Proof}: suppose some $\bm y$ has $f(\bm y)<f(\bm x)$. For $\lambda\in(0,1]$, by \eqref{eq:mp-06-convex},
+\[
+f\big(\bm x+\lambda(\bm y-\bm x)\big)\le(1-\lambda)f(\bm x)+\lambda f(\bm y)<f(\bm x).
+\]
+For small $\lambda$ these points are arbitrarily close to $\bm x$, yet all lower than $\bm x$, contradicting ``local minimum''. For the second statement: a differentiable convex function lies above its tangent line (tangent plane), $f(\bm y)\ge f(\bm x)+\nabla f(\bm x)\cdot(\bm y-\bm x)$; when the gradient is zero the right-hand side is $f(\bm x)$. $\square$
+
+If inequality \eqref{eq:mp-06-convex} is strict for $\bm x\ne\bm y$ and $0<\lambda<1$ (\textbf{strictly convex}), there is at most one minimizer. For maximizing a concave function everything is symmetric: when Chapters 3, 4 and 7, Advanced say ``the log-likelihood is concave and the constraints are linear, so the stationary point is the global maximum'', this is the fact they use.
+
+Two warnings (Chapter 5, Advanced): convexity does not guarantee that a minimizer \textbf{exists}; for logistic regression on linearly separable data the loss gets arbitrarily close to 0 without reaching it. Adding an L2 penalty turns the Hessian into $H+\lambda I$, which is strictly convex, and then a minimizer exists and is unique.
+
+\subsection{Neural networks are non-convex}
+
+The loss of a multi-layer network is almost always non-convex. One simple reason is \textbf{symmetry}: swapping two hidden units (together with their incoming and outgoing weights) leaves the function the network computes unchanged, so optima come in groups; the midpoint between two optima is usually worse, which violates \eqref{eq:mp-06-convex}. The smallest example is $f(w_1,w_2)=(w_1w_2-1)^2$ (a linear network with two layers of one unit each, fitting $y=x$): $(1,1)$ and $(-1,-1)$ both have loss 0, but the midpoint $(0,0)$ has loss 1.
+
+Without convexity gradient descent has no global guarantee; it can stall near saddle points or stop in a local minimum. The practical experience is that the many local minima of a large network are mostly about equally good, and with SGD noise, momentum and a good initialization training usually goes well. When the variables are discrete (for example choosing tokens in the GCG attack of Chapter 21, Advanced), gradient descent cannot even be applied directly; one uses gradients to pick candidates and then compares them coordinate by coordinate (coordinate descent).
+
+\section{Constrained optimization: Lagrange multipliers}
+
+\subsection{Starting from a high-school problem}
+
+Among rectangles with a fixed perimeter, which one has the largest area? That is: maximize $f(x,y)=xy$ subject to $x+y=10$. Eliminating a variable gives $f=x(10-x)$; differentiating gives $x=5$ and a maximum area of 25.
+
+Elimination is not always convenient (Chapter 15 has thousands of variables, all tied together by the constraint). The method of \textbf{Lagrange multipliers} looks at it differently: at the optimum, moving a little along the constraint curve in either direction no longer increases $f$. This means that the contour of $f$ is \textbf{tangent} to the constraint curve at that point, so their normal vectors are parallel:
+\[
+\nabla f=\lambda\,\nabla g,\qquad g(x,y)=c .
+\]
+It is convenient to write this as the stationarity condition of a single function. Define the \textbf{Lagrangian}
+\begin{equation}
+\mathcal L(\bm x,\lambda)=f(\bm x)-\lambda\big(g(\bm x)-c\big),
+\label{eq:mp-06-lagrangian}
+\end{equation}
+and set its partial derivatives with respect to every $x_i$ and $\lambda$ to zero: the derivatives in $x_i$ give $\nabla f=\lambda\nabla g$, and the derivative in $\lambda$ gives back the constraint. (Whether $\lambda$ comes with a plus or minus sign is only a convention; Chapter 3, Advanced uses minus, Chapters 15 and 17, Advanced use plus; it only flips the sign of the $\lambda$ you solve for. With several constraints, give each one its own multiplier.)
+
+\begin{example}[title={Work it out: the rectangle, and what $\lambda$ means}]
+$\mathcal L=xy-\lambda(x+y-10)$. $\partial_x:\ y-\lambda=0$; $\partial_y:\ x-\lambda=0$; constraint $x+y=10$. So $x=y=\lambda=5$ and $f^\star=25$.
+
+$\lambda$ has a meaning: it says how much the optimal value increases when the constraint is relaxed a little. Changing the perimeter condition to $x+y=c$, the optimal value is $f^\star(c)=c^2/4$, and $\mathrm df^\star/\mathrm dc=c/2=5=\lambda$. Economists call it a ``shadow price''.
+\end{example}
+
+\subsection{Application 1: maximum likelihood for n-grams (Chapter 3, Advanced)}
+
+Fix a context $v$, let $c(v,w)$ be the number of times word $w$ follows it, and $c(v)=\sum_wc(v,w)$. Maximize the log-likelihood $\sum_wc(v,w)\log\theta_w$ subject to $\sum_w\theta_w=1$. The Lagrangian is
+\[
+\mathcal L=\sum_wc(v,w)\log\theta_w-\lambda\Big(\sum_w\theta_w-1\Big).
+\]
+The partial derivative in $\theta_w$: $c(v,w)/\theta_w-\lambda=0$, i.e.\ $\theta_w=c(v,w)/\lambda$. Substituting into the constraint: $\sum_wc(v,w)/\lambda=1$, so $\lambda=c(v)$. Hence
+\[
+\hat\theta_w=\frac{c(v,w)}{c(v)} .
+\]
+This is ``counting''. It is the global maximum and not just a stationary point: the objective is concave ($\log$ is concave, and a sum with non-negative coefficients stays concave), and the constraint set is convex (previous section). In the sense of the previous subsection, $\lambda=c(v)$ says: for every extra $\varepsilon$ of total probability budget, the log-likelihood would rise by about $c(v)\,\varepsilon$.
+
+\begin{example}[title={Work it out: two possible next words}]
+``the'' is followed by ``cat'' 3 times and ``dog'' once. Maximize $3\log\theta_1+\log\theta_2$ subject to $\theta_1+\theta_2=1$. $3/\theta_1=\lambda=1/\theta_2$, so $\theta_1=3\theta_2$, giving $\theta=(3/4,1/4)$ and $\lambda=4=c(\text{the})$.
+\end{example}
+
+Chapter 4, Advanced (Naive Bayes) and Chapter 7, Advanced (HMM transition probabilities) do exactly the same computation; only the meaning of the counts differs.
+
+\subsection{Application 2: the KL-regularized policy (Chapter 15, Advanced, the starting point of DPO)}
+
+For one prompt, suppose there are finitely many candidate responses $y$, with reward $r(y)$ and reference policy $\pi_{\text{ref}}(y)$. We look for a distribution $\pi$ that maximizes
+\[
+J(\pi)=\sum_y\pi(y)r(y)-\beta\sum_y\pi(y)\log\frac{\pi(y)}{\pi_{\text{ref}}(y)},\qquad\text{subject to }\sum_y\pi(y)=1 .
+\]
+The first term wants high reward; the second ($\beta$ times the KL divergence) forbids moving too far from the reference policy. With the Lagrangian $\mathcal F=J(\pi)+\lambda\big(\sum_y\pi(y)-1\big)$, take the partial derivative in $\pi(y)$ (note $\frac{\mathrm d}{\mathrm dp}\,p\log\frac{p}{q}=\log\frac pq+1$):
+\[
+r(y)-\beta\Big(\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}+1\Big)+\lambda=0
+\ \Longrightarrow\
+\pi(y)=\pi_{\text{ref}}(y)\,e^{r(y)/\beta}\cdot e^{(\lambda-\beta)/\beta}.
+\]
+The last factor does not depend on $y$; it only normalizes. Fixing it with the constraint gives
+\begin{equation}
+\pi^\ast(y)=\frac{\pi_{\text{ref}}(y)\,e^{r(y)/\beta}}{Z},\qquad Z=\sum_y\pi_{\text{ref}}(y)\,e^{r(y)/\beta}.
+\label{eq:mp-06-pistar}
+\end{equation}
+It is the global maximum: $p\log p$ is convex, so $-\beta\cdot\text{KL}$ is a concave function of $\pi$; adding the linear reward term keeps it concave, and the constraint set is the simplex. Chapter 15, Advanced proves the same result another way (rewriting $J$ as $\beta\log Z-\beta\,\mathrm{KL}(\pi\|\pi^\ast)$), which also shows that the maximum value is $\beta\log Z$.
+
+\begin{example}[title={Work it out: two responses}]
+$\pi_{\text{ref}}=(0.5,0.5)$, $r=(1,0)$. With $\beta=1$: $\pi^\ast\propto(0.5e,\ 0.5)$, so $\pi^\ast\approx(0.731,0.269)$ and $Z\approx1.859$. Check: $J(\pi^\ast)=0.731-\mathrm{KL}\approx0.731-0.111=0.620=\beta\log Z$. With $\beta=0.5$: $\pi^\ast\approx(0.881,0.119)$, leaning further toward the high reward; with $\beta=10$: $\pi^\ast\approx(0.525,0.475)$, barely leaving the reference policy.
+\end{example}
+
+\subsection{Application 3: compute-optimal model size and data (Chapter 17, Advanced)}
+
+Loss model $L(N,D)=E+AN^{-\alpha}+BD^{-\beta}$ ($N$ the number of parameters, $D$ the number of training tokens; here $\alpha,\beta$ are exponents, unrelated to the symbols of the same name in Adam and DPO), with the compute constraint $6ND=C$. With the Lagrangian $\mathcal L=E+AN^{-\alpha}+BD^{-\beta}+\lambda(6ND-C)$:
+\[
+-\alpha AN^{-\alpha-1}+6\lambda D=0,\qquad -\beta BD^{-\beta-1}+6\lambda N=0 .
+\]
+Multiply the first by $N$ and the second by $D$; both right-hand sides become $6\lambda ND$, so
+\[
+\alpha AN^{-\alpha}=\beta BD^{-\beta}.
+\]
+Meaning: at the optimum, the marginal benefit of ``a few more parameters'' equals that of ``a bit more data''. Substituting $D=C/(6N)$ then gives the closed form of Chapter 17, Advanced, $N^\star\propto C^{\beta/(\alpha+\beta)}$ and $D^\star\propto C^{\alpha/(\alpha+\beta)}$.
+
+\begin{example}[title={Work it out: a toy version}]
+Take $\alpha=\beta=\tfrac12$, $A=1$, $B=4$ (numbers chosen to be easy, not real fitted values). The balance condition $\tfrac12N^{-1/2}=\tfrac12\cdot4D^{-1/2}$ gives $D=16N$. Substituting into $6ND=C$: $N^\star=\tfrac14\sqrt{C/6}$ and $D^\star=4\sqrt{C/6}$. For $C=6\times10^{20}$, $\sqrt{C/6}=10^{10}$, so $N^\star=2.5\times10^9$ and $D^\star=4\times10^{10}$. Check: $6\times2.5\times10^9\times4\times10^{10}=6\times10^{20}$; both marginal benefits equal $10^{-5}$. Because $\alpha=\beta$, ``16 tokens per parameter'' does not depend on the budget; with 100 times the compute, $N$ and $D$ each grow 10 times.
+\end{example}
+
+\section{Inequality constraints: the intuition behind KKT}
+
+Many constraints are inequalities, such as probabilities $\theta_w\ge0$, or ``the KL is at most some value''. Consider minimizing $f(\bm x)$ subject to $h(\bm x)\le0$. There are only two possibilities for the optimum:
+\begin{itemize}
+  \item \textbf{The constraint is inactive}: the optimum is in the interior, $h<0$. The constraint might as well not exist, $\nabla f=\bm 0$, which amounts to a multiplier $\mu=0$.
+  \item \textbf{The constraint is active}: the optimum is on the boundary, $h=0$. Treat it like an equality constraint, but with a sign requirement on the multiplier, $\mu\ge0$: $f$ wants to move outside the feasible region and the boundary is what stops it.
+\end{itemize}
+Together the two cases form the core of the \textbf{KKT conditions} (Karush--Kuhn--Tucker): $\nabla f+\mu\nabla h=\bm 0$, $\mu\ge0$, $h\le0$, and \textbf{complementary slackness} $\mu\,h=0$ (at least one of the two is zero). For convex problems the KKT conditions are enough to guarantee a global optimum. This intuition is all the notes need.
+
+\begin{example}[title={Work it out: the two cases in one dimension}]
+Minimize $(x-2)^2$ subject to $x\le1$: the unconstrained minimizer $x=2$ violates the constraint, so the optimum is on the boundary, $x=1$. From $2(x-2)+\mu=0$ we get $\mu=2\ge0$, as required. If the constraint is $x\le3$ instead: $x=2$ is in the interior, $\mu=0$, and the constraint is inactive.
+\end{example}
+
+\paragraph{NLP connection} (1) In the n-gram maximum likelihood we ignored $\theta_w\ge0$: when $c(v,w)>0$, $\log\theta_w\to-\infty$ as $\theta_w\to0$, so the optimum stays away from the boundary automatically and the constraint is inactive; when $c(v,w)=0$, the optimum lies exactly on the boundary $\theta_w=0$, which is where the ``unseen n-grams get probability 0'' of Chapter 3 comes from. (2) The RLHF objective of Chapter 15 is written in \textbf{penalty} form, ``reward $-\beta\cdot$KL''; it corresponds to maximizing reward under a \textbf{constraint} $\mathrm{KL}\le\delta$, with $\beta$ playing the role of a multiplier that has been fixed in advance. TRPO, mentioned in Chapter 16, Advanced, uses the constraint form; PPO uses a simpler approximation.
+
+\section{Regularization: adding a penalty to the loss}
+
+\textbf{Regularization} adds a term to the loss that penalizes ``complicated'' parameters:
+\[
+\min_{\bm\theta}\ L(\bm\theta)+\lambda R(\bm\theta),\qquad
+R=\tfrac12\|\bm\theta\|_2^2\ (\text{L2})\quad\text{or}\quad R=\|\bm\theta\|_1=\sum_j|\theta_j|\ (\text{L1}).
+\]
+$\lambda\ge0$ controls the strength of the penalty.
+
+\subsection{The difference, seen in one dimension}
+
+Take the simplest loss $L(w)=\tfrac12(w-a)^2$ (without a penalty the optimum is $w=a$).
+\begin{itemize}
+  \item \textbf{L2}: minimize $\tfrac12(w-a)^2+\tfrac\lambda2w^2$. The derivative $w-a+\lambda w=0$ gives $w^\star=a/(1+\lambda)$: shrunk proportionally, but never exactly 0 unless $a=0$.
+  \item \textbf{L1}: minimize $\tfrac12(w-a)^2+\lambda|w|$. $|w|$ is not differentiable at 0, so split into cases: for $w>0$ the derivative $w-a+\lambda=0$ gives $w=a-\lambda$ (requires $a>\lambda$); for $w<0$ it gives $w=a+\lambda$ (requires $a<-\lambda$); otherwise the optimum is $w=0$. Together this is \textbf{soft thresholding}:
+  \[
+  w^\star=\mathrm{sign}(a)\,\max\big(|a|-\lambda,\ 0\big).
+  \]
+  Whenever $|a|\le\lambda$, the result is exactly 0.
+\end{itemize}
+For example, with $\lambda=1$: for $a=3$, L2 gives $1.5$ and L1 gives $2$; for $a=0.5$, L2 gives $0.25$ and L1 gives $0$. This is the mathematical reason behind Chapter 5's statement that L1 ``makes many weights exactly 0, in effect selecting features automatically''.
+
+\subsection{The geometric picture}
+
+From the Lagrangian point of view of the previous section, the penalty form $L+\lambda R$ corresponds to the constraint form ``minimize $L$ within $R(\bm\theta)\le t$'' (each $\lambda$ corresponds to some $t$). In two dimensions the feasible region of L2 is a disc and that of L1 is a square rotated by $45^\circ$ (a diamond), whose corners lie on the axes. Grow the contours of the loss outward from the unconstrained optimum; the first place they touch the feasible region is the solution. A disc has no corners, so the touching point generally has both coordinates non-zero; the corners of the diamond stick out and are easily touched first, and at a corner one coordinate is 0.
+
+\begin{center}
+\begin{tikzpicture}[scale=1.5]
+  \draw[->] (-1.4,0) -- (3.3,0) node[right] {$w_1$};
+  \draw[->] (0,-1.4) -- (0,1.9) node[above] {$w_2$};
+  \draw[thick,blue,fill=blue!8] (1,0) -- (0,1) -- (-1,0) -- (0,-1) -- cycle;
+  \draw[thick,red] (0,0) circle (1);
+  \fill (2,0.5) circle (1.2pt) node[above right] {$\bm a$};
+  \draw[blue,dashed] (2,0.5) circle (1.118);
+  \draw[red,dashed] (2,0.5) circle (1.0616);
+  \fill[blue] (1,0) circle (1.5pt);
+  \fill[red] (0.970,0.243) circle (1.5pt);
+  \node[blue,font=\small] at (-0.75,-0.85) {L1};
+  \node[red,font=\small] at (-0.95,0.85) {L2};
+\end{tikzpicture}
+\end{center}
+In the picture the loss is $\tfrac12\|\bm w-\bm a\|^2$ with $\bm a=(2,0.5)$, so its contours are circles centred at $\bm a$ (dashed). Within $\|\bm w\|_1\le1$ the closest point is the corner $(1,0)$, where $w_2$ is exactly 0; within $\|\bm w\|_2\le1$ the closest point is $\bm a/\|\bm a\|\approx(0.970,0.243)$, with both coordinates non-zero.
+
+\subsection{The probabilistic reading}
+
+Minimizing ``negative log-likelihood $+\lambda R$'' is the same as maximizing ``likelihood $\times e^{-\lambda R}$'', i.e.\ \textbf{maximum a posteriori} (MAP) estimation with $e^{-\lambda R}$ as the prior. L2 corresponds to a Gaussian prior and L1 to a Laplace prior (Chapter 5, Advanced); ``smoothing is a Dirichlet prior'' in Chapters 3 and 4, Advanced is the same idea: the prior pulls the estimate toward something ``simple''. The KL penalty of Chapter 15 is also a regularizer, except that it pulls the model toward the reference model rather than toward 0.
+
+\begin{summarybox}
+\begin{itemize}
+  \item Optimization problem = variables + objective + constraints; $\max f=-\min(-f)$, so maximum likelihood is minimizing cross-entropy.
+  \item Gradient descent $\bm\theta\leftarrow\bm\theta-\eta\nabla L$. On $f=\tfrac a2x^2$ each step multiplies by $1-\eta a$: $\eta<2/a$ converges, $\eta=1/a$ finishes in one step, $\eta>2/a$ diverges. In several dimensions the largest curvature sets the limit and the condition number sets the speed.
+  \item SGD uses the average gradient of a minibatch, an unbiased estimate of the true gradient whose variance falls like $1/B$; with a fixed step it jitters around the minimum.
+  \item Momentum accumulates consistent directions and cancels back-and-forth swings; Adam uses moving averages of the first and second moments (with bias correction) to give each parameter a step of about $\eta$, invariant to the scale of the gradient; AdamW decouples weight decay from the adaptive step.
+  \item Warmup prevents wild early steps, decay lets training ``calm down'' later; a cosine schedule must match the training length.
+  \item Global-norm clipping shortens the gradient without changing its direction.
+  \item For a convex function a local minimum is a global minimum (a direct consequence of the chord lying above the graph); the log-likelihood is concave, so ``counting'' is globally optimal; neural networks are non-convex.
+  \item Lagrange multipliers: at the optimum $\nabla f=\lambda\nabla g$, and $\lambda$ is the ``shadow price'' of the constraint. They give the counting formula for n-grams, DPO's $\pi^\ast\propto\pi_{\text{ref}}e^{r/\beta}$ and the compute-optimal $N,D$. KKT: an inequality constraint is either inactive (multiplier 0) or behaves like an equality (multiplier $\ge0$).
+  \item L2 shrinks proportionally, L1's soft thresholding produces weights that are exactly 0; geometrically a disc versus a diamond; probabilistically a prior.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+(a) $f(x)=x^2-6x+10$. Starting from $x_0=0$ with $\eta=0.1$, take one step of gradient descent and find $x_1$ and $f(x_1)$; for which learning rates does gradient descent converge? (b) $f(x,y)=x^2+10y^2$, $\eta=0.09$. By what factor is each coordinate multiplied per step? How many steps at least does the $x$ coordinate need to shrink to within 1\% of its initial value? What is the upper limit on the learning rate?
+\end{exercise}
+\begin{solution}
+(a) $f'(x)=2x-6$, $f'(0)=-6$, $x_1=0-0.1\times(-6)=0.6$, and $f(0.6)=0.36-3.6+10=6.76$ (smaller than $f(0)=10$). $f(x)=(x-3)^2+1$; with $u=x-3$, $f=\tfrac a2u^2+1$ and $a=f''=2$. By \eqref{eq:mp-06-stable}, $0<\eta<1$; $\eta=0.5$ finishes in one step.
+
+(b) Write it as $\tfrac12(2x^2+20y^2)$, so $a_1=2$ and $a_2=20$. $x$: $1-0.09\times2=0.82$; $y$: $1-0.09\times20=-0.8$ (switching sides every step, amplitude multiplied by 0.8). $0.82^t\le0.01\Leftrightarrow t\ge\ln0.01/\ln0.82\approx23.2$, so at least 24 steps ($0.82^{23}\approx0.0104$, $0.82^{24}\approx0.0085$). The limit is $\eta<2/a_2=0.1$; the condition number is $\kappa=10$.
+\end{solution}
+
+\begin{exercise}
+Draw a subset $\mathcal B$ of size $B$ from $N$ examples uniformly at random \textbf{without replacement}. (a) Show that each example $i$ is in $\mathcal B$ with probability $B/N$. (b) Use this to show that $\hat{\bm g}=\frac1B\sum_{i\in\mathcal B}\nabla\ell_i$ is still unbiased.
+\end{exercise}
+\begin{solution}
+(a) There are $\binom{N-1}{B-1}$ subsets containing $i$ out of $\binom NB$ subsets in all, and $\binom{N-1}{B-1}/\binom NB=B/N$. (b) With the indicator $\mathbf 1[i\in\mathcal B]$, write $\hat{\bm g}=\frac1B\sum_{i=1}^N\mathbf 1[i\in\mathcal B]\nabla\ell_i$ and take expectations: $\frac1B\sum_i\frac BN\nabla\ell_i=\frac1N\sum_i\nabla\ell_i=\nabla L$.
+\end{solution}
+
+\begin{exercise}
+Adam with $\beta_1=0.9$, $\beta_2=0.999$, ignoring $\epsilon$. A parameter's gradients on the first two steps are $g_1=g_2=0.02$. Find the updates on the first and second steps (in terms of $\eta$) and compare with the ``gradient flips sign'' example in the text.
+\end{exercise}
+\begin{solution}
+First step: $\hat m_1=0.02$, $\hat v_1=0.0004$, update $-\eta\cdot0.02/0.02=-\eta$. Second step: $m_2=0.9\times0.002+0.1\times0.02=0.0038$, $\hat m_2=0.0038/0.19=0.02$; $v_2=0.999\times4\times10^{-7}+0.001\times4\times10^{-4}=7.996\times10^{-7}$, $\hat v_2=7.996\times10^{-7}/0.001999=4\times10^{-4}$. The update is again $-\eta$. When the gradient direction is consistent each step moves the full $\eta$; in the text's example, where the gradient flips sign, the second step is only about $0.053\eta$. Bias correction guarantees $\hat m=g$ and $\hat v=g^2$ under a constant gradient.
+\end{solution}
+
+\begin{exercise}
+(a) The original Transformer schedule with $d_{\text{model}}=512$ and $T_w=4000$. Find the learning rate at $t=1000$, $4000$ and $16000$. (b) With the cosine schedule (the numbers of the example in the text), what is the learning rate at $t=26500$?
+\end{exercise}
+\begin{solution}
+(a) $512^{-1/2}\approx0.04419$. $t=1000\le T_w$: $1000\times4000^{-3/2}\approx3.953\times10^{-3}$, product $\approx1.75\times10^{-4}$; $t=4000$: $4000^{-1/2}\approx0.01581$, giving $\approx6.99\times10^{-4}$ (the peak); $t=16000$: $16000^{-1/2}\approx7.906\times10^{-3}$, giving $\approx3.49\times10^{-4}$ (4 times the steps, half the learning rate). (b) $(26500-2000)/98000=0.25$, $\cos(\pi/4)\approx0.7071$, $\eta=3\times10^{-5}+\tfrac12\times2.7\times10^{-4}\times1.7071\approx2.60\times10^{-4}$.
+\end{solution}
+
+\begin{exercise}
+The gradients of two layers are $(6,-8)$ and $(0,0,24)$. (a) What is the result of clipping by global norm to $c=5.2$? (b) If instead each component is truncated to $[-7,7]$, what is the cosine of the angle between the result and the original gradient?
+\end{exercise}
+\begin{solution}
+(a) $\|\bm g\|=\sqrt{36+64+576}=26$, scale $5.2/26=0.2$: $(1.2,-1.6)$ and $(0,0,4.8)$. (b) Truncation gives $(6,-7,0,0,7)$, with dot product $36+56+168=260$ and norm $\sqrt{134}\approx11.576$; the cosine is $260/(26\times11.576)\approx0.864$, so the direction has changed, whereas in (a) the cosine is 1.
+\end{solution}
+
+\begin{exercise}
+(a) Prove that $f(z)=\log(1+e^{-z})$ is convex. (b) Prove that $f(w_1,w_2)=(w_1w_2-1)^2$ is not convex, and explain how it relates to neural networks.
+\end{exercise}
+\begin{solution}
+(a) $f'(z)=-\frac{e^{-z}}{1+e^{-z}}=-(1-\sigma(z))=\sigma(z)-1$ and $f''(z)=\sigma(z)(1-\sigma(z))>0$, so $f$ is convex. (b) $f(1,1)=f(-1,-1)=0$, but at the midpoint $f(0,0)=1>\tfrac12\cdot0+\tfrac12\cdot0$, violating \eqref{eq:mp-06-convex}. It is the loss (at $x=1$) of the linear network ``input $\to$ one hidden unit $\to$ output'', $\hat y=w_2w_1x$, fitting $y=x$; flipping the signs of both weights does not change the function, and this symmetry makes the optima come in pairs, which makes the loss non-convex.
+\end{solution}
+
+\begin{exercise}
+(a) A unigram model: the counts of three words are $(5,3,2)$. Use Lagrange multipliers to find the maximum likelihood estimate. (b) If we also multiply by a symmetric Dirichlet prior $\prod_w\theta_w^{\alpha-1}$ with $\alpha=2$, find the maximum a posteriori estimate. (Exercise in Chapter 3, Advanced.)
+\end{exercise}
+\begin{solution}
+(a) $\mathcal L=\sum_wc_w\log\theta_w-\lambda(\sum_w\theta_w-1)$ gives $\theta_w=c_w/\lambda$ and $\lambda=10$, so $\hat{\bm\theta}=(0.5,0.3,0.2)$. (b) The objective becomes $\sum_w(c_w+\alpha-1)\log\theta_w$, and the same computation gives $\theta_w=(c_w+\alpha-1)/(N+V(\alpha-1))$. With $N=10$, $V=3$: $(6,4,3)/13\approx(0.462,0.308,0.231)$, which is add-one smoothing.
+\end{solution}
+
+\begin{exercise}
+Three responses, $\pi_{\text{ref}}=(0.5,0.3,0.2)$, $r=(0,1,2)$, $\beta=1$. (a) Find $\pi^\ast$ and $Z$. (b) Verify that $\beta\log\frac{\pi^\ast(y)}{\pi_{\text{ref}}(y)}+\beta\log Z=r(y)$ (this is exactly DPO's step of ``writing the reward as a log-probability ratio'').
+\end{exercise}
+\begin{solution}
+(a) The unnormalized weights are $0.5$, $0.3e\approx0.8155$ and $0.2e^2\approx1.4778$, so $Z\approx2.7933$ and $\pi^\ast\approx(0.179,0.292,0.529)$. The reference policy favours the first response most, but the optimal policy gives the largest probability to the third, highest-reward response. (b) By \eqref{eq:mp-06-pistar}, $\log\frac{\pi^\ast(y)}{\pi_{\text{ref}}(y)}=\frac{r(y)}{\beta}-\log Z$; rearrange. Numerically $\log Z\approx1.027$ and $\log(0.179/0.5)\approx-1.027$, which sum to $0=r(y_1)$; the other two similarly give 1 and 2.
+\end{solution}
+
+\begin{exercise}
+(a) Minimize $(x-2)^2+(y-1)^2$ subject to $x+y\le2$, using the KKT reasoning, and give the multiplier. (b) In the toy compute-optimal problem ($\alpha=\beta=\tfrac12$, $A=1$, $B=4$), find $N^\star,D^\star$ for $C=6\times10^{22}$; and explain why $D^\star/N^\star$ is independent of $C$ only when $\alpha=\beta$.
+\end{exercise}
+\begin{solution}
+(a) The unconstrained minimizer $(2,1)$ has $x+y=3>2$, violating the constraint, so the constraint is active. $\mathcal L=(x-2)^2+(y-1)^2+\mu(x+y-2)$: $2(x-2)+\mu=0$ and $2(y-1)+\mu=0$, so $x=2-\mu/2$ and $y=1-\mu/2$; substituting into $x+y=2$ gives $3-\mu=2$, $\mu=1\ge0$, and the solution is $(1.5,0.5)$ (the foot of the perpendicular from $(2,1)$ to the line). (b) $\sqrt{C/6}=10^{11}$, so $N^\star=2.5\times10^{10}$ and $D^\star=4\times10^{11}$; the ratio is still 16. In general $D^\star/N^\star=G^{-2}(C/6)^{(\alpha-\beta)/(\alpha+\beta)}$, and the exponent of $C$ is zero if and only if $\alpha=\beta$.
+\end{solution}
+
+\begin{exercise}
+With $\lambda=0.8$ and $\bm a=(2,-0.6,0.3)$, minimize $\tfrac12\|\bm w-\bm a\|^2+\text{penalty}$ with an L2 penalty ($\tfrac\lambda2\|\bm w\|^2$) and with an L1 penalty ($\lambda\|\bm w\|_1$). Which one produces zeros?
+\end{exercise}
+\begin{solution}
+The coordinates are independent. L2: $\bm a/(1+\lambda)=\bm a/1.8\approx(1.111,-0.333,0.167)$, no zeros. L1 soft thresholding: $|a_j|-0.8$ is $1.2$, $-0.2$ and $-0.5$, so $\bm w^\star=(1.2,0,0)$; the two small coordinates become exactly 0.
+\end{solution}

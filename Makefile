@@ -1,6 +1,6 @@
-.PHONY: all graph pdf pdf-zh pdf-en clean
+.PHONY: all graph pdf pdf-zh pdf-en primer primer-zh primer-en clean
 
-all: graph pdf
+all: graph pdf primer
 
 graph:
 	python3 scripts/build_graph.py graph
@@ -15,6 +15,18 @@ pdf-en:
 	cd en && latexmk -xelatex -interaction=nonstopmode main.tex
 	cp en/main.pdf nlp-lecture-notes-en.pdf
 
+primer: primer-zh primer-en
+
+primer-zh:
+	cd math-primer/zh && latexmk -xelatex -interaction=nonstopmode main.tex
+	cp math-primer/zh/main.pdf math-primer-zh.pdf
+
+primer-en:
+	cd math-primer/en && latexmk -xelatex -interaction=nonstopmode main.tex
+	cp math-primer/en/main.pdf math-primer-en.pdf
+
 clean:
 	latexmk -C
 	cd en && latexmk -C
+	cd math-primer/zh && latexmk -C
+	cd math-primer/en && latexmk -C

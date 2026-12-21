@@ -1,0 +1,425 @@
+\chapter{Vectors}
+\label{mp:01}
+
+\begin{intuition}
+A computer does not understand the word ``cat'', but it does understand numbers. The first step of modern NLP is to turn every word (and every sentence, every image) into a list of numbers, that is, a \textbf{vector}. Once words are vectors, ``similar in meaning'' can become ``similar in direction'', and ``analogy'' can become ``addition and subtraction'':
+\[
+\bm u_{\text{king}}-\bm u_{\text{man}}+\bm u_{\text{woman}}\approx\bm u_{\text{queen}}.
+\]
+In a Transformer, ``which word should this word attend to'' is decided by the \textbf{dot product} of two vectors; a retrieval system judges ``how relevant is this passage to the question'' by \textbf{cosine similarity}. This chapter starts from ``a vector is a list of numbers'' and goes all the way to what the Advanced parts actually use: projections, span and dimension, why two random vectors in high dimension are almost perpendicular, and why attention divides by $\sqrt{d_k}$.
+\end{intuition}
+
+\section*{Where the notes use this}
+
+\begin{center}
+\small
+\begin{tabular}{p{0.30\textwidth}p{0.62\textwidth}}
+\toprule
+Item of this chapter & Where in the main book \\
+\midrule
+Vectors, addition and analogies & Chapters 1, 6; Chapter 6, Advanced (deriving analogies) \\
+Dot product & Chapters 1, 6, 9, 10, 14, 20; Chapter 6, Advanced ($\bm u_w\cdot\bm v_c$ in SGNS), Chapter 10, Advanced (attention scores), Chapter 14, Advanced (RoPE), Chapters 20, 22, Advanced (retrieval and CLIP) \\
+Norms and normalization & Chapter 5, Advanced (L2 regularization $\frac\lambda2\|\bm w\|^2$), Chapter 8, Advanced (global-norm clipping), Chapter 14, Advanced (RMSNorm), Chapter 22, Advanced (unit vectors), Chapter 24, Advanced ($\max_i|w_i|$ for quantization) \\
+Cosine similarity & Chapters 1, 6, 20, 22; Chapters 6, 20, 22, Advanced \\
+Orthogonality and projection & Chapter 14, Advanced (the RMSNorm Jacobian is a projection onto the orthogonal complement; RoPE preserves length), Chapter 22, Advanced (the projection caused by normalization) \\
+Span, linear independence, basis and dimension & Chapter 6, Advanced (context vectors span the whole space), Chapter 13 and its Advanced part (LoRA's low-dimensional subspace), Chapter 24, Advanced (convex combinations) \\
+One-hot and dense vectors & Chapters 2, 6, 20; Chapter 1, Advanced (one-hot targets), Chapter 10, Advanced (nearly one-hot attention) \\
+High-dimensional geometry, $1/\sqrt{d_k}$ & Chapter 10 and its Advanced part (the variance argument for scaled dot-product attention), Chapter 20, Advanced (random cosine similarities at initialization) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{What a vector is}
+
+\subsection{An ordered list of numbers}
+
+A $d$-dimensional vector is $d$ real numbers in a fixed order:
+\[
+\bm x=(x_1,x_2,\dots,x_d),\qquad \bm x\in\R^d .
+\]
+$x_i$ is called the $i$-th \textbf{component}. This book writes vectors in bold lowercase ($\bm x,\bm u,\bm q$) and single numbers (\textbf{scalars}) in ordinary type. Two special vectors: the zero vector $\bm 0=(0,\dots,0)$ and the all-ones vector $\bm 1=(1,\dots,1)$.
+
+In matrix calculations a vector is by default written as a \textbf{column}, and $\bm x^\top$ (read ``$\bm x$ transpose'') lays it down as a \textbf{row}. That is why you will see the dot product written $\bm x^\top\bm y$. For now just remember: $\bm x^\top\bm y$ and $\bm x\cdot\bm y$ are the same thing.
+
+\subsection{Also an arrow}
+
+In $\R^2$, $(3,4)$ can be drawn as an arrow from the origin, 3 to the right and 4 up. An arrow has a \textbf{direction} and a \textbf{length}. High-dimensional vectors cannot be drawn, but the words ``direction'' and ``length'' still apply: most intuitions in NLP take what is true in a 2-D picture and carry it over to hundreds of dimensions.
+
+\section{Addition and scaling}
+
+Two vectors of the same dimension are added component by component; multiplying a vector by a number multiplies every component by it:
+\[
+\bm x+\bm y=(x_1+y_1,\dots,x_d+y_d),\qquad c\,\bm x=(cx_1,\dots,cx_d).
+\]
+Geometrically, addition puts the arrows ``head to tail'' (the parallelogram rule); multiplying by $c>0$ stretches or shrinks the arrow, and a negative number also reverses it. $\bm x-\bm y$ is the arrow from the tip of $\bm y$ to the tip of $\bm x$.
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9,>=Stealth]
+  \draw[->,gray] (-0.3,0) -- (4.6,0); \draw[->,gray] (0,-0.3) -- (0,3.6);
+  \draw[->,very thick,blue] (0,0) -- (3,1) node[midway,below right] {$\bm x$};
+  \draw[->,very thick,red] (0,0) -- (1,2) node[midway,left] {$\bm y$};
+  \draw[->,dashed,red] (3,1) -- (4,3);
+  \draw[->,dashed,blue] (1,2) -- (4,3);
+  \draw[->,very thick,black!70] (0,0) -- (4,3) node[above right] {$\bm x+\bm y$};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}[title={Work it out: analogy is vector arithmetic}]
+Suppose words are described by only two dimensions: (maleness, royalty). Let
+$\bm u_{\text{king}}=(0.9,0.8)$, $\bm u_{\text{man}}=(0.9,0.1)$, $\bm u_{\text{woman}}=(0.1,0.1)$, $\bm u_{\text{queen}}=(0.1,0.8)$. Then
+\[
+\bm u_{\text{king}}-\bm u_{\text{man}}+\bm u_{\text{woman}}=(0.9-0.9+0.1,\ 0.8-0.1+0.1)=(0.1,0.8)=\bm u_{\text{queen}}.
+\]
+``king $-$ man'' removes ``male'' and keeps ``royal'', and then ``woman'' is added. Real word vectors have hundreds of dimensions and no dimension has such a clean meaning, so we only get ``approximately equal'' and then look for the word with the highest cosine similarity (Chapter 6).
+\end{example}
+
+\section{The dot product}
+
+\subsection{Definition and algebraic properties}
+
+\begin{keyidea}[title={Key idea: the dot product}]
+\[
+\bm x\cdot\bm y=\bm x^\top\bm y=\sum_{i=1}^{d}x_iy_i .
+\]
+Multiply matching components and add them up; the result is a \textbf{number}.
+\end{keyidea}
+
+Properties (each can be checked directly from the definition):
+\begin{itemize}
+  \item Symmetry: $\bm x\cdot\bm y=\bm y\cdot\bm x$;
+  \item Linearity: $(a\bm x+b\bm z)\cdot\bm y=a\,\bm x\cdot\bm y+b\,\bm z\cdot\bm y$;
+  \item A vector with itself: $\bm x\cdot\bm x=\sum_ix_i^2\ge0$, equal to 0 only when $\bm x=\bm 0$.
+\end{itemize}
+
+\subsection{Geometric meaning}
+
+In two and three dimensions one can prove that
+\begin{equation}
+\bm x\cdot\bm y=\|\bm x\|\,\|\bm y\|\cos\theta ,
+\label{eq:mp-01-cos}
+\end{equation}
+where $\|\bm x\|$ is the length (defined in the next section) and $\theta$ is the angle between the two arrows. \textbf{Derivation}: in the triangle with sides $\bm x$ and $\bm y$, the third side is $\bm x-\bm y$. The law of cosines gives $\|\bm x-\bm y\|^2=\|\bm x\|^2+\|\bm y\|^2-2\|\bm x\|\|\bm y\|\cos\theta$; on the other hand, expanding by linearity of the dot product, $\|\bm x-\bm y\|^2=(\bm x-\bm y)\cdot(\bm x-\bm y)=\|\bm x\|^2+\|\bm y\|^2-2\,\bm x\cdot\bm y$. Compare the two. In high dimensions we turn this around and \textbf{define} the angle by \eqref{eq:mp-01-cos}; the Cauchy--Schwarz inequality below guarantees that $\cos\theta$ then lies in $[-1,1]$.
+
+So the dot product reflects both ``how aligned the directions are'' and ``how long the two vectors are'': positive for the same direction, 0 for perpendicular, negative for opposite directions.
+
+\begin{example}[title={Work it out: dot product and angle}]
+$\bm u=(1,2,2)$, $\bm v=(2,0,1)$. $\bm u\cdot\bm v=2+0+2=4$; $\|\bm u\|=\sqrt{1+4+4}=3$ and $\|\bm v\|=\sqrt5\approx2.236$. So $\cos\theta=\frac{4}{3\sqrt5}\approx0.596$ and $\theta\approx53.4^\circ$.
+\end{example}
+
+\textbf{NLP connection}: skip-gram with negative sampling uses $\sigma(\bm u_w\cdot\bm v_c)$ as the probability that word $w$ and context $c$ occur together (Chapter 6, Advanced); the Transformer's attention score is $\bm q_i\cdot\bm k_j/\sqrt{d_k}$ (Chapter 10); dense retrieval scores a document directly by the dot product of the question vector and the document vector (Chapter 20).
+
+\section{Norms: how long is a vector}
+
+\subsection{Three common norms}
+
+\begin{mathbox}[title={Math cheat sheet: L2, L1 and max norms}]
+\begin{itemize}
+  \item \textbf{L2 norm} (Euclidean length): $\|\bm x\|_2=\sqrt{\sum_ix_i^2}=\sqrt{\bm x\cdot\bm x}$. $\|\bm x\|$ without a subscript always means this one.
+  \item \textbf{L1 norm} (Manhattan distance, where you may only walk along the streets): $\|\bm x\|_1=\sum_i|x_i|$. A probability vector has L1 norm exactly 1.
+  \item \textbf{Max norm} (L$\infty$): $\|\bm x\|_\infty=\max_i|x_i|$. Symmetric quantization sets its scale by $s=\max_i|w_i|/127$ (Chapter 24, Advanced).
+\end{itemize}
+\end{mathbox}
+
+The L2 norm generalizes Pythagoras' theorem: the length of $(3,4)$ is $\sqrt{9+16}=5$. The three norms of the same vector $\bm a=(3,4)$ are $\|\bm a\|_2=5$, $\|\bm a\|_1=7$, $\|\bm a\|_\infty=4$.
+
+Every norm has three properties: (1) $\|\bm x\|\ge0$, with equality only for $\bm x=\bm 0$; (2) $\|c\bm x\|=|c|\,\|\bm x\|$; (3) the triangle inequality $\|\bm x+\bm y\|\le\|\bm x\|+\|\bm y\|$ (two sides of a triangle are together longer than the third).
+
+\subsection{Normalization: keep only the direction}
+
+$\bm x/\|\bm x\|$ is the \textbf{unit vector} with the same direction as $\bm x$ and length 1. Common ways of ``controlling length'' in the main book:
+\begin{itemize}
+  \item \textbf{L2 regularization}: add $\frac\lambda2\|\bm w\|^2$ to the loss to penalize weight vectors that are too long (Chapter 5, Advanced).
+  \item \textbf{Global-norm gradient clipping}: concatenate all gradients into one long vector $\bm g$; if $\|\bm g\|>\theta$, replace it by $\bm g\cdot\theta/\|\bm g\|$. The direction stays the same and only the step is shortened (Chapter 8, Advanced). For example, with $\bm g=(3,4)$ and $\theta=1$ the clipped gradient is $(0.6,0.8)$.
+  \item \textbf{RMSNorm}: the root mean square is $\rho=\sqrt{\frac1d\sum_ix_i^2}=\|\bm x\|/\sqrt d$, and the output is $\bm x/\rho$ (Chapter 14, Advanced). For example, with $\bm x=(2,-2,2,-2)$: $\|\bm x\|=4$, $\rho=4/2=2$, and the output is $(1,-1,1,-1)$. Note that it normalizes the length to $\sqrt d$, not to 1.
+  \item \textbf{CLIP}: divide both the image vector and the text vector by their own lengths before taking the dot product (Chapter 22, Advanced).
+\end{itemize}
+
+\section{The Cauchy--Schwarz inequality}
+
+\begin{keyidea}[title={Key idea: the Cauchy--Schwarz inequality}]
+For any $\bm x,\bm y\in\R^d$,
+\begin{equation}
+|\bm x\cdot\bm y|\ \le\ \|\bm x\|\,\|\bm y\| ,
+\label{eq:mp-01-cs}
+\end{equation}
+with equality exactly when one vector is a multiple of the other (they are collinear).
+\end{keyidea}
+
+\textbf{Proof}. If $\bm y=\bm 0$, both sides are 0. Otherwise, for any real number $t$, look at the squared length of $\bm x-t\bm y$, which cannot be negative:
+\[
+0\le\|\bm x-t\bm y\|^2=\|\bm x\|^2-2t\,(\bm x\cdot\bm y)+t^2\|\bm y\|^2 .
+\]
+The right side is a quadratic in $t$ that opens upwards and is never negative, so its discriminant is $\le0$:
+\[
+4(\bm x\cdot\bm y)^2-4\|\bm x\|^2\|\bm y\|^2\le0,
+\]
+i.e.\ $(\bm x\cdot\bm y)^2\le\|\bm x\|^2\|\bm y\|^2$, and taking square roots gives \eqref{eq:mp-01-cs}. When equality holds the discriminant is 0, so there is a $t$ with $\|\bm x-t\bm y\|=0$, i.e.\ $\bm x=t\bm y$.\hfill$\square$
+
+Check with the example above: $|\bm u\cdot\bm v|=4\le3\sqrt5\approx6.708$.
+
+\textbf{Two consequences}. (1) $\frac{\bm x\cdot\bm y}{\|\bm x\|\|\bm y\|}\in[-1,1]$, so ``angles'' and cosine similarity make sense in high dimensions. (2) The triangle inequality:
+\[
+\|\bm x+\bm y\|^2=\|\bm x\|^2+2\,\bm x\cdot\bm y+\|\bm y\|^2\le\|\bm x\|^2+2\|\bm x\|\|\bm y\|+\|\bm y\|^2=(\|\bm x\|+\|\bm y\|)^2 .
+\]
+
+\section{Cosine similarity}
+
+\begin{equation}
+\cos(\bm x,\bm y)=\frac{\bm x\cdot\bm y}{\|\bm x\|\,\|\bm y\|}\in[-1,1].
+\label{eq:mp-01-cossim}
+\end{equation}
+It looks only at direction, not length: 1 means exactly the same direction, 0 means perpendicular (``unrelated''), and $-1$ means exactly opposite. If both vectors have already been normalized to unit vectors, cosine similarity equals the dot product.
+
+\begin{example}[title={Work it out: dot product vs.\ cosine}]
+Question vector $\bm q=(1,1,0)$, three documents $\bm d_1=(2,2,0)$, $\bm d_2=(1,0,1)$, $\bm d_3=(10,0,10)$.
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Document & Dot product $\bm q\cdot\bm d$ & Cosine \\
+\midrule
+$\bm d_1$ & 4 & 1.0 \\
+$\bm d_2$ & 1 & 0.5 \\
+$\bm d_3$ & 10 & 0.5 \\
+\bottomrule
+\end{tabular}
+\end{center}
+$\bm d_3$ has the same direction as $\bm d_2$, only 10 times longer. By dot product it ranks first; by cosine it ties with $\bm d_2$, behind $\bm d_1$, whose direction matches exactly. Which score to use depends on whether ``length'' carries useful information in your model (the paper reading in Chapter 20, Advanced, discusses this choice).
+\end{example}
+
+\textbf{NLP connection}: cosine similarities lie in $[-1,1]$ and their differences are small, so contrastive learning divides them by a small temperature $\tau$ before the softmax: $\tau=0.05$ magnifies the cosines 20 times (Chapters 20 and 22, Advanced).
+
+\section{Orthogonality and projection}
+
+\subsection{Orthogonality}
+
+If $\bm x\cdot\bm y=0$, we say $\bm x$ and $\bm y$ are \textbf{orthogonal}, i.e.\ perpendicular. Orthogonal vectors satisfy Pythagoras' theorem: $\|\bm x+\bm y\|^2=\|\bm x\|^2+\|\bm y\|^2$ (after expanding, the cross term $2\bm x\cdot\bm y=0$).
+
+\subsection{Projection: split a vector into an ``along'' part and a ``perpendicular'' part}
+
+Given a nonzero vector $\bm u$, every vector $\bm x$ can be written \textbf{uniquely} as
+\[
+\bm x=\underbrace{c\,\bm u}_{\text{along }\bm u}+\underbrace{\bm r}_{\text{perpendicular to }\bm u},\qquad \bm r\cdot\bm u=0 .
+\]
+To find $c$, take the dot product of both sides with $\bm u$: $\bm x\cdot\bm u=c\,\|\bm u\|^2+0$, so
+\begin{equation}
+\operatorname{proj}_{\bm u}\bm x=\frac{\bm x\cdot\bm u}{\|\bm u\|^2}\,\bm u,\qquad
+\bm r=\bm x-\frac{\bm x\cdot\bm u}{\|\bm u\|^2}\,\bm u .
+\label{eq:mp-01-proj}
+\end{equation}
+If $\bm u$ is a unit vector, the projection simplifies to $(\bm x\cdot\bm u)\,\bm u$: the dot product is ``the coordinate of $\bm x$ in the direction $\bm u$''.
+
+\begin{center}
+\begin{tikzpicture}[scale=1.1,>=Stealth]
+  \draw[->,gray] (-0.3,0) -- (3.6,0); \draw[->,gray] (0,-0.3) -- (0,3.4);
+  \draw[->,very thick,blue] (0,0) -- (2,3) node[above] {$\bm x=(2,3)$};
+  \draw[->,very thick,red] (0,0) -- (1,1) node[right] {$\bm u=(1,1)$};
+  \draw[dashed] (-0.2,-0.2) -- (3.2,3.2);
+  \draw[->,thick,teal] (0,0) -- (2.5,2.5) node[right] {$\operatorname{proj}_{\bm u}\bm x=(2.5,2.5)$};
+  \draw[->,thick,orange] (2.5,2.5) -- (2,3) node[midway,above right] {$\bm r$};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}[title={Work it out: projection}]
+$\bm x=(2,3)$, $\bm u=(1,1)$. $\bm x\cdot\bm u=5$ and $\|\bm u\|^2=2$, so the projection is $\frac52(1,1)=(2.5,2.5)$, leaving $\bm r=(-0.5,0.5)$. Check: $\bm r\cdot\bm u=-0.5+0.5=0$; Pythagoras: $\|\bm x\|^2=13=12.5+0.5$.
+\end{example}
+
+\textbf{NLP connection}. The Jacobian of RMSNorm (Chapter 14, Advanced) is
+\[
+J=\frac1\rho\Big(I-\frac{\bm x\bm x^\top}{\|\bm x\|^2}\Big).
+\]
+You can read it without knowing matrices: applied to a vector $\bm v$ it gives $\frac1\rho\big(\bm v-\frac{\bm x\cdot\bm v}{\|\bm x\|^2}\bm x\big)$, and the bracket is exactly ``what remains after removing the component along $\bm x$'' from \eqref{eq:mp-01-proj}. So $J\bm x=\bm 0$: a perturbation along $\bm x$ (which only changes the length) does not change the output of RMSNorm. RoPE encodes position into vectors by rotation: a rotation does not change a vector's length, and after the query and the key are each rotated, their dot product depends only on the difference of the two rotation angles, that is, on the relative position (Chapter 14, Advanced; rotation matrices are in Chapter 2 of this booklet).
+
+\section{Linear combinations, span and linear independence}
+
+\subsection{Linear combinations and span}
+
+$c_1\bm v_1+c_2\bm v_2+\cdots+c_k\bm v_k$ is called a \textbf{linear combination} of $\bm v_1,\dots,\bm v_k$. The set of all their linear combinations is their \textbf{span}:
+\[
+\operatorname{span}(\bm v_1,\dots,\bm v_k)=\{c_1\bm v_1+\cdots+c_k\bm v_k:\ c_1,\dots,c_k\in\R\}.
+\]
+In $\R^3$, one nonzero vector spans a line through the origin; two non-collinear vectors span a plane through the origin.
+
+If the coefficients satisfy $c_i\ge0$ and $\sum_ic_i=1$, the combination is a \textbf{convex combination}, a kind of ``weighted average''. In the attention output $\bm y_i=\sum_j\alpha_{ij}\bm v_j$ the weights come from a softmax, are nonnegative and sum to 1, so it is a convex combination of the value vectors (Chapter 10); Chapter 24, Advanced, also points out that each step of a state space model is a convex combination of the old state and the new input.
+
+\subsection{Linear independence}
+
+If $c_1\bm v_1+\cdots+c_k\bm v_k=\bm 0$ has \textbf{only} the all-zero solution $c_1=\cdots=c_k=0$, the vectors are \textbf{linearly independent}; otherwise they are linearly dependent. Intuition: linear dependence means one of the vectors is ``redundant'' and can be built from the others, and removing it does not shrink the span.
+
+\begin{example}[title={Work it out: dependent or independent}]
+(1) $(1,2)$ and $(2,4)$: $2(1,2)-(2,4)=\bm 0$, linearly dependent (collinear).
+
+(2) $(1,0)$ and $(1,1)$: from $a(1,0)+b(1,1)=(a+b,b)=\bm 0$ we get $b=0$ and then $a=0$. Linearly independent.
+
+(3) Three vectors in $\R^2$, $(1,0),(0,1),(1,1)$: $(1,0)+(0,1)-(1,1)=\bm 0$, linearly dependent. In fact any three vectors in $\R^2$ are linearly dependent.
+\end{example}
+
+\section{Basis and dimension}
+
+A \textbf{basis} is a set of vectors that is linearly independent and spans the whole space. The most common one is the \textbf{standard basis}
+\[
+\bm e_1=(1,0,\dots,0),\quad \bm e_2=(0,1,0,\dots,0),\quad\dots,\quad \bm e_d=(0,\dots,0,1),
+\]
+so that $\bm x=\sum_ix_i\bm e_i$: the components are the coordinates in the standard basis.
+
+All bases of a space contain the same number of vectors, and this number is the \textbf{dimension}. The dimension of $\R^d$ is $d$; so $\R^d$ contains at most $d$ linearly independent vectors, and any $d$ linearly independent vectors form a basis. (A complete proof of this fact needs solving systems of linear equations and belongs to a linear algebra course; here you only need the conclusion and the intuition: each ``genuinely new direction'' adds one to the dimension.)
+
+\begin{example}[title={Work it out: changing the basis}]
+Take the basis $\bm b_1=(1,1)$, $\bm b_2=(1,-1)$ (they are orthogonal to each other). Writing $\bm x=(3,1)$ as $a\bm b_1+b\bm b_2=(a+b,a-b)$ gives $a=2,\ b=1$. Since $\bm b_1\perp\bm b_2$, the projection formula also works directly: $a=\frac{\bm x\cdot\bm b_1}{\|\bm b_1\|^2}=\frac42=2$ and $b=\frac{\bm x\cdot\bm b_2}{\|\bm b_2\|^2}=\frac22=1$.
+\end{example}
+
+\begin{keyidea}[title={Key idea: spanning the whole space $\Rightarrow$ only the zero vector is orthogonal to all of them}]
+If $\bm v_1,\dots,\bm v_n$ span $\R^d$ and some $\bm x$ satisfies $\bm x\cdot\bm v_i=0$ for all $i$, then $\bm x=\bm 0$.
+
+Proof: since they span the whole space, $\bm x$ itself can be written $\bm x=\sum_ia_i\bm v_i$. Then $\|\bm x\|^2=\bm x\cdot\bm x=\sum_ia_i\,(\bm x\cdot\bm v_i)=0$, so $\bm x=\bm 0$.
+
+Chapter 6, Advanced, uses exactly this when deriving word analogies: the context vectors $\{\bm v_c\}$ span the whole space, and a certain difference vector has a dot product close to 0 with every $\bm v_c$, so this difference vector is itself close to $\bm 0$.
+\end{keyidea}
+
+\textbf{NLP connection: low-dimensional subspaces}. LoRA (Chapter 13) does not update a big $d\times k$ weight matrix directly; it lets the update vary only within a subspace of dimension $r$ (such as 8 or 16), cutting the trained parameters from $dk$ to $r(d+k)$. Chapter 13, Advanced, notes that optimizing in a very low-dimensional random subspace recovers most of the performance of full fine-tuning. The notion of ``the dimension of a subspace'' comes from this section.
+
+\section{One-hot vectors and dense vectors}
+
+The most naive representation is \textbf{one-hot}: with $|V|$ words in the vocabulary, use $|V|$-dimensional vectors, and word number $w$ is the standard basis vector $\bm e_w$ (1 in position $w$ only). For example, with $V=\{\text{cat},\text{dog},\text{the}\}$, cat $=(1,0,0)$ and dog $=(0,1,0)$.
+
+The problems with one-hot: (1) the dimension equals the vocabulary size, often tens or hundreds of thousands (Chapter 6); (2) any two different words have dot product 0, cosine similarity 0 and distance $\sqrt2$, so ``cat'' and ``dog'' are as far apart as ``cat'' and ``democracy'': the vectors carry no information about similarity.
+
+A \textbf{dense vector} (a word embedding) has only a few hundred dimensions, each a real number, and similar words point in similar directions. Going from one-hot to dense is a ``table lookup'': row $w$ of the embedding table is the vector of word $w$ (in matrix form, $E^\top\bm e_w$; multiplying a matrix by a standard basis vector picks out exactly one row or column). By contrast, bag-of-words and TF-IDF vectors are also $|V|$-dimensional but have mostly zero components; they are called \textbf{sparse vectors}, and Chapter 20 compares sparse and dense retrieval.
+
+One-hot vectors also appear as ``target distributions'': the probability vector with 1 at the correct answer and 0 elsewhere (Chapter 1, Advanced, discusses why it pushes the optimal logits to infinity); Chapter 10, Advanced, describes attention weights as ``nearly one-hot'', meaning almost all the weight sits on one position.
+
+\section{High-dimensional geometry: some counter-intuitive facts}
+
+A space of hundreds of dimensions is very different from the familiar three-dimensional one. The following two facts are used directly in the Advanced parts. They use expectation and variance (Chapter 7 of this booklet introduces them systematically; here we only need three rules: the expectation of a product of independent random variables is the product of their expectations, the variance of a sum of independent random variables is the sum of their variances, and $\operatorname{Var}(cX)=c^2\operatorname{Var}(X)$).
+
+\subsection{The variance of a dot product and $1/\sqrt{d_k}$}
+
+Let the components of $\bm q,\bm k\in\R^{d_k}$ be mutually independent with mean 0 and variance 1. The dot product is $s=\sum_{i=1}^{d_k}q_ik_i$.
+\begin{itemize}
+  \item Mean of each term: $\mathbb E[q_ik_i]=\mathbb E[q_i]\mathbb E[k_i]=0$, so $\mathbb E[s]=0$.
+  \item Variance of each term: $\operatorname{Var}(q_ik_i)=\mathbb E[q_i^2k_i^2]-0=\mathbb E[q_i^2]\,\mathbb E[k_i^2]=1\cdot1=1$.
+  \item The $d_k$ terms are independent, so the variances add: $\operatorname{Var}(s)=d_k$, standard deviation $\sqrt{d_k}$.
+\end{itemize}
+So the higher the dimension, the larger the ``typical size'' of the dot product: with $d_k=64$ the standard deviation is 8. Scores this large fed into a softmax make attention almost one-hot, with gradients close to zero. After dividing by $\sqrt{d_k}$, $\operatorname{Var}(s/\sqrt{d_k})=d_k/d_k=1$ and the scores are back in a normal range. This is exactly the variance argument of Chapter 10, Advanced.
+
+\subsection{Random vectors are almost perpendicular}
+
+Keep the assumption that the components are independent with mean 0 and variance 1. By the same calculation, $\|\bm x\|^2=\sum_ix_i^2$ has mean $d$, and for large $d$ it is relatively very concentrated, so $\|\bm x\|\approx\sqrt d$ (lengths ``concentrate'' too). Hence the cosine of two independent random vectors,
+\[
+\cos(\bm x,\bm y)=\frac{\bm x\cdot\bm y}{\|\bm x\|\|\bm y\|}\approx\frac{\bm x\cdot\bm y}{d},
+\]
+has mean about 0 and standard deviation about $\sqrt d/d=1/\sqrt d$. That is about 0.1 for $d=100$ and 0.01 for $d=10000$: \textbf{in high dimensions, two directions picked at random are almost perpendicular}. Two consequences:
+\begin{itemize}
+  \item The good side: a space of a few hundred dimensions can hold a great many directions that ``barely interfere with each other'', one geometric reason why distributed representations have such large capacity.
+  \item An observable effect: right after initialization, all cosine similarities are squeezed near 0 (the experiment in Chapter 20, Advanced, starts from exactly this and divides by a temperature $\tau$ to magnify the differences).
+\end{itemize}
+
+The numpy code below checks both facts (sampling from the standard normal distribution).
+
+\begin{lstlisting}
+import numpy as np
+rng = np.random.default_rng(0)
+for d in [10, 100, 1000, 10000]:
+    x = rng.standard_normal((2000, d))
+    y = rng.standard_normal((2000, d))
+    cos = (x * y).sum(1) / (np.linalg.norm(x, axis=1) * np.linalg.norm(y, axis=1))
+    print("d=%5d  std(cos)=%.4f  1/sqrt(d)=%.4f  mean|x|/sqrt(d)=%.3f"
+          % (d, cos.std(), 1 / np.sqrt(d), np.linalg.norm(x, axis=1).mean() / np.sqrt(d)))
+dk = 64
+q = rng.standard_normal((100000, dk))
+k = rng.standard_normal((100000, dk))
+s = (q * k).sum(1)
+print("Var(q.k) = %.1f   Var(q.k/sqrt(dk)) = %.3f" % (s.var(), (s / np.sqrt(dk)).var()))
+\end{lstlisting}
+Output:
+\begin{lstlisting}[numbers=none]
+d=   10  std(cos)=0.3123  1/sqrt(d)=0.3162  mean|x|/sqrt(d)=0.972
+d=  100  std(cos)=0.0979  1/sqrt(d)=0.1000  mean|x|/sqrt(d)=0.999
+d= 1000  std(cos)=0.0320  1/sqrt(d)=0.0316  mean|x|/sqrt(d)=0.999
+d=10000  std(cos)=0.0100  1/sqrt(d)=0.0100  mean|x|/sqrt(d)=1.000
+Var(q.k) = 63.8   Var(q.k/sqrt(dk)) = 0.997
+\end{lstlisting}
+
+\begin{summarybox}
+\begin{itemize}
+  \item A vector is an ordered list of numbers and also an arrow with a direction and a length; addition puts arrows head to tail, and scaling changes the length.
+  \item The dot product $\bm x\cdot\bm y=\sum_ix_iy_i=\|\bm x\|\|\bm y\|\cos\theta$ reflects both direction and length.
+  \item Norms: L2 (length), L1 (sum of absolute values of the components), L$\infty$ (largest absolute value); normalization keeps only the direction.
+  \item Cauchy--Schwarz $|\bm x\cdot\bm y|\le\|\bm x\|\|\bm y\|$ (proved with the discriminant) guarantees that cosine similarity lies in $[-1,1]$.
+  \item The projection $\frac{\bm x\cdot\bm u}{\|\bm u\|^2}\bm u$ splits a vector into an ``along'' part and a ``perpendicular'' part; the RMSNorm Jacobian is such a projection.
+  \item Span, linear independence, basis and dimension describe ``how many genuinely independent directions there are''; LoRA restricts updates to a low-dimensional subspace.
+  \item One-hot vectors are mutually orthogonal and carry no similarity; dense vectors encode similarity as direction.
+  \item In high dimensions the variance of a dot product grows linearly with the dimension (hence the division by $\sqrt{d_k}$), and random vectors are almost perpendicular (cosine about $\pm1/\sqrt d$).
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+Find the L1, L2 and L$\infty$ norms of $\bm x=(1,-2,2)$, and the unit vector with the same direction.
+\end{exercise}
+\begin{solution}
+$\|\bm x\|_1=1+2+2=5$, $\|\bm x\|_2=\sqrt{1+4+4}=3$, $\|\bm x\|_\infty=2$. The unit vector is $\bm x/3=(\frac13,-\frac23,\frac23)$.
+\end{solution}
+
+\begin{exercise}
+$\bm u=(1,2,3)$, $\bm v=(4,-5,6)$. Find $\bm u\cdot\bm v$ and the cosine similarity (to 3 decimal places), and check the Cauchy--Schwarz inequality.
+\end{exercise}
+\begin{solution}
+$\bm u\cdot\bm v=4-10+18=12$. $\|\bm u\|=\sqrt{14}\approx3.742$ and $\|\bm v\|=\sqrt{77}\approx8.775$, so the cosine is $12/(3.742\times8.775)\approx12/32.83\approx0.365$. $|12|\le32.83$ holds.
+\end{solution}
+
+\begin{exercise}
+Find the real number $a$ for which $(1,a,2)$ is orthogonal to $(3,1,-1)$.
+\end{exercise}
+\begin{solution}
+$3+a-2=0$, so $a=-1$.
+\end{solution}
+
+\begin{exercise}
+Find the projection of $\bm x=(1,2,3)$ onto $\bm u=(1,1,1)$ and the perpendicular part $\bm r$, and check that $\bm r\perp\bm u$ and Pythagoras' theorem.
+\end{exercise}
+\begin{solution}
+$\bm x\cdot\bm u=6$ and $\|\bm u\|^2=3$, so the projection is $2(1,1,1)=(2,2,2)$ and $\bm r=(-1,0,1)$. $\bm r\cdot\bm u=-1+0+1=0$. $\|\bm x\|^2=14=\|(2,2,2)\|^2+\|\bm r\|^2=12+2$. Notice that the projection $(2,2,2)$ replaces every component by the mean 2: subtracting the mean (the first step of LayerNorm) removes the component along $\bm 1$.
+\end{solution}
+
+\begin{exercise}
+Prove that for $\bm x\in\R^d$, (a) $\|\bm x\|_\infty\le\|\bm x\|_2\le\|\bm x\|_1$; (b) $\|\bm x\|_1\le\sqrt d\,\|\bm x\|_2$ (hint: apply Cauchy--Schwarz to $(|x_1|,\dots,|x_d|)$ and $\bm 1$). Check with $\bm x=(1,-2,2)$.
+\end{exercise}
+\begin{solution}
+(a) Let $|x_m|$ be the largest; then $\|\bm x\|_2^2=\sum_ix_i^2\ge x_m^2$, which gives the first inequality; $\|\bm x\|_1^2=(\sum_i|x_i|)^2=\sum_ix_i^2+\sum_{i\ne j}|x_i||x_j|\ge\sum_ix_i^2$, which gives the second. (b) $\|\bm x\|_1=\sum_i|x_i|\cdot1\le\sqrt{\sum_ix_i^2}\sqrt{\sum_i1^2}=\sqrt d\|\bm x\|_2$. Check: $2\le3\le5$, and $5\le\sqrt3\times3\approx5.196$.
+\end{solution}
+
+\begin{exercise}
+Are $(1,0,1),(0,1,1),(1,1,2)$ linearly independent? What is the dimension of their span?
+\end{exercise}
+\begin{solution}
+$(1,0,1)+(0,1,1)=(1,1,2)$, so they are linearly dependent. The first two are not collinear and are linearly independent, so they span a plane: the dimension is 2.
+\end{solution}
+
+\begin{exercise}
+Following the proof of the triangle inequality, show that orthogonal $\bm x,\bm y$ satisfy $\|\bm x-\bm y\|=\|\bm x+\bm y\|$, and explain why any two one-hot vectors are at distance $\sqrt2$.
+\end{exercise}
+\begin{solution}
+$\|\bm x\pm\bm y\|^2=\|\bm x\|^2\pm2\,\bm x\cdot\bm y+\|\bm y\|^2=\|\bm x\|^2+\|\bm y\|^2$ (since $\bm x\cdot\bm y=0$), so the two are equal. Different one-hot vectors $\bm e_a,\bm e_b$ are orthogonal with length 1, so $\|\bm e_a-\bm e_b\|^2=1+1=2$ and the distance is $\sqrt2$, whichever two words they are.
+\end{solution}
+
+\begin{exercise}
+(Chapter 14, Advanced) Let $\bm x=(1,1)$ and $\bm v=(3,1)$. Compute $\bm r=\bm v-\frac{\bm x\cdot\bm v}{\|\bm x\|^2}\bm x$, check that $\bm r\cdot\bm x=0$, and check that applying the same operation to $\bm r$ again changes nothing (projecting twice equals projecting once).
+\end{exercise}
+\begin{solution}
+$\bm x\cdot\bm v=4$ and $\|\bm x\|^2=2$, so $\bm r=(3,1)-2(1,1)=(1,-1)$. $\bm r\cdot\bm x=1-1=0$. Applying it again: $\bm r\cdot\bm x=0$, so the part subtracted is $\bm 0$ and the result is still $(1,-1)$. This is the 2-D version of ``$J\bm x=\bm 0$ and the gradient is orthogonal to $\bm x$''.
+\end{solution}
+
+\begin{exercise}
+(Chapter 10, Advanced) (a) The components of $\bm q,\bm k$ are independent with mean 0 and variance $\sigma^2$. Find $\operatorname{Var}(\bm q\cdot\bm k)$ and the divisor that makes the scaled variance 1. (b) With $d_k=128,\ \sigma=1$, what is the standard deviation of the unscaled scores?
+\end{exercise}
+\begin{solution}
+(a) Each term has $\operatorname{Var}(q_ik_i)=\mathbb E[q_i^2]\mathbb E[k_i^2]=\sigma^4$; adding $d_k$ independent terms gives $d_k\sigma^4$; dividing by $\sigma^2\sqrt{d_k}$ makes the variance 1. (b) $\sqrt{128}\approx11.3$. When scores differ by more than ten units, the softmax gives almost all the weight to the largest one.
+\end{solution}
+
+\begin{exercise}
+Let each component of $\bm x,\bm y\in\{+1,-1\}^d$ be independently $+1$ or $-1$ with equal probability. (a) Show that $\|\bm x\|=\|\bm y\|=\sqrt d$ exactly. (b) Find the mean and standard deviation of $\cos(\bm x,\bm y)$. (c) For $d=10000$, what is the typical size of the cosine?
+\end{exercise}
+\begin{solution}
+(a) Each $x_i^2=1$, so $\|\bm x\|^2=d$. (b) $\cos=\frac1d\sum_ix_iy_i$. Each $x_iy_i$ is also $\pm1$ with equal probability, with mean 0 and variance 1; the $d$ terms are independent, so the sum has variance $d$, and multiplying by $\frac1{d^2}$ gives $\operatorname{Var}(\cos)=\frac1d$. So the mean is 0 and the standard deviation is $\frac1{\sqrt d}$. (c) $\frac1{100}=0.01$: two random directions are almost orthogonal.
+\end{solution}

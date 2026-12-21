@@ -1,0 +1,530 @@
+\chapter{Probability Basics}
+\label{mp:07}
+
+\begin{intuition}
+Type the beginning of a sentence, ``This morning I drank a cup of'', into a phone keyboard, and the suggestion bar offers ``coffee'', ``milk'', ``water''. The keyboard is not ``sure'' which word you want. What it holds is a \textbf{probability table}: ``coffee'' perhaps 40\%, ``milk'' 25\%, ``water'' 15\%, and so on. The whole job of a language model is to produce such a table for ``the next word''; training it, evaluating it and sampling text from it all use the tools of this chapter.
+
+This chapter starts from the dice and playing cards of high school and walks step by step to what the Advanced parts of the notes actually use: conditional probability and the chain rule (the skeleton of a language model), independence and conditional independence (the assumptions of Naive Bayes and HMMs), Bayes' rule, the common distributions, expectation and variance (the basis of initialization and of the $\sqrt{d_k}$ scaling), the law of large numbers and the central limit theorem (error bars in evaluation), and finally Beta/Dirichlet priors (smoothing) and sampling with a temperature (text generation).
+\end{intuition}
+
+\section*{Where the notes use this}
+
+The table below was compiled by searching the beginner and Advanced parts of the main book for keywords (``Chapter $N$, Advanced'' means the Advanced part at the end of Chapter $N$ of the main book).
+
+\begin{center}
+\small
+\begin{tabular}{p{0.30\textwidth}p{0.20\textwidth}p{0.40\textwidth}}
+\toprule
+Item in this chapter & Beginner parts & Advanced parts\\
+\midrule
+Conditional probability, chain rule & Chapters 1, 3 & Chapters 3, 7, 11, Advanced ($n$-grams, HMMs, autoregressive factorization)\\
+Independence and conditional independence & Chapters 4, 7 & Chapters 4, 7, 10, 20, Advanced (Naive Bayes, HMMs, $\sqrt{d_k}$, BIM)\\
+Bayes' rule & Chapters 1, 4 & Chapters 4, 20, 23, Advanced\\
+Bernoulli, binomial & -- & Chapters 4, 12, 18, 21, Advanced\\
+Categorical, multinomial & Chapter 9 (sampling) & Chapters 4, 6, 9, 16, Advanced\\
+Geometric & -- & Chapter 20, Advanced (HNSW levels)\\
+Uniform, Gaussian & -- & Chapter 5, Advanced (initialization); Chapters 12, 18, Advanced (normal approximation)\\
+Expectation and its linearity & Chapter 1 & Chapters 13, 16, 23, Advanced (unbiased estimates, REINFORCE)\\
+Variance, covariance, variance of sums & Chapters 10, 16 & Chapters 5, 9, 10, 12, 16, Advanced\\
+Law of large numbers, CLT, Hoeffding & -- & Chapters 12, 13, 18, 21, Advanced\\
+Beta / Dirichlet priors & Chapters 3, 4 (add-one smoothing) & Chapters 3, 4, Advanced (smoothing = Dirichlet prior)\\
+Sampling with temperature & Chapters 9, 24 & Chapters 9, 13, Advanced\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Chapter 1 of the main book already gave a one-page introduction to conditional probability, the chain rule, Bayes' rule and expectation; this chapter develops them fully and adds everything else the Advanced parts need.
+
+\section{Sample spaces, events and the basic rules of probability}
+
+\paragraph{Sample spaces and events} Perform a random experiment once. The set of all possible outcomes is called the \textbf{sample space}, written $\Omega$. For one roll of a die, $\Omega=\{1,2,3,4,5,6\}$; for drawing a random word from a corpus, $\Omega$ is the vocabulary. A subset of $\Omega$ is called an \textbf{event}, for example ``roll an even number'', $A=\{2,4,6\}$.
+
+\paragraph{The three rules of probability} A probability $P$ assigns a number to each event such that:
+\begin{enumerate}
+  \item non-negativity: $P(A)\ge0$;
+  \item normalization: $P(\Omega)=1$;
+  \item additivity: if $A$ and $B$ are mutually exclusive ($A\cap B=\varnothing$), then $P(A\cup B)=P(A)+P(B)$.
+\end{enumerate}
+All other rules follow from these three:
+\begin{itemize}
+  \item Complement: $P(\bar A)=1-P(A)$ (because $A$ and $\bar A$ are mutually exclusive and together make up $\Omega$).
+  \item Inclusion--exclusion: $P(A\cup B)=P(A)+P(B)-P(A\cap B)$ ($A\cap B$ was added twice, so subtract it once).
+  \item If all outcomes are equally likely, $P(A)=|A|/|\Omega|$. This is the ``classical probability'' of high school.
+\end{itemize}
+
+\begin{example}
+The toy corpus ``the cat sat on the mat'' has 6 words (tokens). Pick a random position: the probability of getting the is $2/6=1/3$; the probability of getting the or cat is $2/6+1/6=1/2$ (the two are mutually exclusive). The probability of getting ``a word starting with t or a word with three letters'': two positions start with t (the, the), five positions have three letters (the, cat, sat, the, mat; on has only two), and the intersection has 2 positions, so the probability is $(2+5-2)/6=5/6$.
+\end{example}
+
+\paragraph{Joint and marginal probabilities} $P(A\cap B)$ is often written $P(A,B)$ and called the \textbf{joint probability}. If $B_1,\dots,B_k$ split $\Omega$ into non-overlapping pieces, then
+\begin{equation}
+P(A)=\sum_{i=1}^kP(A,B_i),
+\label{eq:mp-07-marginal}
+\end{equation}
+which is called \textbf{marginalization}: we ``sum out'' a variable we do not care about. In Chapter 13, Advanced of the main book, ``summing over reasoning paths to get the probability of an answer'' is exactly this step.
+
+\section{Conditional probability and the chain rule}
+
+\paragraph{Conditional probability} Given that $B$ has happened, the probability that $A$ happens is
+\begin{equation}
+P(A\mid B)=\frac{P(A,B)}{P(B)}\qquad(P(B)>0).
+\label{eq:mp-07-cond}
+\end{equation}
+Intuition: once we know $B$, the world shrinks to the piece $B$; the fraction of that piece taken up by $A$ is the conditional probability.
+
+\begin{example}
+Of 100 emails, 30 are spam; 15 emails contain the word winner, and 12 of those are spam. So
+$P(\text{winner}\mid\text{spam})=12/30=0.4$, whereas $P(\text{spam}\mid\text{winner})=12/15=0.8$.
+The two conditional probabilities go in opposite directions and have completely different values; mixing them up is the most common error in probability.
+\end{example}
+
+\paragraph{The multiplication rule and the chain rule} Multiplying both sides of \eqref{eq:mp-07-cond} by $P(B)$ gives $P(A,B)=P(B)\,P(A\mid B)$. Applying this repeatedly gives the \textbf{chain rule of probability}:
+\begin{equation}
+P(x_1,x_2,\dots,x_n)=P(x_1)\,P(x_2\mid x_1)\,P(x_3\mid x_1,x_2)\cdots P(x_n\mid x_1,\dots,x_{n-1})=\prod_{t=1}^nP(x_t\mid x_{<t}).
+\label{eq:mp-07-chain}
+\end{equation}
+This identity involves \textbf{no approximation at all}. It splits ``the probability of the whole sentence'' into a product of ``predict the next word'' steps, which is exactly the mathematical skeleton of GPT-style models (Chapter 3 and Chapter 11, Advanced of the main book).
+
+\begin{example}
+Suppose $P(\text{the})=0.05$, $P(\text{cat}\mid\text{the})=0.01$ and $P(\text{sat}\mid\text{the cat})=0.2$. Then
+$P(\text{the cat sat})=0.05\times0.01\times0.2=10^{-4}$.
+The longer the sentence, the smaller the product, so in practice we always take logarithms and turn the product into a sum.
+\end{example}
+
+\paragraph{The law of total probability} Expanding each term of \eqref{eq:mp-07-marginal} with the multiplication rule:
+\begin{equation}
+P(A)=\sum_iP(B_i)\,P(A\mid B_i).
+\label{eq:mp-07-total}
+\end{equation}
+This is where the denominator of Bayes' rule comes from.
+
+\section{Independence and conditional independence}
+
+\paragraph{Independence} If $P(A,B)=P(A)P(B)$, we say $A$ and $B$ are \textbf{independent}. Equivalently (when $P(B)>0$), $P(A\mid B)=P(A)$: knowing $B$ does not help at all in judging $A$. Two coin flips are independent; ``the previous word is New'' and ``the next word is York'' are clearly not.
+
+\paragraph{Conditional independence} If $P(A,B\mid C)=P(A\mid C)\,P(B\mid C)$, we say $A$ and $B$ are \textbf{conditionally independent} given $C$. This is different from independence, and neither implies the other.
+
+\begin{example}
+If a movie review contains both ``brilliant'' and ``recommend'', these two words are clearly related (not independent): both are common in positive reviews and both are rare in negative ones. But if we \emph{already know} that the review is positive, seeing ``brilliant'' tells us almost nothing extra about whether ``recommend'' appears: given the class, they are approximately conditionally independent. All of the correlation between the two words ``passes through'' the class.
+\end{example}
+
+\paragraph{The assumptions of two important models}
+\begin{itemize}
+  \item \textbf{Naive Bayes} (Chapter 4 of the main book): given the class $c$, the words of a document are conditionally independent,
+  $P(w_1,\dots,w_L\mid c)=\prod_{i}P(w_i\mid c)$.
+  \item \textbf{Hidden Markov models} (HMMs, Chapter 7 of the main book): the chain rule \eqref{eq:mp-07-chain} holds exactly, and the HMM adds two conditional independence assumptions, the Markov assumption $P(s_t\mid s_{<t},o_{<t})=P(s_t\mid s_{t-1})$ and the output independence assumption $P(o_t\mid s_{\le t},o_{<t})=P(o_t\mid s_t)$, so that
+  $P(s_{1:n},o_{1:n})=\prod_tP(s_t\mid s_{t-1})P(o_t\mid s_t)$.
+\end{itemize}
+These assumptions are ``not true'', but they cut the number of parameters from astronomical to manageable and make dynamic programming possible.
+
+\section{Bayes' rule}
+
+From the multiplication rule $P(A,B)=P(A)P(B\mid A)=P(B)P(A\mid B)$ we immediately get \textbf{Bayes' rule}:
+\begin{equation}
+P(A\mid B)=\frac{P(B\mid A)\,P(A)}{P(B)}=\frac{P(B\mid A)\,P(A)}{\sum_{A'}P(B\mid A')\,P(A')}.
+\label{eq:mp-07-bayes}
+\end{equation}
+In a classification problem, $A$ is the class $c$ and $B$ is the observed document $d$:
+\[
+\underbrace{P(c\mid d)}_{\text{posterior}}\ \propto\ \underbrace{P(d\mid c)}_{\text{likelihood}}\ \underbrace{P(c)}_{\text{prior}} .
+\]
+``$\propto$'' reads ``is proportional to'': the denominator $P(d)$ does not depend on $c$, so it can be dropped when comparing classes.
+
+\begin{example}
+1\% of emails are phishing. A detector catches 95\% of phishing emails, but also flags 5\% of normal emails by mistake. An email is flagged; what is the probability that it really is phishing?
+\[
+P(\text{phishing}\mid\text{flag})=\frac{0.01\times0.95}{0.01\times0.95+0.99\times0.05}=\frac{0.0095}{0.059}\approx0.161 .
+\]
+Only about 16\%! Because normal emails are so numerous, the absolute number of false alarms (0.0495) far exceeds the number of true alarms (0.0095). Ignoring the prior is called the ``base-rate fallacy''.
+\end{example}
+
+\paragraph{The log-odds form} For two classes, divide the two posteriors and the denominator cancels:
+\[
+\log\frac{P(c_1\mid d)}{P(c_2\mid d)}=\log\frac{P(c_1)}{P(c_2)}+\log\frac{P(d\mid c_1)}{P(d\mid c_2)} .
+\]
+``Posterior log-odds = prior log-odds + evidence.'' In Naive Bayes the evidence is in turn a sum of one contribution per word, so Naive Bayes is really a linear classifier (Chapter 4, Advanced of the main book).
+
+\section{Random variables and discrete distributions}
+
+\paragraph{Random variables} A \textbf{random variable} is a rule that turns the outcome of an experiment into a number. It is written with a capital letter $X$, and the specific values it takes with lowercase $x$. A discrete random variable is described by its \textbf{probability mass function} (pmf) $p(x)=P(X=x)$, with $p(x)\ge0$ and $\sum_xp(x)=1$. The notation $X\sim p$ reads ``$X$ follows the distribution $p$''.
+
+The following five discrete distributions appear again and again in the notes.
+
+\paragraph{1. Bernoulli distribution} $X\in\{0,1\}$ with $P(X=1)=p$, written $X\sim\mathrm{Bernoulli}(p)$. It fits on one line: $p(x)=p^x(1-p)^{1-x}$. Example: a system answers a question correctly ($X=1$) or not ($X=0$).
+
+\paragraph{2. Categorical distribution} $X\in\{1,\dots,K\}$ with $P(X=k)=\theta_k$ and $\sum_k\theta_k=1$, written $\mathrm{Categorical}(\bm\theta)$. It is the multi-class version of the Bernoulli. \textbf{The softmax distribution a language model outputs at each step is a categorical distribution}, with $K$ the vocabulary size.
+
+\paragraph{3. Binomial distribution} Perform $n$ independent Bernoulli trials with success rate $p$. The number of successes $X$ follows the binomial distribution $\mathrm{Binomial}(n,p)$:
+\begin{equation}
+P(X=k)=\binom nk p^k(1-p)^{n-k},\qquad k=0,1,\dots,n .
+\label{eq:mp-07-binom}
+\end{equation}
+$\binom nk$ is the number of ways to choose which $k$ of the $n$ trials succeed, and $p^k(1-p)^{n-k}$ is the probability of one particular such order.
+
+\begin{example}
+A system's true accuracy is $0.8$. The probability that it gets exactly 8 out of 10 questions right is $\binom{10}{8}0.8^8\,0.2^2=45\times0.16777\times0.04\approx0.302$. In other words, even with a true accuracy of 80\%, the chance of measuring ``80\%'' is only about one in three: scores on small test sets fluctuate a lot.
+\end{example}
+
+\paragraph{4. Geometric distribution} Repeat independent trials with success rate $p$ until the first success. The number of trials used, $X$, follows the geometric distribution:
+\[
+P(X=k)=(1-p)^{k-1}p,\qquad k=1,2,\dots;\qquad P(X>k)=(1-p)^k .
+\]
+(The first $k-1$ trials fail and the $k$-th succeeds.) We will see later that its mean is $1/p$. HNSW in Chapter 20, Advanced of the main book assigns each point a random ``top level'', and the number of levels follows a geometric-type distribution: each level up keeps a fixed fraction $c<1$ of the points, so level $\ell$ has about $Nc^\ell$ points and there are about $\log_{1/c}N$ levels in total.
+
+\paragraph{5. Multinomial distribution} Draw $L$ times independently from a categorical distribution. The counts of the categories $\bm x=(x_1,\dots,x_K)$ (with $\sum_kx_k=L$) follow the multinomial distribution:
+\begin{equation}
+P(\bm x)=\frac{L!}{x_1!\cdots x_K!}\prod_{k=1}^K\theta_k^{x_k}.
+\label{eq:mp-07-multinomial}
+\end{equation}
+It is the multi-class version of the binomial, and it is exactly the probability of a ``bag of words'' document in multinomial Naive Bayes (Chapter 4, Advanced of the main book).
+
+\begin{example}
+In some class the three words have probabilities good $0.5$, bad $0.3$, film $0.2$. The probability that a 5-word document contains good twice, bad once and film twice is
+$\frac{5!}{2!\,1!\,2!}\times0.5^2\times0.3\times0.2^2=30\times0.25\times0.3\times0.04=0.09$.
+\end{example}
+
+\section{Continuous distributions and densities}
+
+Quantities like height or the initial value of a weight can take continuous values. Then the probability of being ``exactly equal to some number'' is 0, and we use a \textbf{probability density function} (pdf) $f(x)$ instead:
+\[
+P(a\le X\le b)=\int_a^bf(x)\,dx,\qquad f(x)\ge0,\qquad\int_{-\infty}^{\infty}f(x)\,dx=1 .
+\]
+A density is not itself a probability (it can exceed 1); the \textbf{area} under the density curve is the probability. Replace $\sum$ by $\int$ and $p(x)$ by $f(x)\,dx$ in the discrete formulas, and almost every result carries over unchanged.
+
+\paragraph{The uniform distribution} $X\sim U[a,b]$: $f(x)=\frac1{b-a}$ for $a\le x\le b$ and 0 elsewhere: ``pick any number in the interval''. The random-number generator \texttt{rand()} on a computer gives $U[0,1]$.
+
+\paragraph{The Gaussian (normal) distribution} $X\sim\mathcal N(\mu,\sigma^2)$:
+\begin{equation}
+f(x)=\frac{1}{\sigma\sqrt{2\pi}}\exp\!\Big(-\frac{(x-\mu)^2}{2\sigma^2}\Big).
+\label{eq:mp-07-gauss}
+\end{equation}
+$\mu$ is the center and $\sigma$ controls the width. $\mathcal N(0,1)$ is called the \textbf{standard normal distribution}, usually written $Z$. Any normal variable can be \textbf{standardized}: $Z=(X-\mu)/\sigma\sim\mathcal N(0,1)$. A few numbers worth remembering:
+\[
+P(|Z|\le1)\approx0.683,\quad P(|Z|\le1.96)\approx0.95,\quad P(|Z|\le2)\approx0.954,\quad P(|Z|\le3)\approx0.997 .
+\]
+
+\begin{center}
+\begin{tikzpicture}[x=1.1cm,y=4cm]
+  \fill[blue!12] (-1.96,0) -- plot[domain=-1.96:1.96,samples=60,smooth] (\x,{exp(-((\x)^2)/2)/sqrt(2*pi)}) -- (1.96,0) -- cycle;
+  \draw[->] (-3.6,0) -- (3.8,0) node[right] {$z$};
+  \draw[thick,blue!60!black] plot[domain=-3.4:3.4,samples=80,smooth] (\x,{exp(-((\x)^2)/2)/sqrt(2*pi)});
+  \foreach \t in {-3,-2,-1,0,1,2,3} \draw (\t,0) -- (\t,-0.02) node[below] {\small $\t$};
+  \node at (0,0.17) {\small area $0.95$};
+  \draw[dashed] (-1.96,0) -- (-1.96,0.16); \draw[dashed] (1.96,0) -- (1.96,0.16);
+  \node[above] at (1.96,0.16) {\small $1.96$};
+\end{tikzpicture}
+\end{center}
+
+Why is the normal distribution everywhere? The answer is the central limit theorem below: a sum of many independent small effects is approximately normal.
+
+\section{Expectation and its linearity}
+
+\paragraph{Definition} The \textbf{expectation} of a random variable is ``the probability-weighted average'':
+\[
+\mathbb E[X]=\sum_xx\,p(x)\quad\text{(discrete)},\qquad \mathbb E[X]=\int x\,f(x)\,dx\quad\text{(continuous)}.
+\]
+The expectation of a function works the same way: $\mathbb E[g(X)]=\sum_xg(x)p(x)$. When we want to stress that ``$X$ is drawn from the distribution $p$'' we write $\mathbb E_{x\sim p}[g(x)]$ or $\mathbb E_p[g]$.
+
+\begin{example}
+Die: $\mathbb E[X]=(1+2+\cdots+6)/6=3.5$. Bernoulli: $\mathbb E[X]=1\cdot p+0\cdot(1-p)=p$. Indicator variable $\mathbb 1[A]$ (1 if $A$ happens, 0 otherwise): $\mathbb E\,\mathbb 1[A]=P(A)$. \textbf{A probability is the expectation of an indicator.}
+\end{example}
+
+\paragraph{Linearity of expectation} For any random variables $X,Y$ and constants $a,b$:
+\begin{equation}
+\mathbb E[aX+bY]=a\,\mathbb E[X]+b\,\mathbb E[Y].
+\label{eq:mp-07-linear}
+\end{equation}
+Proof (discrete case): $\mathbb E[aX+bY]=\sum_{x,y}(ax+by)p(x,y)=a\sum_xx\sum_yp(x,y)+b\sum_yy\sum_xp(x,y)=a\,\mathbb E X+b\,\mathbb E Y$, using marginalization \eqref{eq:mp-07-marginal} in the middle. \textbf{Note: $X$ and $Y$ need not be independent at all.}
+
+\begin{example}
+Shuffle an $n$-word sentence at random. On average, how many words stay in their original position? Let $X_i=\mathbb 1[\text{word }i\text{ stays in place}]$, so $P(X_i=1)=1/n$. These $X_i$ are not independent of each other, but linearity still holds: $\mathbb E\big[\sum_iX_i\big]=n\cdot\frac1n=1$. However long the sentence, the average is exactly 1.
+\end{example}
+
+\paragraph{Expectation of a product of independent variables} If $X,Y$ are independent, then $\mathbb E[XY]=\mathbb E[X]\,\mathbb E[Y]$ (because $p(x,y)=p(x)p(y)$, so the double sum factors). Without independence this generally fails.
+
+\paragraph{Unbiased estimates and Monte Carlo} When we want $\mathbb E_p[g]$ but cannot compute the sum, we draw $N$ samples from $p$ and estimate it by the average $\frac1N\sum_ig(x_i)$. This is called a \textbf{Monte Carlo estimate}. By linearity its expectation is exactly $\mathbb E_p[g]$; we say it is \textbf{unbiased}.
+
+\paragraph{NLP connection} REINFORCE in Chapter 16, Advanced of the main book uses $R\,\nabla\log\pi(y)$ with $y\sim\pi$ as an unbiased estimate of the gradient; subtracting a baseline $b$ that does not depend on the sample does not change the expectation, because
+$\mathbb E_{y\sim\pi}[b\,\nabla\log\pi(y)]=b\sum_y\pi(y)\frac{\nabla\pi(y)}{\pi(y)}=b\,\nabla\sum_y\pi(y)=b\,\nabla1=0$.
+Self-consistency in Chapter 13, Advanced uses the vote frequency $\frac1N\sum_i\mathbb 1[y_i=y]$ as an unbiased estimate of the answer probability $p(y\mid x)$.
+
+\section{Variance, covariance and the variance of sums}
+
+\paragraph{Variance} Expectation tells us ``where the center is''; \textbf{variance} tells us ``how spread out'' the values are:
+\begin{equation}
+\operatorname{Var}(X)=\mathbb E\big[(X-\mathbb E X)^2\big]=\mathbb E[X^2]-(\mathbb E X)^2 .
+\label{eq:mp-07-var}
+\end{equation}
+For the second equality, expand the square: $\mathbb E[X^2-2X\mu+\mu^2]=\mathbb E[X^2]-2\mu^2+\mu^2$ (with $\mu=\mathbb E X$). The square root of the variance, $\sigma=\sqrt{\operatorname{Var}X}$, is called the \textbf{standard deviation} and has the same units as $X$. A useful property: $\operatorname{Var}(aX+b)=a^2\operatorname{Var}(X)$. Shifting does not change the spread, and scaling by $a$ scales the variance by $a^2$.
+
+\begin{example}
+Die: $\mathbb E[X^2]=(1+4+9+16+25+36)/6=91/6$, so $\operatorname{Var}=91/6-3.5^2=35/12\approx2.917$.
+Bernoulli: $\mathbb E[X^2]=p$ (because $0^2=0$ and $1^2=1$), so $\operatorname{Var}=p-p^2=p(1-p)$, largest at $p=0.5$.
+Uniform $U[-a,a]$: mean 0 and $\operatorname{Var}=\int_{-a}^{a}\frac{x^2}{2a}dx=\frac{1}{2a}\cdot\frac{2a^3}{3}=\frac{a^2}{3}$.
+Normal $\mathcal N(\mu,\sigma^2)$: mean $\mu$, variance $\sigma^2$ (the parameters in the name are exactly these two quantities).
+Geometric: mean $1/p$, variance $(1-p)/p^2$.
+\end{example}
+
+\paragraph{Covariance and correlation} Whether two variables ``go up and down together'' is measured by the \textbf{covariance}:
+\[
+\operatorname{Cov}(X,Y)=\mathbb E\big[(X-\mathbb EX)(Y-\mathbb EY)\big]=\mathbb E[XY]-\mathbb E[X]\,\mathbb E[Y].
+\]
+A positive value means they move together, a negative value that they move in opposite directions. Independence $\Rightarrow$ covariance 0 (but not the other way round). Dividing the covariance by the two standard deviations gives the \textbf{correlation coefficient} $\rho\in[-1,1]$. Note $\operatorname{Var}(X)=\operatorname{Cov}(X,X)$. For a random vector $\bm g$, arranging all the $\operatorname{Cov}(g_i,g_j)$ in a matrix gives the \textbf{covariance matrix}; its diagonal sum (trace) is the sum of the variances of the components, which Chapter 16, Advanced uses as the ``total variance'' of a gradient estimate.
+
+\paragraph{The variance of a sum} This is the single rule the Advanced parts use most:
+\begin{equation}
+\operatorname{Var}(X+Y)=\operatorname{Var}(X)+\operatorname{Var}(Y)+2\operatorname{Cov}(X,Y).
+\label{eq:mp-07-varsum}
+\end{equation}
+(Expand $\mathbb E[((X-\mathbb EX)+(Y-\mathbb EY))^2]$.) For $n$ variables: $\operatorname{Var}(\sum_iX_i)=\sum_i\operatorname{Var}(X_i)+2\sum_{i<j}\operatorname{Cov}(X_i,X_j)$. \textbf{If they are pairwise independent (or merely uncorrelated), the variances simply add.}
+
+\begin{keyidea}
+The average $\bar X=\frac1n\sum_iX_i$ of $n$ independent and identically distributed (i.i.d.) variables satisfies
+\[
+\mathbb E[\bar X]=\mu,\qquad\operatorname{Var}(\bar X)=\frac{1}{n^2}\cdot n\sigma^2=\frac{\sigma^2}{n},\qquad\text{standard deviation}=\frac{\sigma}{\sqrt n}.
+\]
+Averaging reduces noise, but only at the rate $1/\sqrt n$: to halve the error you need four times as many samples.
+\end{keyidea}
+
+\paragraph{NLP connection: three ``variance calculations''}
+\begin{enumerate}
+  \item \textbf{Why attention divides by $\sqrt{d_k}$} (Chapter 10, Advanced of the main book): if the components of $\bm q,\bm k$ are independent with mean 0 and variance 1, each term $q_ik_i$ has mean 0 and variance $\mathbb E[q_i^2]\mathbb E[k_i^2]=1$; the $d_k$ terms are independent, so the variances add to $\operatorname{Var}(\bm q\cdot\bm k)=d_k$. Dividing by $\sqrt{d_k}$ brings the variance back to 1.
+  \item \textbf{Weight initialization} (Chapter 5, Advanced of the main book): for $z=\sum_{i=1}^{n_{\text{in}}}W_ix_i$, the same reasoning gives $\operatorname{Var}(z)=n_{\text{in}}\operatorname{Var}(W)\operatorname{Var}(x)$. To keep the variance the same from layer to layer we need $\operatorname{Var}(W)\approx1/n_{\text{in}}$; Glorot uses $2/(n_{\text{in}}+n_{\text{out}})$, and when it is implemented with $U[-a,a]$ we solve $a^2/3=\operatorname{Var}(W)$ for $a$.
+  \item \textbf{Error bars on accuracy} (Chapter 12, Advanced of the main book): the accuracy $\hat p$ on $n$ questions is the average of $n$ Bernoulli variables, so $\operatorname{Var}(\hat p)=p(1-p)/n$. When two systems are compared on the same questions, the variance of the difference is $\frac1n(\sigma_A^2+\sigma_B^2-2\operatorname{Cov})$, and a positive covariance makes the paired comparison more sensitive.
+\end{enumerate}
+
+\begin{example}
+On $n=500$ questions, A has accuracy $0.8$ ($\sigma_A^2=0.16$), B has $0.75$ ($\sigma_B^2=0.1875$), and the covariance of their per-question correctness is $0.12$ (so the fraction of questions both get right is $0.12+0.8\times0.75=0.72$).
+Paired: $\operatorname{Var}(\bar d)=(0.16+0.1875-0.24)/500=0.000215$, standard error $\approx0.0147$;
+wrongly treated as independent: $(0.16+0.1875)/500=0.000695$, standard error $\approx0.0264$. The gap of 5 points is about 3.4 standard errors when paired, and less than 2 when unpaired.
+\end{example}
+
+\section{The law of large numbers and the central limit theorem}
+
+\paragraph{Chebyshev's inequality} First a simple but powerful tool. For a non-negative variable $Y$ and $t>0$, \textbf{Markov's inequality} says $P(Y\ge t)\le\mathbb E[Y]/t$ (because $Y\ge t\cdot\mathbb 1[Y\ge t]$; take expectations of both sides). Setting $Y=(X-\mu)^2$ and $t=\varepsilon^2$ gives \textbf{Chebyshev's inequality}:
+\[
+P(|X-\mu|\ge\varepsilon)\le\frac{\operatorname{Var}(X)}{\varepsilon^2}.
+\]
+
+\paragraph{The law of large numbers} For the average $\bar X_n$ of i.i.d.\ variables, Chebyshev's inequality and $\operatorname{Var}(\bar X_n)=\sigma^2/n$ give
+\[
+P(|\bar X_n-\mu|\ge\varepsilon)\le\frac{\sigma^2}{n\varepsilon^2}\ \xrightarrow{\ n\to\infty\ }\ 0 .
+\]
+This is the (weak) \textbf{law of large numbers}: the more samples, the more reliably the average sits close to the expectation. It is the theoretical basis for ``estimating probabilities by frequencies'' and ``estimating expectations by Monte Carlo averages'', and the reason $n$-gram counting and self-consistency voting work.
+
+\paragraph{Hoeffding's inequality (a quantitative version)} If each $X_i$ lies in an interval $[a,b]$ and they are independent, the probability of a deviation falls \textbf{exponentially} in $n$:
+\[
+P\big(\bar X_n-\mu\ge t\big)\le\exp\!\Big(-\frac{2nt^2}{(b-a)^2}\Big),\qquad P\big(\bar X_n-\mu\le -t\big)\le\exp\!\Big(-\frac{2nt^2}{(b-a)^2}\Big).
+\]
+(Stated here without proof.) Chapter 13, Advanced of the main book uses it to show that ``the probability that majority voting is wrong falls exponentially in the number of samples'', and Chapter 21, Advanced uses it to analyze the randomized-smoothing defense.
+
+\paragraph{The central limit theorem} The law of large numbers says that $\bar X_n$ approaches $\mu$; the \textbf{central limit theorem} (CLT) goes further and says \emph{how} it is distributed around $\mu$: as long as $\sigma^2$ is finite, for large $n$
+\[
+\bar X_n\ \approx\ \mathcal N\Big(\mu,\ \frac{\sigma^2}{n}\Big),\qquad\text{that is,}\qquad \frac{\bar X_n-\mu}{\sigma/\sqrt n}\ \approx\ \mathcal N(0,1),
+\]
+\emph{whatever} the distribution of the $X_i$ themselves (Bernoulli, dice, anything). Intuition: add up many independent small disturbances, positives and negatives cancel, and what is left always has a bell shape. So $\bar X_n\pm1.96\,\sigma/\sqrt n$ covers $\mu$ about 95\% of the time. This is where the confidence intervals and normal-approximation tests of Chapters 12 and 18, Advanced of the main book come from.
+
+\paragraph{Seeing it by simulation} The program below (1) follows a system whose true accuracy is $0.8$ and watches its running accuracy converge (law of large numbers); (2) generates 20000 test sets of 1000 questions each and looks at the distribution of the accuracy (central limit theorem); (3) previews the temperature sampling of the next section.
+
+\begin{lstlisting}
+import numpy as np
+rng = np.random.default_rng(0)
+
+# Law of large numbers: running accuracy of a system whose true accuracy is 0.8
+x = rng.random(100000) < 0.8
+for n in [10, 100, 1000, 100000]:
+    print("n = %6d   accuracy so far = %.4f" % (n, x[:n].mean()))
+
+# Central limit theorem: 20000 test sets, each with n = 1000 Bernoulli(0.8) items
+means = (rng.random((20000, 1000)) < 0.8).mean(axis=1)
+se = np.sqrt(0.8 * 0.2 / 1000)
+print("mean of means %.4f, sd %.4f, theory %.4f" % (means.mean(), means.std(), se))
+print("fraction within 1.96 SE: %.3f" % (np.abs(means - 0.8) < 1.96 * se).mean())
+
+# Sampling from a categorical with temperature
+p = np.array([0.6, 0.3, 0.1])
+for tau in [0.5, 1.0, 2.0]:
+    q = p ** (1 / tau)
+    q = q / q.sum()
+    freq = np.bincount(rng.choice(3, size=100000, p=q), minlength=3) / 100000
+    print("tau = %.1f  q =" % tau, np.round(q, 4), " sampled =", freq)
+\end{lstlisting}
+Output:
+\begin{lstlisting}[numbers=none]
+n =     10   accuracy so far = 0.7000
+n =    100   accuracy so far = 0.7300
+n =   1000   accuracy so far = 0.7880
+n = 100000   accuracy so far = 0.8018
+mean of means 0.8001, sd 0.0127, theory 0.0126
+fraction within 1.96 SE: 0.946
+tau = 0.5  q = [0.7826 0.1957 0.0217]  sampled = [0.78436 0.19391 0.02173]
+tau = 1.0  q = [0.6 0.3 0.1]  sampled = [0.601   0.29885 0.10015]
+tau = 2.0  q = [0.4727 0.3343 0.193 ]  sampled = [0.47242 0.3349  0.19268]
+\end{lstlisting}
+In the first 10 questions only 7 are right, so it looks like a 70\% system; after 100,000 questions it is very close to 0.8. The standard deviation of accuracy on 1000-question test sets is 0.0127, matching the formula $\sqrt{0.8\times0.2/1000}\approx0.0126$, and about 95\% of the values fall within $\pm1.96$ standard errors.
+
+\section{Beta and Dirichlet: priors as pseudo-counts}
+
+\paragraph{The problem} A word appeared 0 times in a training corpus of 100 words. Is its probability really 0? Maximum likelihood (the frequency) says 0, but common sense says ``we just haven't seen it yet''. The Bayesian approach: treat the unknown probability $\theta$ itself as a random variable, give it a \textbf{prior distribution} first, and after seeing data update it with Bayes' rule into a \textbf{posterior distribution}.
+
+\paragraph{The Beta distribution} For a probability $\theta$ between 0 and 1 (say the probability of heads for a coin), the most convenient prior is
+\[
+\mathrm{Beta}(\theta;a,b)\ \propto\ \theta^{a-1}(1-\theta)^{b-1},\qquad a,b>0 .
+\]
+(The constant hidden by $\propto$ is what makes the total area 1.) With $a=b=1$ it is $U[0,1]$, ``no preference at all''; the larger $a$ and $b$, the more it concentrates near $\frac{a}{a+b}$.
+
+\paragraph{Conjugacy: the posterior is again a Beta} After observing $k$ heads in $n$ flips the likelihood is $\theta^k(1-\theta)^{n-k}$. Posterior $\propto$ likelihood $\times$ prior:
+\[
+\theta^k(1-\theta)^{n-k}\cdot\theta^{a-1}(1-\theta)^{b-1}=\theta^{k+a-1}(1-\theta)^{n-k+b-1}\ \Longrightarrow\ \mathrm{Beta}(a+k,\ b+n-k).
+\]
+Prior and posterior belong to the same family; this is called \textbf{conjugacy}. The update rule is astonishingly simple: \textbf{add the number of heads to $a$ and the number of tails to $b$}. So $a$ and $b$ can be read as ``the numbers of heads and tails we pretend to have already seen before looking at the data'': \textbf{pseudo-counts}. Two common point estimates:
+\[
+\text{posterior mean}=\frac{k+a}{n+a+b},\qquad\text{posterior mode (MAP)}=\frac{k+a-1}{n+a+b-2}.
+\]
+(Mode: differentiate the log posterior $(k+a-1)\log\theta+(n-k+b-1)\log(1-\theta)$ and set it to 0.)
+
+\begin{example}
+Prior $\mathrm{Beta}(1,1)$, and a word occurs 0 times in 10: the posterior is $\mathrm{Beta}(1,11)$ with posterior mean $1/12\approx0.083$ rather than 0. This is Laplace's ``rule of succession'' $\frac{k+1}{n+2}$.
+\end{example}
+
+\paragraph{The Dirichlet distribution} Generalizing the Beta to $K$ categories: for a probability vector $\bm\theta=(\theta_1,\dots,\theta_K)$,
+\[
+\mathrm{Dir}(\bm\theta;\alpha_1,\dots,\alpha_K)\ \propto\ \prod_{k=1}^K\theta_k^{\alpha_k-1}.
+\]
+It is conjugate to the categorical/multinomial distribution: after observing counts $c_1,\dots,c_K$ (total $N$) the posterior is $\mathrm{Dir}(c_k+\alpha_k)$. With a symmetric prior $\alpha_k=\alpha$:
+\begin{equation}
+\text{posterior mean}\ \hat\theta_k=\frac{c_k+\alpha}{N+K\alpha},\qquad\text{MAP}\ \hat\theta_k=\frac{c_k+\alpha-1}{N+K(\alpha-1)}\ (\alpha\ge1).
+\label{eq:mp-07-dirichlet}
+\end{equation}
+
+\paragraph{NLP connection} The add-one (Laplace) smoothing and add-$k$ smoothing of Chapters 3 and 4 of the main book are exactly \eqref{eq:mp-07-dirichlet}: add-$\alpha$ smoothing is both the posterior mean under a symmetric Dirichlet($\alpha$) prior and the MAP under a Dirichlet($\alpha+1$) prior (Chapters 3 and 4, Advanced of the main book give the full derivation with Lagrange multipliers; see Chapter 6 of this booklet). The smoothing constant $\alpha$ thus gets a clear meaning: before counting, pretend every word has already appeared $\alpha$ times.
+
+\section{Sampling from a categorical distribution, and temperature}
+
+\paragraph{How to sample from a categorical distribution} A computer only produces $U[0,1]$ random numbers $u$. Add up the probabilities into ``cumulative sums'' $F_k=\theta_1+\cdots+\theta_k$, which cut $[0,1]$ into pieces of lengths $\theta_1,\theta_2,\dots$; output the category whose piece $u$ falls into:
+\[
+\text{output }k\quad\text{if and only if}\quad F_{k-1}<u\le F_k .
+\]
+Since $u$ lands in a piece of length $\theta_k$ with probability exactly $\theta_k$, the sampled category follows $\mathrm{Categorical}(\bm\theta)$. This is what \texttt{torch.multinomial} and \texttt{np.random.choice} do.
+
+\begin{example}
+Three candidate words with probabilities $(0.5,0.3,0.2)$ have cumulative sums $(0.5,0.8,1.0)$. Drawing $u=0.63$ lands in $(0.5,0.8]$, so we output the second word; $u=0.91$ outputs the third word.
+\end{example}
+
+\paragraph{Temperature} A language model gives scores (logits) $\bm z$, and softmax turns them into a distribution. A \textbf{temperature} $\tau>0$ first divides the scores by $\tau$:
+\begin{equation}
+p_\tau(w)=\frac{\exp(z_w/\tau)}{\sum_{w'}\exp(z_{w'}/\tau)}=\frac{p(w)^{1/\tau}}{\sum_{w'}p(w')^{1/\tau}},
+\label{eq:mp-07-temp}
+\end{equation}
+where $p=p_1$ is the original distribution (the second equality uses $\exp(z/\tau)=(\exp z)^{1/\tau}$; the common constant cancels between numerator and denominator). So \textbf{temperature = raise the probabilities to the power $1/\tau$ and renormalize}:
+\begin{itemize}
+  \item $\tau<1$: large probabilities grow and small ones shrink; the distribution becomes ``sharper'' and the output more conservative. As $\tau\to0^+$ all the mass goes to the largest one (greedy decoding).
+  \item $\tau>1$: the distribution becomes ``flatter'', and the output more varied but also more prone to nonsense. As $\tau\to\infty$ it tends to the uniform distribution.
+\end{itemize}
+
+\begin{example}
+$p=(0.6,0.3,0.1)$. $\tau=0.5$: squaring gives $(0.36,0.09,0.01)$, and dividing by the sum $0.46$ gives $(0.783,0.196,0.022)$. $\tau=2$: square roots give $(0.775,0.548,0.316)$, and dividing by the sum $1.639$ gives $(0.473,0.334,0.193)$. The simulated frequencies in the program of the previous section agree.
+\end{example}
+
+\paragraph{NLP connection} Temperature, top-$k$ and top-$p$ sampling are in Chapter 9 of the main book and its Advanced part (which also proves that ``higher temperature means higher entropy'', using the variance of this chapter; see the exercises of Chapter 8 of this booklet); softening the teacher's distribution with a high temperature in distillation is in Chapter 24 of the main book; the temperature of contrastive learning (InfoNCE, CLIP) is in Chapters 20 and 22, Advanced.
+
+\begin{summarybox}
+\begin{itemize}
+  \item Everything follows from the three rules of probability (non-negativity, normalization, additivity for mutually exclusive events); conditional probability is $P(A\mid B)=P(A,B)/P(B)$.
+  \item The chain rule $P(x_{1:n})=\prod_tP(x_t\mid x_{<t})$ is exact and is the skeleton of language models; Naive Bayes and HMMs add conditional independence assumptions on top of it.
+  \item Bayes' rule: posterior $\propto$ likelihood $\times$ prior; do not forget the base rate.
+  \item Common distributions: Bernoulli, categorical, binomial, geometric, multinomial (discrete); uniform, Gaussian (continuous, described by densities).
+  \item Expectation is linear (no independence needed); variance is $\mathbb E[X^2]-(\mathbb EX)^2$; the variance of a sum includes $2\operatorname{Cov}$, and for independent variables the variances simply add; the average of $n$ i.i.d.\ variables has variance $\sigma^2/n$.
+  \item Law of large numbers: averages approach the expectation; Hoeffding: deviation probabilities decay exponentially; central limit theorem: the average is approximately $\mathcal N(\mu,\sigma^2/n)$.
+  \item Beta/Dirichlet priors = pseudo-counts; add-$\alpha$ smoothing is a posterior mean.
+  \item Sampling: cut $[0,1]$ with cumulative sums; temperature $\tau$ is equivalent to $p^{1/\tau}$ followed by renormalization.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+A corpus has 20 sentences: 8 contain not, 5 contain never, and 2 contain both. Pick a sentence at random. (a) Find the probability that it contains not or never. (b) Given that it contains not, find the probability that it contains never. (c) Are ``contains not'' and ``contains never'' independent?
+\end{exercise}
+\begin{solution}
+(a) Inclusion--exclusion: $(8+5-2)/20=11/20=0.55$.\\
+(b) $P(\text{never}\mid\text{not})=P(\text{both})/P(\text{not})=(2/20)/(8/20)=0.25$.\\
+(c) $P(\text{not})P(\text{never})=0.4\times0.25=0.1=P(\text{both})$, so (on this small corpus) they are exactly independent; we can also see that $P(\text{never}\mid\text{not})=0.25=P(\text{never})$.
+\end{solution}
+
+\begin{exercise}
+70\% of movie reviews are positive. ``great'' appears in 20\% of positive reviews and in 4\% of negative ones. A review contains great; what is the probability that it is positive?
+\end{exercise}
+\begin{solution}
+Numerator $0.7\times0.2=0.14$; the negative side gives $0.3\times0.04=0.012$; by total probability $P(\text{great})=0.152$.
+$P(\text{positive}\mid\text{great})=0.14/0.152\approx0.921$.
+\end{solution}
+
+\begin{exercise}
+A bigram model gives $P(\text{I}\mid\langle s\rangle)=0.4$, $P(\text{like}\mid\text{I})=0.1$, $P(\text{tea}\mid\text{like})=0.05$ and $P(\langle/s\rangle\mid\text{tea})=0.5$. (a) Find $P(\langle s\rangle\ \text{I like tea}\ \langle/s\rangle)$. (b) The chain rule really has $P(\text{tea}\mid\langle s\rangle,\text{I},\text{like})$; what assumption replaces it by $P(\text{tea}\mid\text{like})$?
+\end{exercise}
+\begin{solution}
+(a) $0.4\times0.1\times0.05\times0.5=0.001$.\\
+(b) The first-order Markov assumption: given the previous word, the current word is conditionally independent of earlier words. The chain rule itself is exact; the approximation comes only from this assumption.
+\end{solution}
+
+\begin{exercise}
+(The voting defense of Chapter 21, Advanced of the main book) Generate $N=5$ independent perturbed copies, each broken with probability $\alpha=0.2$. The defense fails if a majority (at least 3) are broken. (a) Compute the failure probability exactly. (b) Give Hoeffding's upper bound $\exp(-2N(\frac12-\alpha)^2)$ and compare.
+\end{exercise}
+\begin{solution}
+(a) The number broken is $\mathrm{Binomial}(5,0.2)$:
+$P(3)=10\times0.008\times0.64=0.0512$, $P(4)=5\times0.0016\times0.8=0.0064$, $P(5)=0.00032$, for a total of $0.05792$.\\
+(b) $\exp(-2\times5\times0.09)=e^{-0.9}\approx0.407$. The bound holds but is loose; its value is that it shows the exponential decay in $N$ and applies to any bounded variables.
+\end{solution}
+
+\begin{exercise}
+A model attempts a problem repeatedly and independently, succeeding with probability $p=0.25$ each time. Let $X$ be the number of attempts until the first success. (a) Find $P(X>4)$. (b) Prove $\mathbb E[X]=1/p$ and give its value. (c) Given $\operatorname{Var}(X)=(1-p)/p^2$, find the standard deviation.
+\end{exercise}
+\begin{solution}
+(a) The first 4 attempts all fail: $0.75^4\approx0.316$.\\
+(b) Use the ``tail-sum formula'' $\mathbb E[X]=\sum_{k\ge0}P(X>k)=\sum_{k\ge0}(1-p)^k=\frac{1}{1-(1-p)}=\frac1p$ (a geometric series). The value is 4. (Tail-sum formula: $X=\sum_{k\ge0}\mathbb 1[X>k]$; take expectations of both sides and use linearity.)\\
+(c) $\operatorname{Var}=0.75/0.0625=12$, standard deviation $\sqrt{12}\approx3.46$.
+\end{solution}
+
+\begin{exercise}
+(a) Prove that the variance of $U[-a,a]$ is $a^2/3$. (b) A $\tanh$ layer has $n_{\text{in}}=300$ and $n_{\text{out}}=100$. Glorot uniform initialization requires $\operatorname{Var}(W)=2/(n_{\text{in}}+n_{\text{out}})$; find $a$. (c) With He initialization, a normal distribution with $\operatorname{Var}(W)=2/n_{\text{in}}$, what is the standard deviation?
+\end{exercise}
+\begin{solution}
+(a) The mean is 0, so $\operatorname{Var}=\mathbb E[X^2]=\int_{-a}^a\frac{x^2}{2a}dx=\frac1{2a}\Big[\frac{x^3}{3}\Big]_{-a}^{a}=\frac{a^2}{3}$.\\
+(b) $\operatorname{Var}(W)=2/400=0.005$, so $a=\sqrt{3\times0.005}=\sqrt{0.015}\approx0.1225$.\\
+(c) $\operatorname{Var}=2/300\approx0.00667$, standard deviation $\approx0.0816$.
+\end{solution}
+
+\begin{exercise}
+(Chapter 10, Advanced of the main book) The components of $\bm q,\bm k\in\R^{d}$ are mutually independent with mean 0 and variance $\sigma^2$. (a) Find $\operatorname{Var}(\bm q\cdot\bm k)$. (b) What should we divide by so that the score has variance 1? (c) With $d=64$ and $\sigma^2=2$, what is the standard deviation of the unscaled score?
+\end{exercise}
+\begin{solution}
+(a) Each term has mean $\mathbb E[q_i]\mathbb E[k_i]=0$ and variance $\mathbb E[q_i^2]\mathbb E[k_i^2]-0=\sigma^4$; the $d$ terms are independent, so the variances add: $d\sigma^4$.\\
+(b) Divide by $\sigma^2\sqrt d$.\\
+(c) Variance $64\times4=256$, standard deviation 16. Scores that large make softmax almost one-hot, and the gradients become tiny.
+\end{solution}
+
+\begin{exercise}
+(Chapter 12, Advanced of the main book) Systems A and B on the same $n=200$ questions: both right on 140, only A right on 20, only B right on 10, both wrong on 30. (a) Find $\hat p_A$, $\hat p_B$ and $\operatorname{Cov}(a_i,b_i)$. (b) Find the paired standard error of the difference $\bar d$, and compare it with the standard error obtained by wrongly treating the samples as independent. (c) Check (b) directly with the sample variance of $d_i\in\{-1,0,1\}$.
+\end{exercise}
+\begin{solution}
+(a) $\hat p_A=160/200=0.8$, $\hat p_B=150/200=0.75$, $\operatorname{Cov}=P(\text{both right})-\hat p_A\hat p_B=0.7-0.6=0.1$.\\
+(b) $\sigma_A^2=0.16$, $\sigma_B^2=0.1875$. Paired: $(0.16+0.1875-0.2)/200=0.0007375$, standard error $\approx0.0272$; independent: $0.3475/200=0.0017375$, standard error $\approx0.0417$.\\
+(c) There are 20 values $d_i=1$, 10 values $-1$ and 170 zeros: $\bar d=0.05$, $\mathbb E[d^2]=30/200=0.15$, variance $0.15-0.0025=0.1475$, which matches the numerator in (b).
+\end{solution}
+
+\begin{exercise}
+(a) With prior $\mathrm{Beta}(2,2)$, a coin comes up heads 3 times in 3 flips. Find the posterior, the posterior mean and the MAP, and compare with the maximum likelihood estimate. (b) Three words have counts $(3,1,0)$. With a symmetric Dirichlet prior $\alpha=1$, find the posterior mean; which smoothing does it correspond to?
+\end{exercise}
+\begin{solution}
+(a) Posterior $\mathrm{Beta}(2+3,2+0)=\mathrm{Beta}(5,2)$; mean $5/7\approx0.714$; MAP $(5-1)/(5+2-2)=0.8$; maximum likelihood $3/3=1$. The prior pulls the estimate back from the extreme.\\
+(b) $N=4$, $K=3$: $\big((3+1),(1+1),(0+1)\big)/(4+3)=(4/7,2/7,1/7)$. This is add-one (Laplace) smoothing; the unseen word gets $1/7$ instead of 0.
+\end{solution}
+
+\begin{exercise}
+(a) For $p=(0.5,0.25,0.25)$, find $p_\tau$ at $\tau=0.5$, and describe the limits $\tau\to0^+$ and $\tau\to\infty$. (b) (Chapter 5, Advanced of the main book) The Jacobian of softmax is $\mathrm{diag}(\bm p)-\bm p\bm p^\top$. Show that for any vector $\bm v$, $\bm v^\top(\mathrm{diag}(\bm p)-\bm p\bm p^\top)\bm v$ equals the variance of the random variable that takes the value $v_i$ with probability $p_i$, and is therefore non-negative; compute it for $\bm p=(0.5,0.3,0.2)$ and $\bm v=(1,0,-1)$.
+\end{exercise}
+\begin{solution}
+(a) Squaring gives $(0.25,0.0625,0.0625)$ with sum $0.375$, so $p_{0.5}=(2/3,1/6,1/6)$. As $\tau\to0^+$ the relative weight of the largest term in $p^{1/\tau}$ goes to infinity and the distribution tends to $(1,0,0)$; as $\tau\to\infty$, $p^{1/\tau}\to1$ and it tends to the uniform $(1/3,1/3,1/3)$.\\
+(b) Let $V$ take the value $v_i$ with probability $p_i$. Then $\bm v^\top\mathrm{diag}(\bm p)\bm v=\sum_ip_iv_i^2=\mathbb E[V^2]$ and $\bm v^\top\bm p\bm p^\top\bm v=(\sum_ip_iv_i)^2=(\mathbb E V)^2$; the difference is $\operatorname{Var}(V)\ge0$. Numerically: $\mathbb E V=0.5-0.2=0.3$, $\mathbb E[V^2]=0.5+0.2=0.7$, variance $0.7-0.09=0.61$.
+\end{solution}

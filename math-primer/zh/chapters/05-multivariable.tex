@@ -1,0 +1,482 @@
+\chapter{多元微积分与矩阵求导}
+\label{mp:05}
+
+\begin{intuition}
+上一章只拧一个旋钮。真实的模型有成千上万到几千亿个旋钮，而损失只是一个数。我们要同时知道“每个旋钮该往哪边拧、拧多少”。把所有这些单个旋钮的导数排成一个向量，就是\textbf{梯度}；把“多层函数的导数怎么相乘”整理清楚，就是\textbf{反向传播}。
+
+一个 NLP 例子：词表只有 3 个词，模型给它们的打分是 $\bm z=(2,1,0)$，softmax 后的概率约为 $(0.665,0.245,0.090)$，正确答案是第 1 个词。本章会推出交叉熵损失对打分的梯度是
+\[
+\nabla_{\bm z}L=\bm p-\bm y\approx(-0.335,\ 0.245,\ 0.090).
+\]
+负号说明“把正确词的分数抬高”，正号说明“把其他词的分数压低”，压的力度正比于模型错给它们的概率。主书第 1、5、11、22 章进阶都从这一行出发。
+\end{intuition}
+
+本章从“对一个变量求导、其他变量当常数”开始，依次讲偏导数、梯度及其几何意义、方向导数、雅可比矩阵、多元链式法则、计算图与反向传播、笔记里用到的全部矩阵求导结果、Hessian 矩阵与二阶条件、多元凸性，最后讲怎样用有限差分检验梯度。线性代数（矩阵乘法、转置、特征值、半正定）见本册第 2、3 章；单变量求导见本册第 4 章；梯度下降和带约束的优化（拉格朗日乘子）见本册第 6 章。
+
+\section*{在笔记中的用处}
+
+\begin{center}\small
+\begin{tabular}{p{4.4cm}p{2.8cm}p{6.8cm}}
+\toprule
+本章内容 & 入门部分 & 进阶部分\\
+\midrule
+偏导数、令偏导数为零 & 第 1 章 & 第 3、4、7、15、17 章进阶（最大似然、拉格朗日条件）\\
+梯度与梯度下降 & 第 1、5、8 章 & 几乎所有进阶部分\\
+雅可比矩阵、链式法则 = 雅可比相乘 & 第 1、5 章 & 第 1、8、10、14、22 章进阶（RNN 雅可比连乘、残差的单位阵通路、RMSNorm 雅可比）\\
+计算图、反向传播、前向/反向模式 & 第 1、5、8 章 & 第 1、5、8、13 章进阶（VJP、BPTT、LoRA 的显存）\\
+$\partial(W\bm x)/\partial W=\bm g\bm x^\top$ & — & 第 1、5、11、13 章进阶（线性层、LoRA 的 $\partial\mathcal L/\partial A,\partial\mathcal L/\partial B$）\\
+softmax 雅可比、LSE 梯度、$\bm p-\bm y$ & 第 1 章（softmax） & 第 1、5、9、10、11、20、22 章进阶\\
+sigmoid-BCE 梯度 $\hat y-y$ & 第 5 章 & 第 5、6、15、23 章进阶\\
+对数导数 $\nabla\pi=\pi\nabla\log\pi$ & — & 第 16、23 章进阶（策略梯度）\\
+Hessian、半正定、凸性 & 第 5 章（凸函数） & 第 1、5 章进阶（LSE 凸、逻辑回归凸、L2 正则）；第 17 章进阶（二阶条件）\\
+有限差分检验梯度 & — & 第 1、5 章进阶（\texttt{gradcheck}）\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{偏导数}
+
+\textbf{多元函数}（multivariable function）有多个输入、一个输出，例如 $f(x,y)=x^2y+3y$。它的图像是一张曲面，就像地形图：$(x,y)$ 是地图上的位置，$f$ 是海拔。
+
+\textbf{偏导数}（partial derivative）只让一个变量动，其他变量“冻住”当常数：
+\[
+\frac{\partial f}{\partial x}(x,y)=\lim_{h\to0}\frac{f(x+h,y)-f(x,y)}{h}.
+\]
+符号 $\partial$ 读作“偏”，提醒你“还有别的变量，只是暂时不动它们”。计算时直接套用本册第 4 章的全部法则。
+
+\begin{example}[title={动手算一算：偏导数}]
+$f(x,y)=x^2y+3y$。对 $x$ 求偏导时 $y$ 是常数：$\frac{\partial f}{\partial x}=2xy$；对 $y$ 求偏导时 $x$ 是常数：$\frac{\partial f}{\partial y}=x^2+3$。在点 $(1,2)$：$\frac{\partial f}{\partial x}=4$，$\frac{\partial f}{\partial y}=4$。意思是：站在 $(1,2)$，往东（$x$ 方向）走一小步 $h$，海拔约升 $4h$；往北走一小步，也约升 $4h$。
+\end{example}
+
+\paragraph{NLP 联系.} 第 3、4 章进阶求 $n$-gram 和朴素贝叶斯的最大似然时，就是对每个参数 $\theta_{w\mid v}$ 分别求偏导再令其为零（再加上“概率之和为 1”的约束，这一步用拉格朗日乘子，见本册第 6 章）。
+
+\section{梯度：最陡的上坡方向}
+
+\subsection{定义}
+
+把所有偏导数排成一个列向量，就是\textbf{梯度}（gradient）：
+\begin{equation}
+\nabla f(\bm x)=\begin{pmatrix}\partial f/\partial x_1\\ \vdots\\ \partial f/\partial x_n\end{pmatrix}\in\R^n .
+\label{eq:mp-05-grad}
+\end{equation}
+上例中 $\nabla f(1,2)=(4,4)^\top$。当变量带名字时，写 $\nabla_{\bm z}L$ 表示“$L$ 对 $\bm z$ 的梯度”。
+
+\subsection{线性近似与方向导数}
+
+单变量时 $f(x+h)\approx f(x)+f'(x)h$。多元的版本是：沿任意小位移 $\bm h$，
+\begin{equation}
+f(\bm x+\bm h)\approx f(\bm x)+\nabla f(\bm x)^\top\bm h=f(\bm x)+\sum_i\frac{\partial f}{\partial x_i}h_i .
+\label{eq:mp-05-linear}
+\end{equation}
+也就是“每个方向的变化各自贡献，再加起来”。若沿单位方向 $\bm u$（$\|\bm u\|=1$）走，变化率就是\textbf{方向导数}（directional derivative）
+\[
+D_{\bm u}f(\bm x)=\nabla f(\bm x)^\top\bm u .
+\]
+
+\subsection{几何意义}
+
+\begin{keyidea}
+(1) 梯度指向函数\textbf{上升最快}的方向，它的长度 $\|\nabla f\|$ 就是这个最快的上升率。(2) 负梯度 $-\nabla f$ 是下降最快的方向，这就是梯度下降 $\bm\theta\leftarrow\bm\theta-\eta\nabla L(\bm\theta)$ 的来历。(3) 梯度垂直于\textbf{等高线}（level set，$f$ 取同一个值的点构成的曲线）。
+\end{keyidea}
+
+\paragraph{理由.} (1) 由柯西--施瓦茨不等式（Cauchy--Schwarz），$D_{\bm u}f=\nabla f^\top\bm u\le\|\nabla f\|\,\|\bm u\|=\|\nabla f\|$，等号当且仅当 $\bm u$ 与 $\nabla f$ 同向。(3) 沿等高线走，$f$ 不变，方向导数为 0，即 $\nabla f^\top\bm u=0$：两者垂直。
+
+\begin{center}
+\begin{tikzpicture}[scale=1.3]
+  \draw[->] (-2.8,0) -- (2.9,0) node[right] {$x$};
+  \draw[->] (0,-1.6) -- (0,2.4) node[above] {$y$};
+  \foreach \c in {1,2,5} {
+    \draw[gray!70] (0,0) ellipse ({sqrt(\c)} and {sqrt(\c)/2});
+  }
+  \node[gray] at (2.5,-0.9) {$f=5$};
+  \fill (1,1) circle (1.5pt) node[below left] {$(1,1)$};
+  \draw[->,thick,red!70!black] (1,1) -- ({1+1.1*0.2425},{1+1.1*0.9701}) node[above] {$\nabla f=(2,8)$};
+  \draw[->,thick,blue!70!black] (1,1) -- ({1+1.1*0.6},{1+1.1*0.8}) node[right] {$\bm u=(0.6,0.8)$};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}[title={动手算一算：梯度与方向导数}]
+$f(x,y)=x^2+4y^2$，等高线是椭圆（上图）。$\nabla f=(2x,8y)$，在 $(1,1)$ 处为 $(2,8)$。沿 $\bm u=(0.6,0.8)$ 的方向导数是 $2\times0.6+8\times0.8=7.6$；最快上升率是 $\|(2,8)\|=\sqrt{68}\approx8.246$，比 7.6 大，符合理论。梯度明显“偏向”$y$ 方向，因为 $f$ 在 $y$ 方向更陡（系数 4）。
+\end{example}
+
+\section{雅可比矩阵}
+
+当函数的\textbf{输出}也是向量时，例如一层神经网络 $\bm f:\R^n\to\R^m$，每个输出对每个输入都有一个偏导数，排成 $m\times n$ 的表，就是\textbf{雅可比矩阵}（Jacobian matrix）：
+\begin{equation}
+J_{\bm f}(\bm x)=\frac{\partial\bm f}{\partial\bm x}=\begin{pmatrix}
+\frac{\partial f_1}{\partial x_1}&\cdots&\frac{\partial f_1}{\partial x_n}\\
+\vdots&&\vdots\\
+\frac{\partial f_m}{\partial x_1}&\cdots&\frac{\partial f_m}{\partial x_n}
+\end{pmatrix}\in\R^{m\times n}.
+\label{eq:mp-05-jac}
+\end{equation}
+约定与主书第 1 章进阶一致（“分子布局”）：\textbf{输出做行、输入做列}。线性近似变成 $\bm f(\bm x+\bm h)\approx\bm f(\bm x)+J\bm h$。对标量函数，雅可比是 $1\times n$ 的行向量，它的转置就是梯度。
+
+\begin{mathbox}[title={三个必须熟悉的雅可比}]
+\begin{itemize}
+  \item 线性映射 $\bm f(\bm x)=W\bm x+\bm b$：$J=W$。（$f_i=\sum_jW_{ij}x_j+b_i$，所以 $\partial f_i/\partial x_j=W_{ij}$。）
+  \item 逐元素函数 $\bm h=g(\bm z)$（如 tanh、ReLU、sigmoid）：$h_i$ 只依赖 $z_i$，所以 $J=\operatorname{diag}\big(g'(\bm z)\big)$，一个对角矩阵。
+  \item 恒等映射：$J=I$。残差连接 $\bm y=\bm x+F(\bm x)$ 的雅可比是 $I+J_F$。
+\end{itemize}
+\end{mathbox}
+
+\begin{example}[title={动手算一算：一个 $2\times2$ 雅可比}]
+$\bm f(x,y)=(xy,\ x+y^2)$。逐项求偏导：
+\[
+J=\begin{pmatrix}y&x\\1&2y\end{pmatrix},\qquad J(2,1)=\begin{pmatrix}1&2\\1&2\end{pmatrix}.
+\]
+\end{example}
+
+\section{多元链式法则}
+
+\subsection{标量版：沿所有路径求和}
+
+设 $L$ 依赖 $u$ 和 $v$，而 $u,v$ 又都依赖 $t$。$t$ 动一点，会\textbf{同时}通过 $u$ 和 $v$ 两条路径影响 $L$，把两条路径的贡献加起来：
+\begin{equation}
+\frac{dL}{dt}=\frac{\partial L}{\partial u}\frac{du}{dt}+\frac{\partial L}{\partial v}\frac{dv}{dt}.
+\label{eq:mp-05-paths}
+\end{equation}
+规则：\textbf{同一条路径上的导数相乘，不同路径的贡献相加}。
+
+\begin{example}[title={动手算一算：两条路径}]
+$L=uv$，$u=t^2$，$v=3t$。由式 \eqref{eq:mp-05-paths}：$\frac{dL}{dt}=v\cdot2t+u\cdot3=3t\cdot2t+t^2\cdot3=9t^2$。直接代入 $L=3t^3$ 求导也是 $9t^2$。在 $t=1$ 处等于 9。
+\end{example}
+
+\subsection{矩阵版：雅可比相乘}
+
+把式 \eqref{eq:mp-05-paths} 对所有输入和输出写在一起，就是一句话：若 $\bm h=\bm f\circ\bm g$（先 $\bm g$ 后 $\bm f$），则
+\begin{equation}
+J_{\bm h}(\bm x)=J_{\bm f}\big(\bm g(\bm x)\big)\,J_{\bm g}(\bm x).
+\label{eq:mp-05-chain}
+\end{equation}
+矩阵乘法 $(J_{\bm f}J_{\bm g})_{ij}=\sum_k\frac{\partial f_i}{\partial g_k}\frac{\partial g_k}{\partial x_j}$ 中对 $k$ 的求和，正是“对所有中间路径求和”。多层网络 $\bm x\to\bm z_1\to\bm h_1\to\cdots\to L$ 的导数就是一长串雅可比的乘积。
+
+对标量损失 $L$，最常用的形式是把它转置过来写成梯度：若 $\bm z=\bm g(\bm x)$，则
+\begin{equation}
+\nabla_{\bm x}L=J_{\bm g}(\bm x)^\top\,\nabla_{\bm z}L .
+\label{eq:mp-05-backstep}
+\end{equation}
+它说：\textbf{上游梯度乘以局部雅可比的转置，就得到下游梯度}。这是反向传播的一步。
+
+\paragraph{NLP 联系.} 第 8 章进阶的 RNN 梯度 $\frac{\partial\bm h_t}{\partial\bm h_k}=\prod_j\operatorname{diag}(1-\bm h_j^2)W_h$ 就是“逐元素 tanh 的对角雅可比”乘“线性层的雅可比 $W_h$”，连乘很多次；第 10、14 章进阶说残差连接让 $\partial\bm z_L/\partial\bm z_0=I+\cdots$，就是上面 $I+J_F$ 的连乘展开，总留着一条单位阵的“直通路径”。
+
+\paragraph{对数导数（向量版）.} 对标量正函数 $\pi(\bm\theta)$，链式法则给出 $\nabla\log\pi=\frac{1}{\pi}\nabla\pi$，即 $\nabla\pi=\pi\nabla\log\pi$。第 16 章进阶用它把 $\nabla_\theta\sum_y\pi_\theta(y)R(y)$ 改写成期望 $\mathbb E_{y\sim\pi_\theta}[R(y)\nabla_\theta\log\pi_\theta(y)]$，从而可以用采样估计。
+
+\section{计算图与反向传播}
+
+\subsection{一个手算的例子}
+
+把计算拆成一个个基本运算，画成有向图，叫\textbf{计算图}（computational graph）。看一个最小的两层网络：
+\[
+a=w_1x,\qquad h=\tanh a,\qquad z=w_2h,\qquad L=\tfrac12(z-y)^2 .
+\]
+
+\begin{center}
+\begin{tikzpicture}[node distance=1.6cm,every node/.style={draw,rounded corners,minimum width=0.9cm,minimum height=0.6cm}]
+  \node (x) {$x$};
+  \node[below=0.5cm of x] (w1) {$w_1$};
+  \node[right=1.2cm of x,yshift=-0.55cm] (a) {$a$};
+  \node[right=of a] (h) {$h$};
+  \node[right=of h] (z) {$z$};
+  \node[below=0.5cm of z,xshift=-1.2cm] (w2) {$w_2$};
+  \node[right=of z] (L) {$L$};
+  \draw[->] (x) -- (a); \draw[->] (w1) -- (a);
+  \draw[->] (a) -- node[draw=none,above] {\small tanh} (h);
+  \draw[->] (h) -- (z); \draw[->] (w2) -- (z);
+  \draw[->] (z) -- (L);
+\end{tikzpicture}
+\end{center}
+
+取 $x=1,\ w_1=0.5,\ w_2=2,\ y=1$。
+
+\textbf{前向传播}（forward pass）从左往右算出每个节点的值：
+\[
+a=0.5,\quad h=\tanh0.5\approx0.46212,\quad z\approx0.92423,\quad L=\tfrac12(0.92423-1)^2\approx0.0028702 .
+\]
+
+\textbf{反向传播}（backward pass）从右往左，每个节点的“伴随量”（adjoint）$\bar v=\partial L/\partial v$ 等于“上游伴随量 $\times$ 局部导数”：
+\begin{align*}
+\bar z&=z-y\approx-0.075766,\\
+\bar w_2&=\bar z\cdot h\approx-0.035013,\qquad \bar h=\bar z\cdot w_2\approx-0.151531,\\
+\bar a&=\bar h\cdot(1-h^2)\approx-0.151531\times0.786448\approx-0.119172,\\
+\bar w_1&=\bar a\cdot x\approx-0.119172 .
+\end{align*}
+注意 $\bar w_2$ 用到了前向时算出的 $h$，$\bar a$ 用到了 $h$：反向传播必须\textbf{保存前向的中间结果}，这就是训练时显存的主要开销（第 5、13 章进阶）。如果一个节点被多个后继使用，它的伴随量是各条路径贡献之\textbf{和}（式 \eqref{eq:mp-05-paths}），例如 RNN 里同一个 $W_h$ 在每个时间步都被使用，它的梯度是各步之和。
+
+\subsection{前向模式与反向模式}
+
+对 $\bm f:\R^n\to\R^m$，链式法则 $J=J_K\cdots J_2J_1$ 可以从两头开始乘：
+\begin{itemize}
+  \item \textbf{前向模式}（forward mode）：从右往左，计算 $J\bm v$（雅可比--向量积，JVP）。一次前向得到 $J$ 的一列，即“所有输出对\textbf{一个}输入方向的导数”。要得到完整的 $J$ 需要 $n$ 次。
+  \item \textbf{反向模式}（reverse mode）：从左往右，计算 $\bm v^\top J$（向量--雅可比积，VJP）。一次反向得到 $J$ 的一行，即“\textbf{一个}输出对所有输入的导数”。要得到完整的 $J$ 需要 $m$ 次。
+\end{itemize}
+训练时 $m=1$（一个标量损失），$n$ 是参数个数（几亿到几千亿），所以反向模式只要一次前向加一次反向（代价是前向的常数倍，约 2--3 倍）就得到全部梯度，而前向模式或有限差分需要约 $n$ 次。这就是第 1、5 章进阶里那张复杂度表的意思：\textbf{反向传播就是反向模式自动微分}。
+
+\section{常用矩阵求导结果}
+
+\paragraph{形状约定.} 对标量 $L$ 和矩阵 $W\in\R^{m\times n}$，$\frac{\partial L}{\partial W}$ 是与 $W$ \textbf{同形状}的矩阵，第 $(i,j)$ 元是 $\partial L/\partial W_{ij}$。这样梯度下降 $W\leftarrow W-\eta\frac{\partial L}{\partial W}$ 才能逐元素相减。推导任何矩阵结果的可靠办法：先写出一个元素的式子，求偏导，再“认出”矩阵形式，最后检查形状。
+
+\subsection{线性层}
+
+设 $\bm z=W\bm x+\bm b$，$W\in\R^{m\times n}$，上游梯度 $\bm g=\nabla_{\bm z}L\in\R^m$。由 $z_k=\sum_jW_{kj}x_j+b_k$，$\partial z_k/\partial W_{ij}$ 只在 $k=i$ 时非零且等于 $x_j$，所以 $\partial L/\partial W_{ij}=g_ix_j$：
+\begin{equation}
+\frac{\partial L}{\partial W}=\bm g\,\bm x^\top,\qquad \frac{\partial L}{\partial\bm b}=\bm g,\qquad \nabla_{\bm x}L=W^\top\bm g .
+\label{eq:mp-05-linear-layer}
+\end{equation}
+形状检查：$\bm g\bm x^\top$ 是 $m\times n$，与 $W$ 相同；$W^\top\bm g$ 是 $n$ 维，与 $\bm x$ 相同。第三式就是式 \eqref{eq:mp-05-backstep} 配上 $J=W$。一个小批量把 $B$ 个样本堆成行 $X\in\R^{B\times n}$、上游梯度堆成 $G\in\R^{B\times m}$，则 $\partial L/\partial W=G^\top X$（各样本外积之和）。
+
+\paragraph{NLP 联系（LoRA）.} 第 13 章进阶的 $\bm h=W_0\bm x+sBA\bm x$。令 $\bm u=A\bm x$，对 $B$ 来说这是“输入为 $\bm u$ 的线性层”，所以 $\partial\mathcal L/\partial B=s\,\bm g\bm u^\top$；对 $A$ 来说，先把梯度传到 $\bm u$：$\nabla_{\bm u}\mathcal L=sB^\top\bm g$，再对“输入为 $\bm x$ 的线性层 $A$”用式 \eqref{eq:mp-05-linear-layer}，得 $\partial\mathcal L/\partial A=sB^\top\bm g\bm x^\top$。$B=0$ 时后者为零，这正是 LoRA 初始化的讨论。
+
+\subsection{二次型}
+
+对 $f(\bm x)=\bm a^\top\bm x$，$\nabla f=\bm a$。对\textbf{二次型}（quadratic form）$f(\bm x)=\bm x^\top A\bm x=\sum_{i,j}A_{ij}x_ix_j$，对 $x_k$ 求偏导时 $x_k$ 出现在 $i=k$ 和 $j=k$ 两处：
+\begin{equation}
+\nabla(\bm x^\top A\bm x)=(A+A^\top)\bm x,\qquad\text{若 }A\text{ 对称则}=2A\bm x .
+\label{eq:mp-05-quad}
+\end{equation}
+特例：$\nabla\|\bm x\|^2=2\bm x$，所以 L2 正则项 $\frac\lambda2\|\bm w\|^2$ 的梯度是 $\lambda\bm w$（权重衰减）。
+
+\subsection{log-sum-exp 与 softmax}
+
+令 $\mathrm{LSE}(\bm z)=\log\sum_je^{z_j}$，$\bm p=\softmax(\bm z)$。
+
+\textbf{LSE 的梯度是 softmax}：$\frac{\partial\,\mathrm{LSE}}{\partial z_k}=\frac{e^{z_k}}{\sum_je^{z_j}}=p_k$，即 $\nabla\mathrm{LSE}=\bm p$。
+
+\textbf{softmax 的雅可比}：$p_i=e^{z_i}/S$，$S=\sum_je^{z_j}$。用商法则，$\partial e^{z_i}/\partial z_j=\delta_{ij}e^{z_i}$（$\delta_{ij}$ 在 $i=j$ 时为 1，否则为 0），$\partial S/\partial z_j=e^{z_j}$：
+\begin{equation}
+\frac{\partial p_i}{\partial z_j}=\frac{\delta_{ij}e^{z_i}S-e^{z_i}e^{z_j}}{S^2}=p_i(\delta_{ij}-p_j),\qquad J_{\softmax}=\operatorname{diag}(\bm p)-\bm p\bm p^\top .
+\label{eq:mp-05-softmax-jac}
+\end{equation}
+它对称；每行之和为 $p_i-p_i\sum_jp_j=0$（所有打分加同一个常数，softmax 不变）；它也是 LSE 的 Hessian（下一节）。反向传播时从不需要存这个 $K\times K$ 矩阵，因为 VJP 可以直接算：$\bm v^\top J=\bm p\odot\bm v-(\bm v^\top\bm p)\,\bm p$，代价 $O(K)$（$\odot$ 表示逐元素相乘）。
+
+\textbf{交叉熵对打分的梯度}：目标分布 $\bm y$（one-hot 或任意 $\sum_iy_i=1$ 的分布），$L=-\sum_iy_i\log p_i$。因为 $\log p_i=z_i-\mathrm{LSE}(\bm z)$，
+\[
+L=-\bm y^\top\bm z+\mathrm{LSE}(\bm z)\quad\Longrightarrow\quad \nabla_{\bm z}L=\bm p-\bm y .
+\]
+这就是“预测减真相”。也可以用式 \eqref{eq:mp-05-softmax-jac} 走长路：$\frac{\partial L}{\partial z_j}=-\sum_i\frac{y_i}{p_i}p_i(\delta_{ij}-p_j)=-y_j+p_j$。
+
+\begin{example}[title={动手算一算：3 个词的 softmax}]
+$\bm z=(2,1,0)$：$\bm p\approx(0.6652,0.2447,0.0900)$，$\mathrm{LSE}\approx2.4076$。若正确词是第 1 个，$L=\mathrm{LSE}-z_1\approx0.4076=-\ln0.6652$，梯度 $\bm p-\bm y\approx(-0.3348,0.2447,0.0900)$，三个分量之和为 0。雅可比的第一行是 $(p_1(1-p_1),-p_1p_2,-p_1p_3)\approx(0.2227,-0.1628,-0.0599)$。
+\end{example}
+
+\subsection{sigmoid 与二元交叉熵}
+
+$\hat y=\sigma(z)$，$z=\bm w^\top\bm x+b$，$L=-[y\log\hat y+(1-y)\log(1-\hat y)]$。先对 $\hat y$ 求导，再乘 $\sigma'(z)=\hat y(1-\hat y)$：
+\begin{equation}
+\frac{\partial L}{\partial z}=\Big(-\frac{y}{\hat y}+\frac{1-y}{1-\hat y}\Big)\hat y(1-\hat y)=\hat y-y,\qquad \nabla_{\bm w}L=(\hat y-y)\,\bm x .
+\label{eq:mp-05-bce}
+\end{equation}
+sigmoid 的导数因子恰好与对数损失的分母相消，与 softmax 的 $\bm p-\bm y$ 是同一件事的两类版本。
+
+\subsection{单位化的雅可比}
+
+$\bm u=\bm a/\|\bm a\|$（把向量缩放到长度 1，第 22 章进阶的 CLIP 编码器就这样做）。由 $\partial\|\bm a\|/\partial\bm a=\bm a/\|\bm a\|=\bm u$ 和商法则：
+\begin{equation}
+\frac{\partial\bm u}{\partial\bm a}=\frac{1}{\|\bm a\|}\big(I-\bm u\bm u^\top\big).
+\label{eq:mp-05-normalize}
+\end{equation}
+$I-\bm u\bm u^\top$ 把向量中平行于 $\bm u$ 的分量去掉，所以 $\frac{\partial\bm u}{\partial\bm a}\bm a=0$：把 $\bm a$ 拉长不改变方向。第 14 章进阶的 RMSNorm 雅可比是同一结构，多一个因子 $\sqrt d$。
+
+\section{Hessian 与二阶条件}
+
+\textbf{Hessian 矩阵}（Hessian）是所有二阶偏导数排成的 $n\times n$ 矩阵，即梯度的雅可比：
+\[
+H=\nabla^2f,\qquad H_{ij}=\frac{\partial^2f}{\partial x_i\partial x_j}.
+\]
+只要二阶偏导连续，求导顺序可以交换，$H$ 是\textbf{对称}的。二阶泰勒展开是
+\begin{equation}
+f(\bm x+\bm h)\approx f(\bm x)+\nabla f^\top\bm h+\tfrac12\bm h^\top H\bm h .
+\label{eq:mp-05-taylor2}
+\end{equation}
+在驻点（$\nabla f=\bm 0$）附近，函数的形状完全由 $\bm h^\top H\bm h$ 决定：
+\begin{itemize}
+  \item $H$ \textbf{正定}（positive definite，对所有 $\bm h\ne\bm 0$ 有 $\bm h^\top H\bm h>0$，等价于所有特征值 $>0$）：局部最小值（碗）。
+  \item $H$ 负定：局部最大值（倒扣的碗）。
+  \item $H$ 有正有负的特征值（不定）：\textbf{鞍点}（saddle point），像马鞍或山口，沿一个方向是最低点，沿另一个方向是最高点。
+  \item 有特征值为 0：二阶检验不下结论。
+\end{itemize}
+对 $2\times2$ 的对称矩阵 $\begin{pmatrix}a&b\\b&c\end{pmatrix}$，正定当且仅当 $a>0$ 且 $ac-b^2>0$。
+
+\begin{example}[title={动手算一算：最小值与鞍点}]
+(1) $f(x,y)=x^2+xy+y^2-3x$。$\nabla f=(2x+y-3,\ x+2y)=\bm 0$ 解得 $(2,-1)$。$H=\begin{pmatrix}2&1\\1&2\end{pmatrix}$，$2>0$、$4-1=3>0$，正定（特征值 3 和 1），所以 $(2,-1)$ 是最小值，$f(2,-1)=-3$。\\
+(2) $g(x,y)=x^2-y^2$。驻点 $(0,0)$，$H=\operatorname{diag}(2,-2)$ 不定，是鞍点：沿 $x$ 轴向上弯，沿 $y$ 轴向下弯。
+\end{example}
+
+在高维的神经网络损失里，鞍点和平坦区域远比“坏的局部最小值”常见；这超出了本册的范围，但值得记住“梯度为零不等于最小值”。
+
+\section{多元凸性}
+
+凸函数的定义与单变量相同（式“弦在图像上方”）。多元版本的判别法：
+\begin{equation}
+f\ \text{是凸的}\iff H(\bm x)\ \text{对所有 }\bm x\text{ 半正定，即 }\bm v^\top H(\bm x)\bm v\ge0\ \text{对所有}\ \bm v .
+\label{eq:mp-05-convex}
+\end{equation}
+\paragraph{理由.} 凸性只是“沿每一条直线都是凸的”。限制到直线 $\varphi(t)=f(\bm x+t\bm v)$，由链式法则 $\varphi'(t)=\nabla f^\top\bm v$，$\varphi''(t)=\bm v^\top H\bm v$。所以 $H$ 半正定 $\iff$ 每条直线上 $\varphi''\ge0$ $\iff$ 每条直线上都凸。
+
+和单变量一样，\textbf{凸函数的驻点是全局最小值}；若 $H$ 处处正定（严格凸），最小值点至多一个。保持凸性的常用规则：非负加权和仍凸；凸函数复合仿射映射 $f(A\bm x+\bm b)$ 仍凸（Hessian 变成 $A^\top HA$）。
+
+\begin{example}[title={动手算一算：笔记里的三个凸性证明}]
+(1) \textbf{LSE 是凸的}。$\nabla\mathrm{LSE}=\bm p$，再求一次导，Hessian 就是式 \eqref{eq:mp-05-softmax-jac} 的 $\operatorname{diag}(\bm p)-\bm p\bm p^\top$。对任意 $\bm v$，
+\[
+\bm v^\top H\bm v=\sum_ip_iv_i^2-\Big(\sum_ip_iv_i\Big)^2=\operatorname{Var}_{i\sim\bm p}[v_i]\ge0 .
+\]
+所以交叉熵 $-\bm y^\top\bm z+\mathrm{LSE}(\bm z)$ 对打分是凸的，再复合线性映射 $\bm z=W\bm x$，softmax 回归对 $W$ 也是凸的（第 1 章进阶）。\\
+(2) \textbf{逻辑回归是凸的}。由 $\nabla_{\bm w}L_n=(\sigma_n-y_n)\bm x_n$ 再求导，$H=\frac1N\sum_n\sigma_n(1-\sigma_n)\bm x_n\bm x_n^\top$，$\bm v^\top H\bm v=\frac1N\sum_n\sigma_n(1-\sigma_n)(\bm v^\top\bm x_n)^2\ge0$（第 5 章进阶）。\\
+(3) \textbf{L2 正则让它严格凸}。加上 $\frac\lambda2\|\bm w\|^2$，Hessian 变成 $H+\lambda I$，对 $\bm v\ne\bm 0$ 有 $\bm v^\top(H+\lambda I)\bm v\ge\lambda\|\bm v\|^2>0$。
+\end{example}
+
+\paragraph{反过来：神经网络不是凸的.} 交换隐藏层的两个神经元（连同它们的入、出权重）不改变网络的函数，所以若 $\bm\theta^\ast$ 是最小值，交换后的 $\bm\theta^{\ast\ast}$ 也是；凸函数的最小值集合是凸集，二者的中点也应是最小值，但中点一般对应一个完全不同（通常更差）的网络。所以多层网络的损失一般不是凸的，梯度下降只保证走到驻点附近。
+
+\section{梯度检验：有限差分}
+
+自己推导或手写的梯度很容易出错。最朴素的检查是直接用定义近似导数。
+
+\paragraph{两种差分.} 由泰勒展开 $f(x\pm h)=f(x)\pm f'(x)h+\frac{f''(x)}{2}h^2\pm\frac{f'''(x)}{6}h^3+\cdots$：
+\begin{align}
+\text{前向差分：}\quad&\frac{f(x+h)-f(x)}{h}=f'(x)+\frac{f''(x)}{2}h+O(h^2),\label{eq:mp-05-fwd}\\
+\text{中心差分：}\quad&\frac{f(x+h)-f(x-h)}{2h}=f'(x)+\frac{f'''(x)}{6}h^2+O(h^4).\label{eq:mp-05-central}
+\end{align}
+中心差分的误差小一个数量级以上（$h^2$ 对 $h$），因为偶数次项相互抵消了。
+
+\begin{example}[title={动手算一算：误差与预测一致}]
+$f(x)=e^x$ 在 $x=0$，真导数是 1，取 $h=0.1$。前向差分 $\frac{e^{0.1}-1}{0.1}\approx1.051709$，误差 $0.0517$，预测 $\frac h2=0.05$；中心差分 $\frac{e^{0.1}-e^{-0.1}}{0.2}\approx1.001668$，误差 $0.00167$，预测 $\frac{h^2}{6}\approx0.00167$。
+\end{example}
+
+\paragraph{$h$ 不能太小.} $h$ 越小，截断误差越小，但计算机的浮点舍入误差约为 $\epsilon/h$（$\epsilon$ 是机器精度，双精度约 $10^{-16}$），会越来越大。用双精度、中心差分时 $h\approx10^{-5}$ 到 $10^{-6}$ 比较合适。单精度（float32）的 $\epsilon\approx10^{-7}$，做梯度检验几乎总要切到双精度。
+
+\paragraph{多变量时.} 对每个参数 $\theta_i$ 分别做一次中心差分（$\bm\theta\pm h\bm e_i$，$\bm e_i$ 是第 $i$ 个坐标方向），共 $2n$ 次函数求值；所以它只用来在小模型上\textbf{检查}，不用来训练。用相对误差 $\frac{\|\bm g_a-\bm g_n\|}{\|\bm g_a+\bm g_n\|}$ 判断（$\bm g_a$ 是解析梯度，$\bm g_n$ 是数值梯度），双精度下通常应小于 $10^{-7}$。PyTorch 的 \texttt{torch.autograd.gradcheck}（第 1 章进阶）做的就是这件事。
+
+下面的程序检查 softmax 回归的梯度公式 $\partial L/\partial W=(\bm p-\bm e_y)\bm x^\top$（式 \eqref{eq:mp-05-linear-layer} 配上 $\bm p-\bm y$）：
+\begin{lstlisting}
+import numpy as np
+
+rng = np.random.default_rng(0)
+W = rng.normal(size=(3, 4)); x = rng.normal(size=4); y = 1   # 3 classes
+
+def loss(W):
+    z = W @ x
+    m = z.max()
+    return -(z[y] - m - np.log(np.exp(z - m).sum()))   # -log softmax(z)_y
+
+def grad(W):                       # analytic: (p - e_y) x^T
+    z = W @ x
+    p = np.exp(z - z.max()); p /= p.sum()
+    p[y] -= 1.0
+    return np.outer(p, x)
+
+def numeric(W, h=1e-5):            # central differences, one entry at a time
+    G = np.zeros_like(W)
+    for idx in np.ndindex(W.shape):
+        E = np.zeros_like(W); E[idx] = h
+        G[idx] = (loss(W + E) - loss(W - E)) / (2 * h)
+    return G
+
+ga, gn = grad(W), numeric(W)
+rel = np.linalg.norm(ga - gn) / np.linalg.norm(ga + gn)
+print("relative error: %.1e" % rel)
+\end{lstlisting}
+输出：
+\begin{lstlisting}[numbers=none]
+relative error: 5.6e-12
+\end{lstlisting}
+相对误差在 $10^{-11}$ 量级，说明公式正确。若把 \texttt{np.outer(p, x)} 误写成 \texttt{np.outer(x, p)}，形状都对不上；若漏掉 \texttt{p[y] -= 1.0}，相对误差会是 $O(1)$。
+
+\begin{summarybox}
+\begin{itemize}
+  \item 偏导数：只动一个变量；梯度 $\nabla f$ 把偏导数排成列向量，指向最陡上升方向，长度是最大上升率，垂直于等高线；方向导数 $D_{\bm u}f=\nabla f^\top\bm u$。
+  \item 雅可比 $J\in\R^{m\times n}$：输出做行、输入做列；线性层 $J=W$，逐元素激活 $J=\operatorname{diag}(g')$，残差 $I+J_F$。
+  \item 链式法则：路径上相乘、路径间相加；矩阵形式 $J_{\bm f\circ\bm g}=J_{\bm f}J_{\bm g}$；反向一步 $\nabla_{\bm x}L=J^\top\nabla_{\bm z}L$。
+  \item 反向传播 = 反向模式自动微分（VJP），一次反向得到标量损失对全部参数的梯度，代价是保存前向中间结果；前向模式（JVP）适合输入少输出多。
+  \item 必记结果：$\partial L/\partial W=\bm g\bm x^\top$，$\nabla_{\bm x}L=W^\top\bm g$；$\nabla\bm x^\top A\bm x=(A+A^\top)\bm x$；$\nabla\mathrm{LSE}=\bm p$；$J_{\softmax}=\operatorname{diag}(\bm p)-\bm p\bm p^\top$；交叉熵 $\bm p-\bm y$；sigmoid-BCE $\hat y-y$；单位化 $(I-\bm u\bm u^\top)/\|\bm a\|$。
+  \item Hessian 对称；驻点处正定为最小、负定为最大、不定为鞍点；Hessian 处处半正定 $\iff$ 凸；LSE、逻辑回归凸，加 L2 后严格凸；神经网络一般不凸。
+  \item 梯度检验用双精度中心差分（误差 $O(h^2)$），$h\approx10^{-5}$，看相对误差；只用于检查。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+$f(x,y)=x^2y+e^{xy}$。求 $\partial f/\partial x$ 与 $\partial f/\partial y$，并计算它们在 $(1,0)$ 处的值。
+\end{exercise}
+\begin{solution}
+$\frac{\partial f}{\partial x}=2xy+ye^{xy}$，$\frac{\partial f}{\partial y}=x^2+xe^{xy}$。在 $(1,0)$：$0+0=0$；$1+1\cdot e^0=2$。所以 $\nabla f(1,0)=(0,2)$。
+\end{solution}
+
+\begin{exercise}
+$f(x,y)=x^2+4y^2$。(a) 求 $(1,1)$ 处沿 $\bm u=(0.6,0.8)$ 的方向导数。(b) 哪个单位方向上升最快？最快的上升率是多少？(c) 沿哪个方向 $f$ 暂时不变？
+\end{exercise}
+\begin{solution}
+(a) $\nabla f(1,1)=(2,8)$，$D_{\bm u}f=1.2+6.4=7.6$。\\
+(b) $\nabla f/\|\nabla f\|=(2,8)/\sqrt{68}\approx(0.2425,0.9701)$，上升率 $\sqrt{68}\approx8.246$。\\
+(c) 垂直于梯度的方向 $\pm(8,-2)/\sqrt{68}\approx\pm(0.9701,-0.2425)$，即等高线的切线方向。
+\end{solution}
+
+\begin{exercise}
+$\bm f(x,y)=(xy,\ x+y^2)$，$L(u,v)=u^2+v$。(a) 求 $\bm f$ 在 $(2,1)$ 处的雅可比。(b) 用式 \eqref{eq:mp-05-backstep} 求 $L(\bm f(x,y))$ 在 $(2,1)$ 处对 $(x,y)$ 的梯度。(c) 把 $L$ 直接写成 $x,y$ 的函数来核对。
+\end{exercise}
+\begin{solution}
+(a) $J=\begin{pmatrix}y&x\\1&2y\end{pmatrix}=\begin{pmatrix}1&2\\1&2\end{pmatrix}$。\\
+(b) $(u,v)=\bm f(2,1)=(2,3)$，$\nabla_{(u,v)}L=(2u,1)=(4,1)$。$J^\top(4,1)^\top=(1\cdot4+1\cdot1,\ 2\cdot4+2\cdot1)=(5,10)$。\\
+(c) $L=x^2y^2+x+y^2$，$\partial_x=2xy^2+1=5$，$\partial_y=2x^2y+2y=8+2=10$。一致。
+\end{solution}
+
+\begin{exercise}
+打分 $\bm z=(2,1,0)$，正确类别是第 1 类。(a) 求 $\bm p$、损失 $L$ 和 $\nabla_{\bm z}L$。(b) 写出 softmax 雅可比，验证每行之和为 0。(c) 用 VJP 公式 $\bm p\odot\bm v-(\bm v^\top\bm p)\bm p$ 计算 $\bm v=(1,0,0)$ 时的 $\bm v^\top J$，并和雅可比的第一行比较。
+\end{exercise}
+\begin{solution}
+(a) $\bm p\approx(0.6652,0.2447,0.0900)$，$L=-\ln0.6652\approx0.4076$，$\nabla_{\bm z}L=\bm p-\bm e_1\approx(-0.3348,0.2447,0.0900)$。\\
+(b) $J\approx\begin{pmatrix}0.2227&-0.1628&-0.0599\\-0.1628&0.1848&-0.0220\\-0.0599&-0.0220&0.0819\end{pmatrix}$，每行之和为 0（例如 $0.2227-0.1628-0.0599=0$）。\\
+(c) $\bm v^\top\bm p=0.6652$，$\bm p\odot\bm v=(0.6652,0,0)$，结果 $(0.6652-0.4425,\ -0.1628,\ -0.0599)\approx(0.2227,-0.1628,-0.0599)$，与第一行相同（$J$ 对称）。
+\end{solution}
+
+\begin{exercise}
+线性层 $\bm z=W\bm x$，$W=\begin{pmatrix}1&0&-1\\2&1&0\end{pmatrix}$，$\bm x=(1,2,3)^\top$，上游梯度 $\bm g=(0.5,-1)^\top$。(a) 求 $\bm z$、$\partial L/\partial W$、$\nabla_{\bm x}L$。(b) LoRA 中 $\bm h=W_0\bm x+sBA\bm x$。说明当 $B=0$ 时 $\partial\mathcal L/\partial A=0$ 而 $\partial\mathcal L/\partial B$ 一般不为零。
+\end{exercise}
+\begin{solution}
+(a) $\bm z=(1-3,\ 2+2)=(-2,4)$。$\partial L/\partial W=\bm g\bm x^\top=\begin{pmatrix}0.5&1&1.5\\-1&-2&-3\end{pmatrix}$。$\nabla_{\bm x}L=W^\top\bm g=(0.5-2,\ -1,\ -0.5)=(-1.5,-1,-0.5)$。\\
+(b) $\partial\mathcal L/\partial A=sB^\top\bm g\bm x^\top$ 含因子 $B^\top$，$B=0$ 时为 0；$\partial\mathcal L/\partial B=s\bm g(A\bm x)^\top$ 只要 $A\bm x\ne\bm 0$、$\bm g\ne\bm 0$ 就非零。所以训练第一步只有 $B$ 动，之后 $A$ 才开始动。
+\end{solution}
+
+\begin{exercise}
+$A=\begin{pmatrix}2&1\\0&3\end{pmatrix}$（不对称），$f(\bm x)=\bm x^\top A\bm x$。(a) 用式 \eqref{eq:mp-05-quad} 求 $\nabla f(1,2)$。(b) 把 $f$ 展开成 $x_1,x_2$ 的多项式来核对。(c) $f$ 的 Hessian 是什么？$f$ 是凸的吗？
+\end{exercise}
+\begin{solution}
+(a) $A+A^\top=\begin{pmatrix}4&1\\1&6\end{pmatrix}$，$\nabla f(1,2)=(4+2,\ 1+12)=(6,13)$。\\
+(b) $f=2x_1^2+x_1x_2+3x_2^2$，$\partial_1=4x_1+x_2=6$，$\partial_2=x_1+6x_2=13$。\\
+(c) $H=A+A^\top$，$4>0$、$24-1=23>0$，正定，所以 $f$ 严格凸。（只有 $A$ 的对称部分 $\frac{A+A^\top}2$ 影响二次型。）
+\end{solution}
+
+\begin{exercise}
+(a) 求 $f(x,y)=x^2+xy+y^2-3x$ 的驻点并判断类型。(b) 对 $g(x,y)=x^3-3x+y^2$，找出全部驻点并分类。
+\end{exercise}
+\begin{solution}
+(a) 见正文例子：驻点 $(2,-1)$，$H=\begin{pmatrix}2&1\\1&2\end{pmatrix}$ 正定，是最小值，$f=-3$。\\
+(b) $\nabla g=(3x^2-3,\ 2y)=\bm 0\Rightarrow x=\pm1,y=0$。$H=\operatorname{diag}(6x,2)$。在 $(1,0)$：$\operatorname{diag}(6,2)$ 正定，局部最小，$g=-2$；在 $(-1,0)$：$\operatorname{diag}(-6,2)$ 不定，鞍点。注意 $(1,0)$ 只是局部最小：$g$ 在 $x\to-\infty$ 时趋于 $-\infty$，$g$ 不是凸函数。
+\end{solution}
+
+\begin{exercise}
+（第 1 章进阶的水平）(a) 证明 $\bm v^\top(\operatorname{diag}(\bm p)-\bm p\bm p^\top)\bm v=\operatorname{Var}_{i\sim\bm p}[v_i]$。(b) 取 $\bm p=(0.5,0.5)$，分别对 $\bm v=(1,-1)$ 和 $\bm v=(1,1)$ 计算，并解释第二个结果。(c) 由此说明 LSE 凸而不严格凸。
+\end{exercise}
+\begin{solution}
+(a) $\bm v^\top\operatorname{diag}(\bm p)\bm v=\sum_ip_iv_i^2=\mathbb E[v^2]$，$\bm v^\top\bm p\bm p^\top\bm v=(\bm p^\top\bm v)^2=(\mathbb E[v])^2$，相减即方差。\\
+(b) $\bm v=(1,-1)$：$\mathbb E[v]=0$，$\mathbb E[v^2]=1$，结果 1。$\bm v=(1,1)$：$v$ 是常数，方差 0。这对应“所有打分加同一个常数”的方向，LSE 沿这个方向是直线（$\mathrm{LSE}(\bm z+c\bm 1)=\mathrm{LSE}(\bm z)+c$）。\\
+(c) Hessian 处处半正定，所以凸；但沿 $\bm 1$ 方向二次型为 0，Hessian 不是正定的，函数沿这条线是直的，所以不严格凸。
+\end{solution}
+
+\begin{exercise}
+（第 5 章进阶的水平）对正文的两层网络 $a=w_1x$，$h=\tanh a$，$z=w_2h$，$L=\frac12(z-y)^2$，取 $x=1,w_1=0.5,w_2=2,y=1$。(a) 写出 $\partial L/\partial w_1$ 的链式法则表达式并算出数值。(b) 用中心差分（步长 $\varepsilon=10^{-6}$）估计 $\partial L/\partial w_1$ 和 $\partial L/\partial w_2$，与反向传播的结果比较。(c) 若 $w_2=0$，$\partial L/\partial w_1$ 是多少？这说明什么？
+\end{exercise}
+\begin{solution}
+(a) $\frac{\partial L}{\partial w_1}=(z-y)\cdot w_2\cdot(1-\tanh^2a)\cdot x\approx(-0.075766)(2)(0.786448)(1)\approx-0.119172$。\\
+(b) 数值结果（用 Python 计算）$\approx-0.1191715$ 与 $-0.0350126$，与反向传播的 $-0.119172$、$-0.035013$ 吻合到第 6 位以后。\\
+(c) 因子 $w_2=0$，所以 $\partial L/\partial w_1=0$：上层权重为零时，误差信号传不到下层。这也是为什么第 5 章进阶的练习说不能把所有权重初始化为 0。
+\end{solution}
+
+\begin{exercise}
+（第 14、22 章进阶的水平）$\bm u=\bm a/\|\bm a\|$。(a) 推导式 \eqref{eq:mp-05-normalize}。(b) 对 $\bm a=(3,4)$ 写出雅可比并验证 $J\bm a=\bm 0$。(c) 解释：为什么经过单位化后，传回 $\bm a$ 的梯度总与 $\bm a$ 垂直？
+\end{exercise}
+\begin{solution}
+(a) 记 $r=\|\bm a\|$，$\partial r/\partial a_j=a_j/r$。$u_i=a_i/r$，商法则：$\frac{\partial u_i}{\partial a_j}=\frac{\delta_{ij}r-a_ia_j/r}{r^2}=\frac1r\big(\delta_{ij}-u_iu_j\big)$，即 $J=\frac1r(I-\bm u\bm u^\top)$。\\
+(b) $r=5$，$\bm u=(0.6,0.8)$，$J=\frac15\begin{pmatrix}0.64&-0.48\\-0.48&0.36\end{pmatrix}=\begin{pmatrix}0.128&-0.096\\-0.096&0.072\end{pmatrix}$。$J\bm a=(0.384-0.384,\ -0.288+0.288)=\bm 0$。\\
+(c) $\nabla_{\bm a}L=J^\top\nabla_{\bm u}L=\frac1r(I-\bm u\bm u^\top)\nabla_{\bm u}L$，而 $\bm a^\top(I-\bm u\bm u^\top)=r\bm u^\top-r\bm u^\top=\bm 0^\top$，所以 $\bm a^\top\nabla_{\bm a}L=0$。直观上：把 $\bm a$ 拉长缩短不改变输出，梯度自然没有这个方向的分量；在单位球面上只能“转动”。
+\end{solution}

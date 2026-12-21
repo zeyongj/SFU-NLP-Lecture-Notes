@@ -1,0 +1,604 @@
+\chapter{特征值、奇异值与旋转}
+\label{mp:03}
+
+\begin{intuition}
+第 8 章说：RNN 每走一步都把梯度乘一次同一个矩阵 $W_h$，就像把 $0.9$ 自乘 50 次得到约 $0.00515$，把 $1.1$ 自乘 50 次得到约 $117.4$。可是 $W_h$ 是矩阵，不是一个数——“矩阵的大小”到底指什么？答案是本章的主角：\textbf{特征值}告诉我们矩阵在某些特殊方向上是“乘以几”，\textbf{奇异值}告诉我们矩阵最多能把向量拉长几倍。
+
+同一套工具还解释了另外几件事：为什么 LoRA 用一个低秩矩阵就够（奇异值衰减得快）；为什么 RoPE 用“旋转”编码位置（旋转不改变长度，两个旋转的夹角只取决于位置差）；Mamba 这类状态空间模型为什么不会爆炸（矩阵指数 $e^{\Delta A}$ 的特征值落在单位圆内）。本章从 $2\times2$ 矩阵算起，一步步走到这些结论。
+\end{intuition}
+
+\section{在笔记中的用处}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.32\textwidth}X}
+\toprule
+本章内容 & 主书中的用处\\
+\midrule
+特征值、对角化、矩阵的幂 & 第 8 章（梯度消失与爆炸的直觉）；第 8 章进阶（$W_h^{t-k}=Q\Lambda^{t-k}Q^{-1}$）；第 24 章进阶（特征值决定 SSM 的稳定性）\\
+谱半径、矩阵级数 & 第 8 章进阶（谱半径 $\le$ 谱范数）；第 19 章进阶（$(I-U)^{-1}$ 在谱半径 $<1$ 时收敛）\\
+对称矩阵、二次型、半正定 & 第 1 章进阶（softmax 雅可比半正定，LSE 是凸函数）；第 5 章进阶（逻辑回归 Hessian 半正定，$H+\lambda I$ 正定）\\
+谱范数、次乘性 & 第 8 章进阶（$\|\partial\bm h_t/\partial\bm h_k\|\le(\gamma\sigma_{\max})^{t-k}$）\\
+奇异值分解、截断 SVD、Eckart--Young & 第 6 章入门与进阶（PPMI + SVD 词向量）；第 13 章入门与进阶（LoRA 为什么低秩就够；AdaLoRA 按奇异值分配秩）\\
+正交矩阵、二维旋转 & 第 14 章入门与进阶（RoPE、$R(a)^\top R(b)=R(b-a)$、长度不变）\\
+复数与 $e^{i\theta}$ & 第 14 章入门与进阶（把二维向量看成复数推导 RoPE）；第 24 章进阶（复特征值的实部决定衰减）\\
+矩阵指数 $e^{At}$ & 第 24 章进阶（零阶保持离散化 $\bar A=e^{\Delta A}$、“离散化就是门控”）\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+本章用到本册第 2 章的矩阵乘法、转置、逆、对角矩阵、外积和秩。
+
+\section{特征值与特征向量}
+
+\subsection{定义与几何意义}
+
+一般来说，矩阵 $A$ 会同时改变向量的长度和方向。但对某些特殊方向，$A$ 只做伸缩：
+\begin{equation}
+A\bm v=\lambda\bm v,\qquad \bm v\neq\bm 0 .
+\label{eq:mp-03-eig}
+\end{equation}
+这样的非零向量 $\bm v$ 叫 $A$ 的 \textbf{特征向量}（eigenvector），数 $\lambda$ 叫对应的 \textbf{特征值}（eigenvalue）。$\lambda>1$ 表示沿这个方向拉长，$0<\lambda<1$ 表示缩短，$\lambda<0$ 表示还要反向，$\lambda=0$ 表示压扁成 $\bm 0$（此时 $A$ 不可逆）。特征向量乘任意非零倍数仍是特征向量，所以我们关心的其实是“方向”。
+
+\subsection{怎样求 $2\times2$ 矩阵的特征值}
+
+\eqref{eq:mp-03-eig} 可以改写成 $(A-\lambda I)\bm v=\bm 0$。有非零解 $\bm v$，说明 $A-\lambda I$ 不可逆，即行列式为 0（本册第 2 章）。对 $A=\begin{pmatrix}a&b\\c&d\end{pmatrix}$：
+\[
+\det(A-\lambda I)=(a-\lambda)(d-\lambda)-bc=\lambda^2-(a+d)\lambda+(ad-bc)=0 .
+\]
+这是一个一元二次方程，叫 \textbf{特征方程}（characteristic equation）。注意一次项系数是迹 $\operatorname{tr}A=a+d$，常数项是行列式 $\det A$。由韦达定理：
+\begin{equation}
+\lambda_1+\lambda_2=\operatorname{tr}A,\qquad \lambda_1\lambda_2=\det A .
+\label{eq:mp-03-vieta}
+\end{equation}
+（这两条对 $n\times n$ 矩阵也成立：特征值之和等于迹，之积等于行列式。）
+
+\begin{example}
+$A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$。特征方程 $\lambda^2-4\lambda+3=0$，得 $\lambda_1=3$，$\lambda_2=1$。
+\begin{itemize}
+  \item $\lambda=3$：$(A-3I)\bm v=\begin{pmatrix}-1&1\\1&-1\end{pmatrix}\bm v=\bm 0$，得 $\bm v_1=(1,1)^\top$。验证 $A\bm v_1=(3,3)^\top=3\bm v_1$。
+  \item $\lambda=1$：$\begin{pmatrix}1&1\\1&1\end{pmatrix}\bm v=\bm 0$，得 $\bm v_2=(1,-1)^\top$，$A\bm v_2=(1,-1)^\top$。
+\end{itemize}
+几何上：$A$ 把对角线方向 $(1,1)$ 拉长 3 倍，把反对角线方向 $(1,-1)$ 保持不变。检验 \eqref{eq:mp-03-vieta}：$3+1=4=\operatorname{tr}A$，$3\times1=3=\det A$。
+\end{example}
+
+\begin{example}
+三角矩阵 $N=\begin{pmatrix}1&2\\0&3\end{pmatrix}$：特征方程 $(1-\lambda)(3-\lambda)=0$，特征值就是对角元 1 和 3。对应特征向量 $(1,0)^\top$ 和 $(1,1)^\top$（验证 $N(1,1)^\top=(3,3)^\top$）。注意这两个方向\textbf{不垂直}，后面会看到对称矩阵不会这样。
+\end{example}
+
+特征值也可能是复数。逆时针旋转 $90^\circ$ 的矩阵 $\begin{pmatrix}0&-1\\1&0\end{pmatrix}$ 把每个非零向量都转了方向，没有实的特征向量；它的特征方程 $\lambda^2+1=0$ 的根是 $\pm i$。本章第 \ref{sec:mp-03-complex} 节会解释这件事。
+
+\section{对角化、矩阵的幂与谱半径}
+
+\subsection{对角化}
+
+如果 $n\times n$ 矩阵 $A$ 有 $n$ 个线性无关的特征向量 $\bm v_1,\dots,\bm v_n$（特征值 $\lambda_1,\dots,\lambda_n$），把它们排成矩阵 $Q=[\bm v_1\ \cdots\ \bm v_n]$，令 $\Lambda=\operatorname{diag}(\lambda_1,\dots,\lambda_n)$。按列看，$AQ=[\lambda_1\bm v_1\ \cdots\ \lambda_n\bm v_n]=Q\Lambda$，$Q$ 可逆，所以
+\begin{equation}
+A=Q\Lambda Q^{-1}.
+\label{eq:mp-03-diag}
+\end{equation}
+这叫 \textbf{对角化}（diagonalization）。它的意思是：换到“特征向量坐标系”里（乘 $Q^{-1}$），$A$ 只是在每个坐标轴上各乘一个数（乘 $\Lambda$），再换回来（乘 $Q$）。$n$ 个特征值互不相同时一定可以对角化；也有少数矩阵不能对角化，比如本章后面的 $\begin{pmatrix}0.9&1\\0&0.9\end{pmatrix}$。
+
+\subsection{矩阵的幂}
+
+对角化最大的好处是算幂极其方便：
+\[
+A^t=(Q\Lambda Q^{-1})(Q\Lambda Q^{-1})\cdots(Q\Lambda Q^{-1})=Q\Lambda^tQ^{-1},\qquad \Lambda^t=\operatorname{diag}(\lambda_1^t,\dots,\lambda_n^t),
+\]
+中间的 $Q^{-1}Q$ 全部抵消。于是把向量写成特征向量的组合 $\bm x=\sum_ic_i\bm v_i$，就有
+\begin{equation}
+A^t\bm x=\sum_{i}c_i\lambda_i^t\,\bm v_i .
+\label{eq:mp-03-power}
+\end{equation}
+\textbf{每个特征方向各自按 $\lambda_i^t$ 变化}：$|\lambda_i|<1$ 的方向指数衰减，$|\lambda_i|>1$ 的方向指数增长。
+
+\begin{example}
+仍取 $A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$，求 $A^{10}$。$(1,0)^\top=\tfrac12(1,1)^\top+\tfrac12(1,-1)^\top$，所以 $A^{10}(1,0)^\top=\tfrac12\cdot3^{10}(1,1)^\top+\tfrac12\cdot1^{10}(1,-1)^\top=(29525,29524)^\top$。同理第二列为 $(29524,29525)^\top$，即 $A^{10}=\begin{pmatrix}29525&29524\\29524&29525\end{pmatrix}$。几十次乘法变成了一次乘方。
+\end{example}
+
+\subsection{谱半径}
+
+\textbf{谱半径}（spectral radius）是特征值绝对值（复数时为模）的最大值：$\rho(A)=\max_i|\lambda_i|$。
+
+\begin{keyidea}
+$A^t\to0$（$t\to\infty$）当且仅当 $\rho(A)<1$。对可对角化的矩阵，这直接来自 \eqref{eq:mp-03-power}；对一般矩阵结论同样成立（证明要用到 Jordan 标准形，此处略）。
+\end{keyidea}
+
+\paragraph{矩阵的几何级数。} 数的几何级数 $1+u+u^2+\cdots=\frac{1}{1-u}$（$|u|<1$）有矩阵版本：当 $\rho(U)<1$ 时，
+\begin{equation}
+I+U+U^2+\cdots=(I-U)^{-1}.
+\label{eq:mp-03-neumann}
+\end{equation}
+理由：$(I-U)(I+U+\cdots+U^{t-1})=I-U^t$（中间项两两抵消），而 $U^t\to0$。这叫 Neumann 级数，第 19 章进阶用它把任意多步一元规则的概率一次加完。
+
+\begin{example}
+$U=\begin{pmatrix}0&0.5\\0.5&0\end{pmatrix}$，特征值 $\pm0.5$，$\rho(U)=0.5<1$。注意 $U^2=0.25I$，所以级数 $=(I+U)(1+0.25+0.25^2+\cdots)=\tfrac43(I+U)=\begin{pmatrix}4/3&2/3\\2/3&4/3\end{pmatrix}$。直接求逆：$I-U=\begin{pmatrix}1&-0.5\\-0.5&1\end{pmatrix}$，$\det=0.75$，逆为 $\frac1{0.75}\begin{pmatrix}1&0.5\\0.5&1\end{pmatrix}$，完全一致。
+\end{example}
+
+\section{正交矩阵}
+
+方阵 $Q$ 如果满足
+\[
+Q^\top Q=I,
+\]
+就叫 \textbf{正交矩阵}（orthogonal matrix）。按“行乘列”看，$(Q^\top Q)_{ij}=\bm q_i^\top\bm q_j$，所以这个条件就是：\textbf{$Q$ 的各列长度为 1 且两两垂直}（标准正交，orthonormal）。
+
+\begin{mathbox}
+\begin{itemize}
+  \item 逆就是转置：$Q^{-1}=Q^\top$。（求逆免费！）
+  \item 保持点积：$(Q\bm x)^\top(Q\bm y)=\bm x^\top Q^\top Q\bm y=\bm x^\top\bm y$。因而保持长度 $\|Q\bm x\|=\|\bm x\|$ 和夹角。
+  \item 两个正交矩阵的乘积仍是正交矩阵：$(Q_1Q_2)^\top Q_1Q_2=Q_2^\top Q_2=I$。分块对角、每块都正交的矩阵也是正交的。
+  \item 实特征值只能是 $\pm1$（因为长度不变）；复特征值的模也都是 1。
+\end{itemize}
+\end{mathbox}
+
+几何上，正交矩阵就是“刚体运动”：旋转，或者旋转加一次镜面反射。第 \ref{sec:mp-03-rot} 节的二维旋转矩阵是最重要的例子。
+
+\section{对称矩阵与谱定理}
+
+\begin{keyidea}[title={谱定理（spectral theorem）}]
+实对称矩阵 $A=A^\top$ 的特征值都是实数，并且可以选出一组\textbf{两两垂直}的单位特征向量。也就是说，存在正交矩阵 $Q$ 和实对角矩阵 $\Lambda$ 使
+\begin{equation}
+A=Q\Lambda Q^\top=\sum_{i=1}^{n}\lambda_i\,\bm q_i\bm q_i^\top .
+\label{eq:mp-03-spectral}
+\end{equation}
+\end{keyidea}
+
+\paragraph{直觉。} 对称矩阵做的事情很“干净”：选一组互相垂直的坐标轴，沿第 $i$ 根轴伸缩 $\lambda_i$ 倍，没有任何“扭”的成分。第二种写法说它是 $n$ 个秩 1 投影 $\bm q_i\bm q_i^\top$ 的加权和（本册第 2 章的外积与投影）。对比前面的三角矩阵 $N$：它不对称，特征方向就不垂直。
+
+\paragraph{为什么不同特征值的特征向量互相垂直？} 设 $A\bm v_1=\lambda_1\bm v_1$，$A\bm v_2=\lambda_2\bm v_2$，$\lambda_1\ne\lambda_2$。把 $\bm v_1^\top A\bm v_2$ 算两遍：
+\[
+\bm v_1^\top(A\bm v_2)=\lambda_2\,\bm v_1^\top\bm v_2,\qquad
+\bm v_1^\top A\bm v_2=(A^\top\bm v_1)^\top\bm v_2=(A\bm v_1)^\top\bm v_2=\lambda_1\,\bm v_1^\top\bm v_2 .
+\]
+相减得 $(\lambda_1-\lambda_2)\bm v_1^\top\bm v_2=0$，所以 $\bm v_1^\top\bm v_2=0$。（特征值是实数的证明类似：对可能的复特征向量用共轭转置算同一个量；特征值有重复时也能选出垂直的特征向量，完整证明见线性代数教材。）
+
+前面的 $A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$ 正是如此：$(1,1)$ 与 $(1,-1)$ 垂直，归一化后 $Q=\frac1{\sqrt2}\begin{pmatrix}1&1\\1&-1\end{pmatrix}$，$A=3\bm q_1\bm q_1^\top+1\cdot\bm q_2\bm q_2^\top$。
+
+\section{二次型与正定矩阵}
+
+\subsection{二次型}
+
+对对称矩阵 $A$，函数 $\bm x\mapsto\bm x^\top A\bm x=\sum_{i,j}A_{ij}x_ix_j$ 叫 \textbf{二次型}（quadratic form）。例如 $A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$ 时，$\bm x^\top A\bm x=2x_1^2+2x_1x_2+2x_2^2$。它是“开口方向”的多维推广：一元函数 $ax^2$ 开口向上要求 $a>0$；二次型“各个方向都向上”需要什么条件？
+
+\subsection{正定与半正定}
+
+\begin{mathbox}
+对称矩阵 $A$ 叫
+\begin{itemize}
+  \item \textbf{半正定}（positive semidefinite，记 $A\succeq0$）：对所有 $\bm x$，$\bm x^\top A\bm x\ge0$；
+  \item \textbf{正定}（positive definite，记 $A\succ0$）：对所有 $\bm x\neq\bm 0$，$\bm x^\top A\bm x>0$。
+\end{itemize}
+$A\succeq B$ 的意思是 $A-B\succeq0$。
+
+\textbf{判别法}：$A\succeq0$ $\iff$ 所有特征值 $\ge0$；$A\succ0$ $\iff$ 所有特征值 $>0$。
+
+证明：由谱定理，令 $\bm y=Q^\top\bm x$（$\bm x$ 在特征向量坐标系下的坐标），
+\[
+\bm x^\top A\bm x=\bm x^\top Q\Lambda Q^\top\bm x=\bm y^\top\Lambda\bm y=\sum_i\lambda_iy_i^2 .
+\]
+所有 $\lambda_i\ge0$ 时它显然 $\ge0$；反过来若某个 $\lambda_i<0$，取 $\bm x=\bm q_i$ 就得到 $\lambda_i<0$。
+\end{mathbox}
+
+\begin{example}
+$\begin{pmatrix}2&1\\1&2\end{pmatrix}$ 的特征值 3、1 都为正，正定。$\begin{pmatrix}1&2\\2&1\end{pmatrix}$ 的特征值是 3 和 $-1$，\textbf{不定}（indefinite）：取 $\bm x=(1,-1)^\top$，$\bm x^\top A\bm x=1-4+1=-2<0$，像马鞍面。
+\end{example}
+
+\paragraph{半正定矩阵的常见来源。}
+\begin{itemize}
+  \item \textbf{$X^\top X$ 总是半正定}：$\bm v^\top X^\top X\bm v=\|X\bm v\|^2\ge0$。
+  \item \textbf{协方差矩阵}：$\bm v^\top\Sigma\bm v=\operatorname{Var}(\bm v^\top\bm x)\ge0$。它的迹就是各分量方差之和（第 16 章进阶的“总方差”）。
+  \item \textbf{softmax 的雅可比} $J=\operatorname{diag}(\bm p)-\bm p\bm p^\top$（第 1 章进阶）：$\bm v^\top J\bm v=\sum_ip_iv_i^2-\big(\sum_ip_iv_i\big)^2$，正是“以 $\bm p$ 为概率时 $v_i$ 的方差”，所以 $\ge0$。
+\end{itemize}
+
+\begin{example}
+$\bm p=(0.5,0.3,0.2)$。
+\[
+J=\operatorname{diag}(\bm p)-\bm p\bm p^\top=\begin{pmatrix}0.25&-0.15&-0.10\\-0.15&0.21&-0.06\\-0.10&-0.06&0.16\end{pmatrix}.
+\]
+每行之和为 0，所以 $J\bm 1=\bm 0$，有一个特征值为 0；数值计算给出另外两个特征值约为 $0.2319$ 和 $0.3881$，都非负，所以 $J$ 半正定但不正定。取 $\bm v=(1,0,0)^\top$：$\bm v^\top J\bm v=0.25$，而“$v_i$ 的方差”是 $E[v^2]-E[v]^2=0.5-0.25=0.25$，吻合。
+\end{example}
+
+\paragraph{NLP 联系：凸性与正则化。} 多元函数在某点附近的形状由 Hessian（二阶导数矩阵）的二次型决定：$f(\bm w+\bm v)\approx f(\bm w)+\nabla f^\top\bm v+\tfrac12\bm v^\top H\bm v$。如果处处 $H\succeq0$，函数就是\textbf{凸的}，每个局部最小值都是全局最小值。第 5 章进阶证明了逻辑回归的 Hessian $\frac1N\sum_n\sigma_n(1-\sigma_n)\bm x_n\bm x_n^\top$ 是半正定的。加上 L2 正则项 $\frac\lambda2\|\bm w\|^2$ 后 Hessian 变成 $H+\lambda I$：若 $H\bm q=\mu\bm q$，则 $(H+\lambda I)\bm q=(\mu+\lambda)\bm q$，\textbf{每个特征值都加了 $\lambda$}，于是所有特征值 $\ge\lambda>0$，矩阵正定，最小值点唯一。
+
+\section{矩阵范数与梯度消失、爆炸}
+
+\subsection{谱范数}
+
+向量的长度 $\|\bm x\|=\sqrt{\bm x^\top\bm x}$ 大家都熟悉。矩阵的“大小”最自然的定义是\textbf{它最多能把向量拉长几倍}：
+\begin{equation}
+\|A\|=\max_{\bm x\neq\bm 0}\frac{\|A\bm x\|}{\|\bm x\|}.
+\label{eq:mp-03-specnorm}
+\end{equation}
+这叫 \textbf{谱范数}（spectral norm），也叫算子 2-范数。下一节会看到它等于最大奇异值 $\sigma_{\max}(A)$。
+
+\begin{mathbox}
+\begin{itemize}
+  \item \textbf{次乘性}（submultiplicativity）：$\|AB\|\le\|A\|\,\|B\|$。证明：$\|AB\bm x\|\le\|A\|\,\|B\bm x\|\le\|A\|\,\|B\|\,\|\bm x\|$。
+  \item 对角矩阵：$\|\operatorname{diag}(\bm v)\|=\max_i|v_i|$；正交矩阵：$\|Q\|=1$。
+  \item 对称矩阵：$\|A\|=\max_i|\lambda_i|=\rho(A)$（由谱定理，$\|A\bm x\|^2=\sum_i\lambda_i^2y_i^2$）。
+  \item 一般矩阵：$\rho(A)\le\|A\|$。证明：若 $A\bm v=\lambda\bm v$，则 $|\lambda|\,\|\bm v\|=\|A\bm v\|\le\|A\|\,\|\bm v\|$。
+  \item 与 Frobenius 范数（本册第 2 章）的关系：$\|A\|\le\|A\|_F$。
+\end{itemize}
+\end{mathbox}
+
+\begin{example}
+\textbf{谱半径小于 1，范数却可能先变大。} $T=\begin{pmatrix}0.9&1\\0&0.9\end{pmatrix}$ 的特征值是两个 $0.9$，$\rho(T)=0.9<1$，所以终究 $T^t\to0$。但 $T$ 不对称，$\|T\|\approx1.530>1$。可以验证 $T^t=\begin{pmatrix}0.9^t&t\cdot0.9^{t-1}\\0&0.9^t\end{pmatrix}$，数值上
+\[
+\|T^{10}\|\approx3.905,\qquad \|T^{50}\|\approx0.286,\qquad \|T^{100}\|\approx0.00295 .
+\]
+先涨到近 4 倍，然后才衰减。这就是第 8 章进阶说“特征值判据更紧，但更难用”的原因：短期行为由范数控制，长期行为由谱半径控制。（这个 $T$ 只有一个特征方向，不能对角化。）
+\end{example}
+
+\subsection{NLP 联系：RNN 的梯度消失与爆炸}
+
+第 8 章进阶中，从第 $k$ 步到第 $t$ 步的梯度含有雅可比矩阵的乘积，每个因子是 $\operatorname{diag}(1-\bm h_j^2)\,W_h$。用次乘性逐个放缩，对角因子的范数不超过 $\gamma=\sup|\tanh'|=1$，于是
+\[
+\Big\|\frac{\partial\bm h_t}{\partial\bm h_k}\Big\|\le\big(\gamma\,\sigma_{\max}(W_h)\big)^{t-k}.
+\]
+例如 $\sigma_{\max}(W_h)=0.9$，相隔 20 步时上界是 $0.9^{20}\approx0.122$，相隔 50 步时约 $0.00515$——远处的信号几乎传不回来。去掉非线性后 $\partial\bm h_t/\partial\bm h_k=W_h^{t-k}=Q\Lambda^{t-k}Q^{-1}$，由 \eqref{eq:mp-03-power}，模小于 1 的特征方向消失、大于 1 的方向爆炸。LSTM 的细胞通路把“反复乘同一个矩阵”换成了“乘对角矩阵 $\operatorname{diag}(\bm f_t)$”，各维度互不干扰，且遗忘门接近 1 时乘积接近 1。
+
+\section{奇异值分解（SVD）}
+
+\subsection{定理与几何图像}
+
+特征分解只对（可对角化的）方阵有效，而且特征向量不一定垂直。\textbf{奇异值分解}（singular value decomposition, SVD）对\textbf{任何}形状的矩阵都成立，并且两边都是正交矩阵。
+
+\begin{keyidea}[title={奇异值分解}]
+任何 $A\in\R^{m\times n}$ 都可以写成
+\begin{equation}
+A=U\Sigma V^\top=\sum_{i=1}^{p}\sigma_i\,\bm u_i\bm v_i^\top,\qquad p=\min(m,n),
+\label{eq:mp-03-svd}
+\end{equation}
+其中 $U\in\R^{m\times m}$、$V\in\R^{n\times n}$ 是正交矩阵，$\Sigma\in\R^{m\times n}$ 只在对角线上有非负元素 $\sigma_1\ge\sigma_2\ge\cdots\ge\sigma_p\ge0$，叫 \textbf{奇异值}（singular values）；$\bm u_i$、$\bm v_i$ 分别叫左、右奇异向量。
+\end{keyidea}
+
+\paragraph{几何意义：转、拉、转。} 读 $A\bm x=U\big(\Sigma(V^\top\bm x)\big)$：先用 $V^\top$ 旋转（或反射），再沿坐标轴分别拉伸 $\sigma_i$ 倍，最后用 $U$ 再旋转。所以单位圆被 $A$ 变成一个椭圆，椭圆的半轴长就是奇异值，方向就是 $\bm u_i$。
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8]
+  \draw[->,gray] (-1.5,0)--(1.5,0); \draw[->,gray] (0,-1.5)--(0,1.5);
+  \draw[thick,blue] (0,0) circle (1);
+  \draw[->,thick] (0,0)--(0.707,0.707) node[above right] {$\bm v_1$};
+  \draw[->,thick] (0,0)--(0.707,-0.707) node[below right] {$\bm v_2$};
+  \node at (0,-1.9) {单位圆};
+  \draw[->,thick] (2.2,0)--(3.6,0) node[midway,above] {$A$};
+  \begin{scope}[xshift=6.2cm]
+    \draw[->,gray] (-2.2,0)--(2.2,0); \draw[->,gray] (0,-2.4)--(0,2.4);
+    \draw[thick,red,rotate=71.57] (0,0) ellipse (2.236 and 0.745);
+    \draw[->,thick] (0,0)--(0.707,2.121) node[above] {$\sigma_1\bm u_1$};
+    \draw[->,thick] (0,0)--(0.707,-0.236) node[right] {$\sigma_2\bm u_2$};
+    \node at (0,-2.8) {椭圆（示意，长度按 $1/3$ 缩放）};
+  \end{scope}
+\end{tikzpicture}
+\end{center}
+
+\subsection{怎样求：借助 $A^\top A$}
+
+由 \eqref{eq:mp-03-svd}，$A^\top A=V\Sigma^\top U^\top U\Sigma V^\top=V(\Sigma^\top\Sigma)V^\top$。这正是对称半正定矩阵 $A^\top A$ 的谱分解！所以：
+\begin{itemize}
+  \item 右奇异向量 $\bm v_i$ 是 $A^\top A$ 的单位特征向量；
+  \item 奇异值是 $A^\top A$ 特征值的平方根：$\sigma_i=\sqrt{\lambda_i(A^\top A)}$；
+  \item 左奇异向量（对 $\sigma_i>0$）由 $\bm u_i=A\bm v_i/\sigma_i$ 得到。
+\end{itemize}
+
+\begin{example}
+$A=\begin{pmatrix}3&0\\4&5\end{pmatrix}$。$A^\top A=\begin{pmatrix}25&20\\20&25\end{pmatrix}$，特征值 45 和 5，特征向量 $\bm v_1=\frac1{\sqrt2}(1,1)^\top$，$\bm v_2=\frac1{\sqrt2}(1,-1)^\top$。于是 $\sigma_1=\sqrt{45}=3\sqrt5\approx6.708$，$\sigma_2=\sqrt5\approx2.236$。
+\[
+\bm u_1=\frac{A\bm v_1}{\sigma_1}=\frac{(3,9)^\top/\sqrt2}{3\sqrt5}=\frac{(1,3)^\top}{\sqrt{10}},\qquad
+\bm u_2=\frac{A\bm v_2}{\sigma_2}=\frac{(3,-1)^\top/\sqrt2}{\sqrt5}=\frac{(3,-1)^\top}{\sqrt{10}}.
+\]
+$\bm u_1\perp\bm u_2$（$3-3=0$）。用外积形式验证：
+\[
+\sigma_1\bm u_1\bm v_1^\top=\frac32\begin{pmatrix}1&1\\3&3\end{pmatrix}=\begin{pmatrix}1.5&1.5\\4.5&4.5\end{pmatrix},\quad
+\sigma_2\bm u_2\bm v_2^\top=\frac12\begin{pmatrix}3&-3\\-1&1\end{pmatrix}=\begin{pmatrix}1.5&-1.5\\-0.5&0.5\end{pmatrix},
+\]
+相加正好是 $A$。还可以核对：$\sigma_1\sigma_2=15=|\det A|$，$\sigma_1^2+\sigma_2^2=50=3^2+4^2+5^2=\|A\|_F^2$。
+\end{example}
+
+\begin{mathbox}
+\begin{itemize}
+  \item $\operatorname{rank}(A)=$ 非零奇异值的个数（外积形式里非零项的个数）。
+  \item $\|A\|=\sigma_1$（谱范数），$\|A\|_F^2=\sum_i\sigma_i^2$。
+  \item 对称矩阵的奇异值是特征值的绝对值；对称半正定矩阵的 SVD 就是谱分解。
+  \item 只保留非零奇异值的“紧凑 SVD”：$A=U_r\Sigma_rV_r^\top$，$U_r\in\R^{m\times r}$，$\Sigma_r\in\R^{r\times r}$，$V_r\in\R^{n\times r}$。
+\end{itemize}
+\end{mathbox}
+
+\section{截断 SVD 与 Eckart--Young 定理}
+
+外积形式 \eqref{eq:mp-03-svd} 把 $A$ 拆成按“重要性”排好序的秩 1 层：$\sigma_1\bm u_1\bm v_1^\top$ 最重要，$\sigma_2\bm u_2\bm v_2^\top$ 其次……只留前 $r$ 层，得到 \textbf{截断 SVD}（truncated SVD）
+\[
+A_r=\sum_{i=1}^{r}\sigma_i\bm u_i\bm v_i^\top=U_r\Sigma_rV_r^\top,\qquad \operatorname{rank}(A_r)\le r .
+\]
+
+\begin{keyidea}[title={Eckart--Young(--Mirsky) 定理}]
+在所有秩不超过 $r$ 的矩阵中，$A_r$ 离 $A$ 最近：
+\begin{equation}
+\min_{\operatorname{rank}(M)\le r}\|A-M\|_F=\|A-A_r\|_F=\Big(\sum_{i>r}\sigma_i^2\Big)^{1/2},\qquad
+\min_{\operatorname{rank}(M)\le r}\|A-M\|=\sigma_{r+1}.
+\label{eq:mp-03-ey}
+\end{equation}
+\end{keyidea}
+
+\paragraph{为什么（谱范数版本的证明）。} $A-A_r=\sum_{i>r}\sigma_i\bm u_i\bm v_i^\top$ 本身就是一个 SVD，它的最大奇异值是 $\sigma_{r+1}$，所以 $\|A-A_r\|=\sigma_{r+1}$。再证任何秩 $\le r$ 的 $M$ 都不会更好：$M$ 的零空间（满足 $M\bm w=\bm 0$ 的 $\bm w$）维数至少 $n-r$，而 $\bm v_1,\dots,\bm v_{r+1}$ 张成 $r+1$ 维空间；两者维数之和超过 $n$，必有公共的非零向量 $\bm w=\sum_{i\le r+1}c_i\bm v_i$。于是
+\[
+\|(A-M)\bm w\|=\|A\bm w\|=\Big(\sum_{i\le r+1}\sigma_i^2c_i^2\Big)^{1/2}\ge\sigma_{r+1}\|\bm w\|,
+\]
+即 $\|A-M\|\ge\sigma_{r+1}$。Frobenius 版本的证明思路类似，这里只用结论。
+
+\begin{example}
+接上例，$A=\begin{pmatrix}3&0\\4&5\end{pmatrix}$ 的最佳秩 1 近似是 $A_1=\begin{pmatrix}1.5&1.5\\4.5&4.5\end{pmatrix}$。误差矩阵 $A-A_1=\begin{pmatrix}1.5&-1.5\\-0.5&0.5\end{pmatrix}$，Frobenius 范数 $\sqrt{2.25+2.25+0.25+0.25}=\sqrt5=\sigma_2$，与定理一致。$A_1$ 保留了 $\sigma_1^2/(\sigma_1^2+\sigma_2^2)=45/50=90\%$ 的“能量”（平方和）。
+\end{example}
+
+下面的程序构造一个“秩 3 信号 + 小噪声”的 $50\times40$ 矩阵，检验截断误差等于被丢掉的奇异值的平方和开方，并和一个随机的秩 3 矩阵比较：
+\begin{lstlisting}
+import numpy as np
+rng = np.random.default_rng(0)
+# a 50x40 matrix = rank-3 "signal" + small noise
+M = rng.normal(size=(50, 3)) @ rng.normal(size=(3, 40)) + 0.1 * rng.normal(size=(50, 40))
+U, s, Vt = np.linalg.svd(M, full_matrices=False)
+print("top singular values:", s[:5].round(2))
+for r in (1, 3, 10):
+    Mr = U[:, :r] * s[:r] @ Vt[:r]              # truncated SVD, rank r
+    err = np.linalg.norm(M - Mr)                # Frobenius error
+    print(r, round(err, 4), round(np.sqrt((s[r:] ** 2).sum()), 4))
+# a random rank-3 matrix of the same kind does much worse
+R = rng.normal(size=(50, 3)) @ rng.normal(size=(3, 40))
+print("random rank-3 error:", round(np.linalg.norm(M - R), 2))
+\end{lstlisting}
+实际输出：
+\begin{lstlisting}
+top singular values: [55.12 40.24 38.19  1.32  1.21]
+1 55.6287 55.6287
+3 4.1533 4.1533
+10 2.9219 2.9219
+random rank-3 error: 103.34
+\end{lstlisting}
+前 3 个奇异值很大，第 4 个起骤降到 1 左右（噪声）：秩 3 的截断几乎抓住了全部信号。
+
+\paragraph{NLP 联系。}
+\begin{itemize}
+  \item \textbf{PPMI + SVD 词向量}（第 6 章）：对 $|V|\times|V|$ 的 PPMI 矩阵做截断 SVD，取 $U_d\Sigma_d$（或 $U_d\Sigma_d^{1/2}$、$U_d$，各有人用）的第 $w$ 行作为词 $w$ 的 $d$ 维向量。由 Eckart--Young，这是在“平方误差”意义下最好的秩 $d$ 近似。完整 SVD 要 $O(|V|^3)$，所以实践中只求前 $d$ 个奇异向量的稀疏截断 SVD（第 6 章进阶的复杂度表）。
+  \item \textbf{LoRA 为什么够用}（第 13 章进阶）：若全量微调的理想更新 $\Delta W^\star$ 的奇异值衰减得快，那么秩 $r$ 的 $BA$ 能达到的最小误差 $\big(\sum_{i>r}\sigma_i^2\big)^{1/2}$ 就很小。第 13 章进阶的程序中，学到的更新的奇异值是 $[3.239,1.537,0,0,0]$：恰好秩 2，与目标一致。AdaLoRA 则直接按奇异值大小分配各层的秩。
+\end{itemize}
+
+\section{二维旋转与 RoPE}
+\label{sec:mp-03-rot}
+
+\subsection{旋转矩阵}
+
+把平面上的向量逆时针旋转角度 $\theta$ 是线性映射（旋转保持加法和数乘）。按本册第 2 章“第 $j$ 列是第 $j$ 个基向量的像”：$\bm e_1=(1,0)^\top$ 转到 $(\cos\theta,\sin\theta)^\top$，$\bm e_2=(0,1)^\top$ 转到 $(-\sin\theta,\cos\theta)^\top$，所以
+\begin{equation}
+R(\theta)=\begin{pmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{pmatrix}.
+\label{eq:mp-03-rot}
+\end{equation}
+
+\begin{center}
+\begin{tikzpicture}[scale=1.6]
+  \draw[->,gray] (-0.3,0)--(1.4,0); \draw[->,gray] (0,-0.3)--(0,1.3);
+  \draw[->,thick,blue] (0,0)--(1,0.25) node[right] {$\bm x$};
+  \draw[->,thick,red] (0,0)--({cos(50)*1-sin(50)*0.25},{sin(50)*1+cos(50)*0.25}) node[above] {$R(\theta)\bm x$};
+  \draw[->] ({0.5*cos(14)},{0.5*sin(14)}) arc (14:64:0.5);
+  \node at (0.62,0.42) {$\theta$};
+\end{tikzpicture}
+\end{center}
+
+\begin{mathbox}
+\begin{itemize}
+  \item \textbf{正交}：两列都是单位长度且互相垂直（$-\cos\theta\sin\theta+\sin\theta\cos\theta=0$），所以 $R(\theta)^\top R(\theta)=I$，旋转不改变长度。
+  \item \textbf{角度相加}：$R(a)R(b)=R(a+b)$。直接相乘，左上角为 $\cos a\cos b-\sin a\sin b=\cos(a+b)$，左下角为 $\sin a\cos b+\cos a\sin b=\sin(a+b)$，其余同理（就是和角公式）。所以不同角度的旋转可以交换顺序。
+  \item \textbf{转置 = 反向旋转}：$R(a)^\top=\begin{pmatrix}\cos a&\sin a\\-\sin a&\cos a\end{pmatrix}=R(-a)$。
+  \item 合起来：$R(a)^\top R(b)=R(b-a)$。
+\end{itemize}
+\end{mathbox}
+
+\subsection{RoPE：位置差从哪里来}
+
+RoPE 把位置 $m$ 处的查询 $\bm q$ 旋转 $m\theta$，位置 $n$ 处的键 $\bm k$ 旋转 $n\theta$，然后做点积：
+\[
+\big(R(m\theta)\bm q\big)^\top\big(R(n\theta)\bm k\big)=\bm q^\top R(m\theta)^\top R(n\theta)\bm k=\bm q^\top R\big((n-m)\theta\big)\bm k .
+\]
+结果\textbf{只依赖位置差 $n-m$}：把两个词一起往后挪几个位置，注意力分数不变。$d$ 维时把向量分成 $d/2$ 对，第 $i$ 对用频率 $\theta_i=b^{-2(i-1)/d}$，整个变换是分块对角矩阵 $R_m=\operatorname{diag}\big(R(m\theta_1),\dots,R(m\theta_{d/2})\big)$。它的每块都正交，所以 $R_m$ 正交；分块对角矩阵按块相乘，所以 $R_m^\top R_n=R_{n-m}$（第 14 章进阶）。
+
+\begin{example}
+取 $\theta=30^\circ$，$\bm q=\bm k=(1,0)^\top$，查询在位置 $m=1$，键在位置 $n=3$。$R(30^\circ)\bm q=(\cos30^\circ,\sin30^\circ)\approx(0.866,0.5)$，$R(90^\circ)\bm k=(0,1)$，点积 $=0.5$。按公式，应等于 $\bm q^\top R(60^\circ)\bm k=\cos60^\circ=0.5$。把两个位置都加 1（$m=2$，$n=4$），点积仍是 $0.5$。
+\end{example}
+
+\section{复数与 $e^{i\theta}$}
+\label{sec:mp-03-complex}
+
+\subsection{复数的基本运算}
+
+引入一个新数 $i$，规定 $i^2=-1$。形如 $z=x+iy$（$x,y$ 为实数）的数叫 \textbf{复数}（complex number），$x=\operatorname{Re}z$ 是实部，$y=\operatorname{Im}z$ 是虚部。把 $z$ 画成平面上的点 $(x,y)$，复数就和二维向量一一对应。
+\begin{itemize}
+  \item 加法就是向量加法；乘法按分配律展开再用 $i^2=-1$：$(1+2i)(3-i)=3-i+6i-2i^2=5+5i$。
+  \item \textbf{模}（modulus）$|z|=\sqrt{x^2+y^2}$ 就是向量长度；\textbf{共轭}（conjugate）$\bar z=x-iy$ 是关于实轴的镜像，$z\bar z=|z|^2$。
+  \item \textbf{极坐标形式}：$z=r(\cos\varphi+i\sin\varphi)$，$r=|z|$，$\varphi$ 是与实轴的夹角（辐角）。
+\end{itemize}
+
+\subsection{欧拉公式}
+
+\begin{keyidea}[title={欧拉公式（Euler's formula）}]
+\[
+e^{i\theta}=\cos\theta+i\sin\theta .
+\]
+\end{keyidea}
+
+\paragraph{为什么。} 用指数函数的级数 $e^x=1+x+\frac{x^2}{2!}+\frac{x^3}{3!}+\cdots$，把 $x$ 换成 $i\theta$，并用 $i^2=-1,\ i^3=-i,\ i^4=1$：
+\[
+e^{i\theta}=\Big(1-\frac{\theta^2}{2!}+\frac{\theta^4}{4!}-\cdots\Big)+i\Big(\theta-\frac{\theta^3}{3!}+\frac{\theta^5}{5!}-\cdots\Big),
+\]
+两个括号恰好是 $\cos\theta$ 和 $\sin\theta$ 的级数。另一种直觉：$\frac{d}{d\theta}e^{i\theta}=ie^{i\theta}$，乘 $i$ 就是转 $90^\circ$，所以“速度”总与“位置”垂直，点只能沿单位圆匀速转动。特例：$e^{i\pi}=-1$。
+
+于是极坐标可以简写成 $z=re^{i\varphi}$，而且
+\[
+\big(r_1e^{i\varphi_1}\big)\big(r_2e^{i\varphi_2}\big)=r_1r_2\,e^{i(\varphi_1+\varphi_2)}:\qquad \textbf{模相乘，角度相加。}
+\]
+
+\subsection{乘以 $e^{i\theta}$ 就是旋转}
+
+$e^{i\theta}$ 的模是 1，所以乘它不改长度，只把角度加 $\theta$。逐项验证：
+\[
+(x+iy)(\cos\theta+i\sin\theta)=(x\cos\theta-y\sin\theta)+i(x\sin\theta+y\cos\theta),
+\]
+实部、虚部正好是 $R(\theta)\binom{x}{y}$ 的两个分量。例如乘 $i=e^{i\pi/2}$：$(3+4i)i=-4+3i$，也就是把 $(3,4)$ 转 $90^\circ$ 到 $(-4,3)$。“角度相加”也就是 $R(a)R(b)=R(a+b)$ 的复数版本。
+
+\paragraph{点积的复数写法。} 对 $q=q_1+iq_2$，$k=k_1+ik_2$，
+\[
+q\bar k=(q_1k_1+q_2k_2)+i(q_2k_1-q_1k_2),\qquad \operatorname{Re}(q\bar k)=\bm q\cdot\bm k .
+\]
+例：$q=1+2i$，$k=3-i$，$q\bar k=(1+2i)(3+i)=1+7i$，实部 $1=1\cdot3+2\cdot(-1)$。
+
+\paragraph{NLP 联系：二维 RoPE 一行推完。} 第 14 章把位置 $m$ 的查询写成 $qe^{im\theta}$，位置 $n$ 的键写成 $ke^{in\theta}$，则
+\[
+\operatorname{Re}\Big(qe^{im\theta}\,\overline{ke^{in\theta}}\Big)=\operatorname{Re}\big(q\bar k\,e^{i(m-n)\theta}\big),
+\]
+因为 $\overline{e^{in\theta}}=e^{-in\theta}$。第 14 章进阶反过来证明：只要求“结果只依赖 $m-n$ 且不改变长度”，解就必然是 $f(q,m)=qe^{im\theta}$。
+
+\paragraph{旋转矩阵的特征值。} 第一节说 $R(\theta)$（$\theta$ 不是 $\pi$ 的整数倍时）没有实的特征向量。在复数里，它的特征方程 $\lambda^2-2\cos\theta\,\lambda+1=0$ 的根是 $\lambda=\cos\theta\pm i\sin\theta=e^{\pm i\theta}$，模都是 1：旋转既不放大也不缩小。
+
+\paragraph{复数的指数与衰减。} 对 $z=a+ib$，$e^{z}=e^ae^{ib}$，所以 $|e^{z}|=e^{a}$，\textbf{只由实部决定}。第 24 章进阶用的正是这一点：SSM 的特征值 $\lambda$ 若满足 $\operatorname{Re}\lambda<0$，则 $|e^{\Delta\lambda}|=e^{\Delta\operatorname{Re}\lambda}<1$，状态只会衰减，虚部只带来“边转边衰减”的振荡。
+
+\section{矩阵指数}
+
+\subsection{从一个数开始}
+
+微分方程 $\dot h(t)=a\,h(t)$（$\dot h$ 表示对时间的导数）的解是 $h(t)=e^{at}h(0)$：$a<0$ 时指数衰减，$a>0$ 时指数增长。状态空间模型（第 24 章）要处理的是向量版本
+\[
+\dot{\bm h}(t)=A\bm h(t),\qquad A\in\R^{N\times N}.
+\]
+
+\subsection{对角情形}
+
+若 $A=\operatorname{diag}(\lambda_1,\dots,\lambda_N)$，方程拆成 $N$ 个互不相关的一维方程 $\dot h_n=\lambda_nh_n$，各自的解是 $h_n(t)=e^{\lambda_nt}h_n(0)$。写成矩阵：
+\[
+\bm h(t)=e^{At}\bm h(0),\qquad e^{At}=\operatorname{diag}\big(e^{\lambda_1t},\dots,e^{\lambda_Nt}\big).
+\]
+例如 $A=\operatorname{diag}(-1,-2)$，$t=1$：$e^{A}=\operatorname{diag}(e^{-1},e^{-2})\approx\operatorname{diag}(0.3679,0.1353)$。Mamba 等模型正是采用对角的 $A$，所以一切都是逐元素运算。
+
+\subsection{一般定义与性质}
+
+对一般方阵，仿照 $e^x$ 的级数定义 \textbf{矩阵指数}（matrix exponential）：
+\begin{equation}
+e^{A}=I+A+\frac{A^2}{2!}+\frac{A^3}{3!}+\cdots=\sum_{k=0}^{\infty}\frac{A^k}{k!}.
+\label{eq:mp-03-expm}
+\end{equation}
+这个级数对任何方阵都收敛。对角矩阵的各次幂仍是对角的，代进去就回到上一小节的结果。
+
+\begin{mathbox}
+\begin{itemize}
+  \item $e^{\bm 0}=I$；$\frac{d}{dt}e^{At}=Ae^{At}=e^{At}A$（对级数逐项求导），所以 $\bm h(t)=e^{At}\bm h(0)$ 确实满足 $\dot{\bm h}=A\bm h$。
+  \item 可对角化时：$e^{At}=Qe^{\Lambda t}Q^{-1}$（因为 $A^k=Q\Lambda^kQ^{-1}$）。所以 $e^{At}$ 的特征值是 $e^{\lambda_it}$，特征向量与 $A$ 相同。
+  \item 若 $AB=BA$，则 $e^{A+B}=e^Ae^B$；\textbf{不交换时一般不成立}（练习 10）。特别地 $e^{At}$ 总是可逆，逆为 $e^{-At}$。
+  \item 积分公式（$A$ 可逆时）：$\int_0^{\Delta}e^{A\sigma}d\sigma=A^{-1}\big(e^{A\Delta}-I\big)$，逐项积分级数即可验证；一维时就是 $\int_0^\Delta e^{\lambda\sigma}d\sigma=\frac{e^{\lambda\Delta}-1}{\lambda}$。
+\end{itemize}
+\end{mathbox}
+
+\begin{example}
+\textbf{旋转是矩阵指数。} 令 $J=\begin{pmatrix}0&-1\\1&0\end{pmatrix}$，则 $J^2=-I$，$J^3=-J$，$J^4=I$——和 $i$ 的幂一模一样。代入 \eqref{eq:mp-03-expm}：
+\[
+e^{\theta J}=\Big(1-\frac{\theta^2}{2!}+\cdots\Big)I+\Big(\theta-\frac{\theta^3}{3!}+\cdots\Big)J=\cos\theta\,I+\sin\theta\,J=R(\theta).
+\]
+这就是欧拉公式的矩阵版本：$J$ 扮演 $i$ 的角色。
+\end{example}
+
+\subsection{NLP 联系：SSM 的离散化}
+
+第 24 章进阶要把连续系统 $\dot{\bm h}=A\bm h+Bx$ 变成每步一个时间间隔 $\Delta$ 的离散递推。假设一步之内输入保持不变（零阶保持，ZOH），用上面的性质可得
+\[
+\bm h_k=\bar A\bm h_{k-1}+\bar Bx_k,\qquad \bar A=e^{\Delta A},\qquad \bar B=(\Delta A)^{-1}\big(e^{\Delta A}-I\big)\Delta B .
+\]
+对角 $A$ 时逐元素地 $\bar A_n=e^{\Delta\lambda_n}$，$\bar B_n=\frac{e^{\Delta\lambda_n}-1}{\lambda_n}B_n$。
+
+\begin{example}
+$\lambda=-1$，$B=1$，$\Delta=0.1$：$\bar A=e^{-0.1}\approx0.904837$，$\bar B=\frac{e^{-0.1}-1}{-1}=1-e^{-0.1}\approx0.095163$。粗糙的欧拉近似给出 $\bar A\approx1+\Delta\lambda=0.9$，$\bar B\approx\Delta B=0.1$，相差不大，因为 $\Delta$ 很小（第 24 章进阶提到 Mamba 对 $\bar B$ 就用了这种一阶近似）。
+
+\textbf{离散化就是门控。} 一般地 $\lambda=-1$，$B=1$ 时 $\bar A=e^{-\Delta}$，$\bar B=1-e^{-\Delta}$。记 $g=1-e^{-\Delta}$，递推变成 $h_k=(1-g)h_{k-1}+gx_k$。若 $\Delta=\operatorname{softplus}(z)=\log(1+e^z)$，则 $g=\sigma(z)$；例如 $z=0$ 时 $\Delta=\ln2\approx0.6931$，$e^{-\Delta}=0.5$，$g=0.5=\sigma(0)$。
+\end{example}
+
+\paragraph{稳定性。} $\bar A$ 的特征值是 $e^{\Delta\lambda_n}$。只要每个 $\operatorname{Re}\lambda_n<0$，就有 $|e^{\Delta\lambda_n}|<1$，即 $\rho(\bar A)<1$，状态不会爆炸——这正是第 8 章 RNN 缺少的保证。
+
+\begin{summarybox}
+\begin{itemize}
+  \item $A\bm v=\lambda\bm v$：特征向量是只被伸缩的方向。$2\times2$ 时解 $\lambda^2-(\operatorname{tr}A)\lambda+\det A=0$；特征值之和 $=$ 迹，之积 $=$ 行列式。
+  \item 可对角化时 $A=Q\Lambda Q^{-1}$，$A^t=Q\Lambda^tQ^{-1}$：每个特征方向按 $\lambda_i^t$ 变化。$A^t\to0\iff\rho(A)<1$；此时 $(I-U)^{-1}=\sum_kU^k$。
+  \item 正交矩阵 $Q^\top Q=I$：逆即转置，保长度、保点积。
+  \item 谱定理：对称矩阵 $A=Q\Lambda Q^\top$，特征值为实数，特征向量互相垂直。$\bm x^\top A\bm x=\sum\lambda_iy_i^2$，所以半正定 $\iff$ 特征值 $\ge0$。$X^\top X$、协方差、softmax 雅可比都半正定；$H+\lambda I$ 把特征值整体加 $\lambda$。
+  \item 谱范数 $\|A\|=\sigma_{\max}$，有次乘性，$\rho(A)\le\|A\|$。RNN 梯度 $\le(\gamma\sigma_{\max})^{t-k}$。
+  \item SVD：任何矩阵 $A=U\Sigma V^\top=\sum\sigma_i\bm u_i\bm v_i^\top$；$\sigma_i^2$ 是 $A^\top A$ 的特征值。Eckart--Young：截断 SVD 是最佳低秩近似，误差 $\big(\sum_{i>r}\sigma_i^2\big)^{1/2}$。用于 PPMI-SVD 词向量和解释 LoRA。
+  \item $R(a)R(b)=R(a+b)$，$R(a)^\top R(b)=R(b-a)$：RoPE 的分数只依赖位置差。复数里乘 $e^{i\theta}$ 就是旋转，$|e^{a+ib}|=e^a$。
+  \item 矩阵指数 $e^{A}=\sum A^k/k!$；对角时逐元素取指数；$e^{\theta J}=R(\theta)$。ZOH 离散化 $\bar A=e^{\Delta A}$，$\operatorname{Re}\lambda<0$ 保证稳定，且离散化等价于门控。
+\end{itemize}
+\end{summarybox}
+
+\section{练习}
+
+\begin{exercise}
+求 $A=\begin{pmatrix}4&1\\2&3\end{pmatrix}$ 的特征值和特征向量，并用“和 = 迹、积 = 行列式”检验。
+\end{exercise}
+\begin{solution}
+特征方程 $\lambda^2-7\lambda+10=0$，$\lambda_1=5$，$\lambda_2=2$。$\lambda=5$：$A-5I=\begin{pmatrix}-1&1\\2&-2\end{pmatrix}$，得 $\bm v_1=(1,1)^\top$（$A\bm v_1=(5,5)^\top$）。$\lambda=2$：$A-2I=\begin{pmatrix}2&1\\2&1\end{pmatrix}$，得 $\bm v_2=(1,-2)^\top$（$A\bm v_2=(2,-4)^\top$）。检验：$5+2=7=\operatorname{tr}A$，$5\times2=10=12-2=\det A$。$A$ 不对称，两个特征向量的点积 $1-2=-1\ne0$，不垂直。
+\end{solution}
+
+\begin{exercise}
+一个线性 RNN $\bm h_t=W\bm h_{t-1}$，$W=\begin{pmatrix}0.6&0.2\\0.2&0.6\end{pmatrix}$，$\bm h_0=(1,0)^\top$。求 $\bm h_{20}$，并说明哪个方向衰减得快。
+\end{exercise}
+\begin{solution}
+$W$ 对称，特征值 $0.8$（向量 $(1,1)$）和 $0.4$（向量 $(1,-1)$）。$\bm h_0=\frac12(1,1)^\top+\frac12(1,-1)^\top$，所以 $\bm h_{20}=\frac12\cdot0.8^{20}(1,1)^\top+\frac12\cdot0.4^{20}(1,-1)^\top$。$0.8^{20}\approx0.011529$，$0.4^{20}\approx1.0995\times10^{-8}$，故 $\bm h_{20}\approx(0.005765,0.005765)^\top$。$(1,-1)$ 方向衰减得快得多，20 步后只剩 $(1,1)$ 方向，整体也只剩约 $1\%$。
+\end{solution}
+
+\begin{exercise}
+判断下列对称矩阵是正定、半正定还是不定：$\begin{pmatrix}2&-1\\-1&2\end{pmatrix}$，$\begin{pmatrix}1&1\\1&1\end{pmatrix}$，$\begin{pmatrix}1&3\\3&1\end{pmatrix}$。对不定的那个找一个 $\bm x$ 使 $\bm x^\top A\bm x<0$；对半正定的那个说明加上 $0.1I$ 后变成什么。
+\end{exercise}
+\begin{solution}
+第一个：迹 4、行列式 3，特征值 3 和 1，正定。第二个：迹 2、行列式 0，特征值 2 和 0，半正定但不正定（$\bm x=(1,-1)$ 时二次型为 0）。第三个：迹 2、行列式 $-8$，特征值 4 和 $-2$，不定；$\bm x=(1,-1)^\top$ 给出 $1-6+1=-4$。第二个加 $0.1I$ 后特征值变为 2.1 和 0.1，正定。
+\end{solution}
+
+\begin{exercise}
+(a) 用 \eqref{eq:mp-03-specnorm} 证明 $\|AB\|\le\|A\|\,\|B\|$。(b) 一个 tanh RNN 的 $\sigma_{\max}(W_h)=0.8$，相隔 30 步的雅可比范数上界是多少？(c) 若激活函数改为 sigmoid（$\gamma=1/4$），$\sigma_{\max}(W_h)=3$，相隔 30 步的上界又是多少？此时梯度可能爆炸吗？
+\end{exercise}
+\begin{solution}
+(a) 对任意 $\bm x$，$\|AB\bm x\|\le\|A\|\,\|B\bm x\|\le\|A\|\,\|B\|\,\|\bm x\|$，两边除以 $\|\bm x\|$ 取最大值即得。(b) $(1\times0.8)^{30}\approx0.00124$。(c) $(\tfrac14\times3)^{30}=0.75^{30}\approx1.79\times10^{-4}$。因为 $\gamma\sigma_{\max}=0.75<1$，上界本身就指数衰减，所以\textbf{不可能}爆炸，只会消失——尽管 $\sigma_{\max}=3>1$。这对应第 8 章进阶的结论：$\sigma_{\max}>1/\gamma$ 是爆炸的必要条件。
+\end{solution}
+
+\begin{exercise}
+求 $A=\begin{pmatrix}1&2\\2&1\end{pmatrix}$ 的奇异值，写出它的最佳秩 1 近似 $A_1$，并验证 $\|A-A_1\|_F=\sigma_2$。
+\end{exercise}
+\begin{solution}
+$A$ 对称，特征值 3（$\bm q_1=\frac1{\sqrt2}(1,1)$）和 $-1$（$\bm q_2=\frac1{\sqrt2}(1,-1)$），奇异值是绝对值：$\sigma_1=3$，$\sigma_2=1$。（对 $\sigma_2$，取 $\bm v_2=\bm q_2$，$\bm u_2=-\bm q_2$ 把负号吸收掉。）$A_1=3\bm q_1\bm q_1^\top=\begin{pmatrix}1.5&1.5\\1.5&1.5\end{pmatrix}$。$A-A_1=\begin{pmatrix}-0.5&0.5\\0.5&-0.5\end{pmatrix}$，$\|\cdot\|_F=\sqrt{4\times0.25}=1=\sigma_2$。
+\end{solution}
+
+\begin{exercise}
+设全量微调的理想更新 $\Delta W^\star$ 的非零奇异值为 $10,6,3,1,0.5$。(a) 用秩 $r=2$ 的 LoRA，最小可能的 Frobenius 误差是多少？占 $\|\Delta W^\star\|_F$ 的百分之几？保留了多少能量？(b) 要使误差不超过 $1.2$，$r$ 至少取多少？
+\end{exercise}
+\begin{solution}
+由 Eckart--Young：(a) 误差 $=\sqrt{3^2+1^2+0.5^2}=\sqrt{10.25}\approx3.202$；$\|\Delta W^\star\|_F=\sqrt{146.25}\approx12.093$，误差约占 $26.5\%$；能量占比 $(100+36)/146.25\approx93.0\%$。(b) $r=2$ 时 $3.202>1.2$；$r=3$ 时误差 $\sqrt{1+0.25}\approx1.118\le1.2$。所以 $r=3$。（注意“误差占范数的比例”比“能量比例”看起来大得多，因为前者开了平方根。）
+\end{solution}
+
+\begin{exercise}
+(a) 证明 $R(a)^\top R(b)=R(b-a)$。(b) 取 $\theta=45^\circ$，$\bm q=(1,1)^\top$ 在位置 $m=2$，$\bm k=(1,0)^\top$ 在位置 $n=1$。先直接旋转再求点积，再用公式 $\bm q^\top R((n-m)\theta)\bm k$ 计算，核对两者相等。
+\end{exercise}
+\begin{solution}
+(a) $R(a)^\top=R(-a)$（转置后正弦项变号，而 $\cos(-a)=\cos a$，$\sin(-a)=-\sin a$），再用角度相加：$R(-a)R(b)=R(b-a)$。(b) 直接算：$R(90^\circ)\bm q=(-1,1)^\top$，$R(45^\circ)\bm k=(0.7071,0.7071)^\top$，点积 $=-0.7071+0.7071=0$。公式：$n-m=-1$，$\bm q^\top R(-45^\circ)\bm k=(1,1)\cdot(\cos45^\circ,-\sin45^\circ)=0$。相等。
+\end{solution}
+
+\begin{exercise}
+(a) 计算 $(2+i)(1-3i)$，并验证模相乘：$|2+i|\cdot|1-3i|=|(2+i)(1-3i)|$。(b) 取 $q=1+2i$，$k=3-i$，$\theta=30^\circ$，$m=5$，$n=2$，用 $\operatorname{Re}\big(q\bar k\,e^{i(m-n)\theta}\big)$ 求 RoPE 分数。
+\end{exercise}
+\begin{solution}
+(a) $(2+i)(1-3i)=2-6i+i-3i^2=5-5i$。$|2+i|=\sqrt5$，$|1-3i|=\sqrt{10}$，乘积 $\sqrt{50}=5\sqrt2$；$|5-5i|=\sqrt{50}$，相等。(b) $q\bar k=(1+2i)(3+i)=1+7i$；$(m-n)\theta=90^\circ$，$e^{i\pi/2}=i$；$(1+7i)i=-7+i$，实部 $-7$。（用旋转矩阵把 $(1,2)$ 转 $150^\circ$、把 $(3,-1)$ 转 $60^\circ$ 再求点积，同样得 $-7$。）
+\end{solution}
+
+\begin{exercise}
+对角 SSM：$A=\operatorname{diag}(-0.5,-2)$，$B=(1,1)^\top$，步长 $\Delta=0.2$。(a) 用 ZOH 求 $\bar A$ 和 $\bar B$。(b) 与欧拉近似 $I+\Delta A$、$\Delta B$ 比较。(c) 哪一维“忘得更快”？
+\end{exercise}
+\begin{solution}
+(a) $\bar A=\operatorname{diag}(e^{-0.1},e^{-0.4})\approx\operatorname{diag}(0.9048,0.6703)$；$\bar B_n=\frac{e^{\Delta\lambda_n}-1}{\lambda_n}$：$\frac{1-e^{-0.1}}{0.5}\approx0.1903$，$\frac{1-e^{-0.4}}{2}\approx0.1648$。(b) 欧拉近似 $\bar A\approx\operatorname{diag}(0.9,0.6)$，$\bar B\approx(0.2,0.2)$；第二维 $|\Delta\lambda|=0.4$ 较大，近似误差明显更大。(c) 第二维每步乘 $0.6703$，比第一维的 $0.9048$ 小得多，忘得更快；相应地新输入的权重 $\bar B$ 相对旧状态更重要。
+\end{solution}
+
+\begin{exercise}
+(a) 用级数证明 $e^{\theta J}=R(\theta)$，其中 $J=\begin{pmatrix}0&-1\\1&0\end{pmatrix}$。(b) 令 $A=\begin{pmatrix}0&1\\0&0\end{pmatrix}$，$B=\begin{pmatrix}0&0\\1&0\end{pmatrix}$。计算 $e^A$、$e^B$、$e^Ae^B$，并与 $e^{A+B}$ 比较（提示：$A+B=\begin{pmatrix}0&1\\1&0\end{pmatrix}$ 的平方是 $I$）。
+\end{exercise}
+\begin{solution}
+(a) 见正文例题：$J^2=-I$，偶数次项给出 $\cos\theta\,I$，奇数次项给出 $\sin\theta\,J$。(b) $A^2=\bm 0$，所以 $e^A=I+A=\begin{pmatrix}1&1\\0&1\end{pmatrix}$；同理 $e^B=\begin{pmatrix}1&0\\1&1\end{pmatrix}$；$e^Ae^B=\begin{pmatrix}2&1\\1&1\end{pmatrix}$。令 $S=A+B$，$S^2=I$，所以 $e^{S}=(1+\frac1{2!}+\frac1{4!}+\cdots)I+(1+\frac1{3!}+\cdots)S=\cosh1\,I+\sinh1\,S\approx\begin{pmatrix}1.5431&1.1752\\1.1752&1.5431\end{pmatrix}$。两者不同，因为 $AB\ne BA$。这提醒我们：矩阵指数的“指数律”只对可交换的矩阵成立；对角矩阵总是可交换的，所以对角 SSM 没有这个麻烦。
+\end{solution}

@@ -34,6 +34,28 @@ Beginner-friendly notes for two SFU courses taught by Angel Xuan Chang in Spring
 
 第一遍可以跳过所有进阶部分。
 
+### 配套数学小册子 / Math Booklet
+
+📘 **中文版：[`math-primer-zh.pdf`](math-primer-zh.pdf)**（167 页） · **English: [`math-primer-en.pdf`](math-primer-en.pdf)** (165 pages)，源文件在 [`math-primer/`](math-primer/)
+
+进阶部分用到的全部数学，从高中水平讲起（All the math the Advanced parts use, starting from high school）：
+
+| 章 | 内容 |
+| --- | --- |
+| 0 | 符号、求和与离散数学（对数、log-sum-exp、二项式系数、卡特兰数、归纳法、大 O、动态规划） |
+| 1 | 向量（点积、范数、余弦相似度、投影、高维几何与 1/√d_k） |
+| 2 | 矩阵（乘法与形状、逆、外积、迹、秩与低秩分解、张量、掩码） |
+| 3 | 特征值、奇异值与旋转（谱半径、正定矩阵、SVD、旋转与 RoPE、矩阵指数） |
+| 4 | 单变量微积分（导数、链式法则、凸性、泰勒近似、积分、零阶保持离散化） |
+| 5 | 多元微积分与矩阵求导（梯度、雅可比、反向传播、softmax 雅可比、Hessian、梯度检查） |
+| 6 | 优化（梯度下降、SGD、Adam/AdamW、学习率调度、梯度裁剪、拉格朗日乘子、正则化） |
+| 7 | 概率论基础（贝叶斯、常见分布、期望与方差、大数定律与中心极限定理、Dirichlet 先验） |
+| 8 | 信息论（熵、交叉熵、KL、互信息与 PMI、困惑度、RLHF/DPO/GRPO 中的 KL） |
+| 9 | 统计推断（MLE/MAP、置信区间、假设检验、McNemar、bootstrap、多重比较、Hoeffding） |
+| 10 | 随机估计与采样（蒙特卡洛、pass@k、得分函数、基线、重要性采样、top-k/top-p） |
+
+每章开头有“在笔记中的用处”表，前言里有两张对照表：小册子每章被主书哪些章用到，以及读主书某章进阶部分前该先看哪几章。
+
 每章末尾的“三位导师怎么看”是根据 Christopher Manning、Geoffrey Hinton、Yann LeCun 公开发表的研究和公开观点写的综合点评，**不是他们本人的评论**。
 
 ## 知识图谱

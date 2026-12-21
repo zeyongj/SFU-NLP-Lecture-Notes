@@ -1,0 +1,482 @@
+\chapter{Multivariable and Matrix Calculus}
+\label{mp:05}
+
+\begin{intuition}
+The previous chapter turned a single knob. A real model has thousands to hundreds of billions of knobs, and the loss is just one number. We need to know, all at once, ``which way to turn each knob, and how far''. Stack the derivatives with respect to all the individual knobs into one vector and you have the \textbf{gradient}; work out cleanly ``how the derivatives of a many-layer function multiply'' and you have \textbf{backpropagation}.
+
+An NLP example: the vocabulary has only 3 words, the model scores them $\bm z=(2,1,0)$, softmax turns that into probabilities of about $(0.665,0.245,0.090)$, and the correct answer is word 1. This chapter derives that the gradient of the cross-entropy loss with respect to the scores is
+\[
+\nabla_{\bm z}L=\bm p-\bm y\approx(-0.335,\ 0.245,\ 0.090).
+\]
+The negative sign says ``raise the score of the correct word''; the positive signs say ``push the other words' scores down'', with a force proportional to the probability the model wrongly gave them. Chapters 1, 5, 11 and 22, Advanced all start from this line.
+\end{intuition}
+
+This chapter starts from ``differentiate with respect to one variable and treat the others as constants'' and covers, in order, partial derivatives, the gradient and its geometric meaning, directional derivatives, Jacobian matrices, the multivariable chain rule, computation graphs and backpropagation, all the matrix-calculus results used in the notes, the Hessian matrix and second-order conditions, convexity in several variables, and finally how to check gradients with finite differences. Linear algebra (matrix products, transposes, eigenvalues, positive semidefiniteness) is in Chapters 2 and 3 of this booklet; single-variable differentiation is in Chapter 4 of this booklet; gradient descent and constrained optimization (Lagrange multipliers) are in Chapter 6 of this booklet.
+
+\section*{Where the notes use this}
+
+\begin{center}\small
+\begin{tabular}{p{4.4cm}p{2.8cm}p{6.8cm}}
+\toprule
+Item in this chapter & Beginner parts & Advanced parts\\
+\midrule
+Partial derivatives, setting them to zero & Chapter 1 & Chapters 3, 4, 7, 15, 17, Advanced (maximum likelihood, Lagrange conditions)\\
+Gradient and gradient descent & Chapters 1, 5, 8 & Almost every Advanced part\\
+Jacobian matrices, chain rule = multiplying Jacobians & Chapters 1, 5 & Chapters 1, 8, 10, 14, 22, Advanced (products of RNN Jacobians, the identity path of residuals, the RMSNorm Jacobian)\\
+Computation graphs, backpropagation, forward/reverse mode & Chapters 1, 5, 8 & Chapters 1, 5, 8, 13, Advanced (VJP, BPTT, LoRA memory)\\
+$\partial(W\bm x)/\partial W=\bm g\bm x^\top$ & --- & Chapters 1, 5, 11, 13, Advanced (linear layers, LoRA's $\partial\mathcal L/\partial A,\partial\mathcal L/\partial B$)\\
+Softmax Jacobian, LSE gradient, $\bm p-\bm y$ & Chapter 1 (softmax) & Chapters 1, 5, 9, 10, 11, 20, 22, Advanced\\
+Sigmoid-BCE gradient $\hat y-y$ & Chapter 5 & Chapters 5, 6, 15, 23, Advanced\\
+Log-derivative $\nabla\pi=\pi\nabla\log\pi$ & --- & Chapters 16, 23, Advanced (policy gradient)\\
+Hessian, positive semidefinite, convexity & Chapter 5 (convex functions) & Chapters 1, 5, Advanced (LSE convex, logistic regression convex, L2 regularization); Chapter 17, Advanced (second-order condition)\\
+Gradient checking with finite differences & --- & Chapters 1, 5, Advanced (\texttt{gradcheck})\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Partial derivatives}
+
+A \textbf{multivariable function} has several inputs and one output, for example $f(x,y)=x^2y+3y$. Its graph is a surface, like a topographic map: $(x,y)$ is the position on the map and $f$ is the altitude.
+
+A \textbf{partial derivative} lets only one variable move and ``freezes'' the others as constants:
+\[
+\frac{\partial f}{\partial x}(x,y)=\lim_{h\to0}\frac{f(x+h,y)-f(x,y)}{h}.
+\]
+The symbol $\partial$ (read ``partial'') reminds you that ``there are other variables; we are just not moving them right now.'' To compute one, apply all the rules of Chapter 4 of this booklet directly.
+
+\begin{example}[title={Worked example: partial derivatives}]
+$f(x,y)=x^2y+3y$. With respect to $x$, $y$ is a constant: $\frac{\partial f}{\partial x}=2xy$; with respect to $y$, $x$ is a constant: $\frac{\partial f}{\partial y}=x^2+3$. At the point $(1,2)$: $\frac{\partial f}{\partial x}=4$ and $\frac{\partial f}{\partial y}=4$. Meaning: standing at $(1,2)$, a small step $h$ east (in the $x$ direction) raises the altitude by about $4h$; a small step north also raises it by about $4h$.
+\end{example}
+
+\paragraph{NLP connection.} When Chapters 3 and 4, Advanced find the maximum-likelihood estimates of $n$-grams and Naive Bayes, they take the partial derivative with respect to each parameter $\theta_{w\mid v}$ separately and set it to zero (together with the constraint ``probabilities sum to 1'', which uses a Lagrange multiplier; see Chapter 6 of this booklet).
+
+\section{The gradient: the steepest uphill direction}
+
+\subsection{Definition}
+
+Stacking all partial derivatives into a column vector gives the \textbf{gradient}:
+\begin{equation}
+\nabla f(\bm x)=\begin{pmatrix}\partial f/\partial x_1\\ \vdots\\ \partial f/\partial x_n\end{pmatrix}\in\R^n .
+\label{eq:mp-05-grad}
+\end{equation}
+In the example above, $\nabla f(1,2)=(4,4)^\top$. When the variables have names, $\nabla_{\bm z}L$ means ``the gradient of $L$ with respect to $\bm z$''.
+
+\subsection{Linear approximation and directional derivatives}
+
+In one variable, $f(x+h)\approx f(x)+f'(x)h$. The multivariable version is: for any small displacement $\bm h$,
+\begin{equation}
+f(\bm x+\bm h)\approx f(\bm x)+\nabla f(\bm x)^\top\bm h=f(\bm x)+\sum_i\frac{\partial f}{\partial x_i}h_i .
+\label{eq:mp-05-linear}
+\end{equation}
+That is, ``each direction contributes its own change, and the contributions add up.'' Moving along a unit direction $\bm u$ ($\|\bm u\|=1$), the rate of change is the \textbf{directional derivative}
+\[
+D_{\bm u}f(\bm x)=\nabla f(\bm x)^\top\bm u .
+\]
+
+\subsection{Geometric meaning}
+
+\begin{keyidea}
+(1) The gradient points in the direction in which the function \textbf{increases fastest}, and its length $\|\nabla f\|$ is that fastest rate of increase. (2) The negative gradient $-\nabla f$ is the direction of fastest decrease, which is where gradient descent $\bm\theta\leftarrow\bm\theta-\eta\nabla L(\bm\theta)$ comes from. (3) The gradient is perpendicular to the \textbf{level sets} (the curves made of points where $f$ takes the same value).
+\end{keyidea}
+
+\paragraph{Reasons.} (1) By the Cauchy--Schwarz inequality, $D_{\bm u}f=\nabla f^\top\bm u\le\|\nabla f\|\,\|\bm u\|=\|\nabla f\|$, with equality exactly when $\bm u$ points the same way as $\nabla f$. (3) Moving along a level set, $f$ does not change, so the directional derivative is 0, i.e.\ $\nabla f^\top\bm u=0$: the two are perpendicular.
+
+\begin{center}
+\begin{tikzpicture}[scale=1.3]
+  \draw[->] (-2.8,0) -- (2.9,0) node[right] {$x$};
+  \draw[->] (0,-1.6) -- (0,2.4) node[above] {$y$};
+  \foreach \c in {1,2,5} {
+    \draw[gray!70] (0,0) ellipse ({sqrt(\c)} and {sqrt(\c)/2});
+  }
+  \node[gray] at (2.5,-0.9) {$f=5$};
+  \fill (1,1) circle (1.5pt) node[below left] {$(1,1)$};
+  \draw[->,thick,red!70!black] (1,1) -- ({1+1.1*0.2425},{1+1.1*0.9701}) node[above] {$\nabla f=(2,8)$};
+  \draw[->,thick,blue!70!black] (1,1) -- ({1+1.1*0.6},{1+1.1*0.8}) node[right] {$\bm u=(0.6,0.8)$};
+\end{tikzpicture}
+\end{center}
+
+\begin{example}[title={Worked example: gradient and directional derivative}]
+$f(x,y)=x^2+4y^2$ has elliptical level sets (figure above). $\nabla f=(2x,8y)$, which is $(2,8)$ at $(1,1)$. The directional derivative along $\bm u=(0.6,0.8)$ is $2\times0.6+8\times0.8=7.6$; the fastest rate of increase is $\|(2,8)\|=\sqrt{68}\approx8.246$, larger than 7.6, as the theory says. The gradient clearly ``leans'' towards the $y$ direction, because $f$ is steeper in $y$ (coefficient 4).
+\end{example}
+
+\section{Jacobian matrices}
+
+When the \textbf{output} of the function is also a vector, for example a neural-network layer $\bm f:\R^n\to\R^m$, every output has a partial derivative with respect to every input. Arranged in an $m\times n$ table, they form the \textbf{Jacobian matrix}:
+\begin{equation}
+J_{\bm f}(\bm x)=\frac{\partial\bm f}{\partial\bm x}=\begin{pmatrix}
+\frac{\partial f_1}{\partial x_1}&\cdots&\frac{\partial f_1}{\partial x_n}\\
+\vdots&&\vdots\\
+\frac{\partial f_m}{\partial x_1}&\cdots&\frac{\partial f_m}{\partial x_n}
+\end{pmatrix}\in\R^{m\times n}.
+\label{eq:mp-05-jac}
+\end{equation}
+The convention is the same as in Chapter 1, Advanced of the main book (``numerator layout''): \textbf{outputs index the rows, inputs index the columns}. The linear approximation becomes $\bm f(\bm x+\bm h)\approx\bm f(\bm x)+J\bm h$. For a scalar function the Jacobian is a $1\times n$ row vector, and its transpose is the gradient.
+
+\begin{mathbox}[title={Three Jacobians to know by heart}]
+\begin{itemize}
+  \item Linear map $\bm f(\bm x)=W\bm x+\bm b$: $J=W$. ($f_i=\sum_jW_{ij}x_j+b_i$, so $\partial f_i/\partial x_j=W_{ij}$.)
+  \item Elementwise function $\bm h=g(\bm z)$ (such as tanh, ReLU, sigmoid): $h_i$ depends only on $z_i$, so $J=\operatorname{diag}\big(g'(\bm z)\big)$, a diagonal matrix.
+  \item The identity map: $J=I$. The Jacobian of a residual connection $\bm y=\bm x+F(\bm x)$ is $I+J_F$.
+\end{itemize}
+\end{mathbox}
+
+\begin{example}[title={Worked example: a $2\times2$ Jacobian}]
+$\bm f(x,y)=(xy,\ x+y^2)$. Taking partial derivatives entry by entry:
+\[
+J=\begin{pmatrix}y&x\\1&2y\end{pmatrix},\qquad J(2,1)=\begin{pmatrix}1&2\\1&2\end{pmatrix}.
+\]
+\end{example}
+
+\section{The multivariable chain rule}
+
+\subsection{Scalar version: sum over all paths}
+
+Suppose $L$ depends on $u$ and $v$, and both $u$ and $v$ depend on $t$. When $t$ moves a little, it affects $L$ through \textbf{both} paths at once, via $u$ and via $v$; add the contributions of the two paths:
+\begin{equation}
+\frac{dL}{dt}=\frac{\partial L}{\partial u}\frac{du}{dt}+\frac{\partial L}{\partial v}\frac{dv}{dt}.
+\label{eq:mp-05-paths}
+\end{equation}
+The rule: \textbf{derivatives along one path multiply; contributions of different paths add.}
+
+\begin{example}[title={Worked example: two paths}]
+$L=uv$, $u=t^2$, $v=3t$. By Eq.~\eqref{eq:mp-05-paths}: $\frac{dL}{dt}=v\cdot2t+u\cdot3=3t\cdot2t+t^2\cdot3=9t^2$. Substituting directly, $L=3t^3$, whose derivative is also $9t^2$. At $t=1$ it equals 9.
+\end{example}
+
+\subsection{Matrix version: multiply the Jacobians}
+
+Writing Eq.~\eqref{eq:mp-05-paths} for all inputs and outputs at once gives one sentence: if $\bm h=\bm f\circ\bm g$ (first $\bm g$, then $\bm f$), then
+\begin{equation}
+J_{\bm h}(\bm x)=J_{\bm f}\big(\bm g(\bm x)\big)\,J_{\bm g}(\bm x).
+\label{eq:mp-05-chain}
+\end{equation}
+In the matrix product $(J_{\bm f}J_{\bm g})_{ij}=\sum_k\frac{\partial f_i}{\partial g_k}\frac{\partial g_k}{\partial x_j}$, the sum over $k$ is exactly the ``sum over all intermediate paths''. The derivative of a many-layer network $\bm x\to\bm z_1\to\bm h_1\to\cdots\to L$ is a long product of Jacobians.
+
+For a scalar loss $L$, the most common form transposes this and writes it with gradients: if $\bm z=\bm g(\bm x)$, then
+\begin{equation}
+\nabla_{\bm x}L=J_{\bm g}(\bm x)^\top\,\nabla_{\bm z}L .
+\label{eq:mp-05-backstep}
+\end{equation}
+It says: \textbf{the upstream gradient multiplied by the transpose of the local Jacobian gives the downstream gradient.} This is one step of backpropagation.
+
+\paragraph{NLP connection.} The RNN gradient $\frac{\partial\bm h_t}{\partial\bm h_k}=\prod_j\operatorname{diag}(1-\bm h_j^2)W_h$ of Chapter 8, Advanced is ``the diagonal Jacobian of the elementwise tanh'' times ``the Jacobian $W_h$ of the linear layer'', multiplied many times over; when Chapters 10 and 14, Advanced say that residual connections make $\partial\bm z_L/\partial\bm z_0=I+\cdots$, that is the expanded product of factors $I+J_F$ from above, which always keeps a ``direct path'' through the identity.
+
+\paragraph{The log-derivative (vector version).} For a positive scalar function $\pi(\bm\theta)$, the chain rule gives $\nabla\log\pi=\frac{1}{\pi}\nabla\pi$, i.e.\ $\nabla\pi=\pi\nabla\log\pi$. Chapter 16, Advanced uses it to rewrite $\nabla_\theta\sum_y\pi_\theta(y)R(y)$ as the expectation $\mathbb E_{y\sim\pi_\theta}[R(y)\nabla_\theta\log\pi_\theta(y)]$, which can then be estimated by sampling.
+
+\section{Computation graphs and backpropagation}
+
+\subsection{An example by hand}
+
+Breaking a computation into elementary operations and drawing it as a directed graph gives a \textbf{computational graph}. Look at a minimal two-layer network:
+\[
+a=w_1x,\qquad h=\tanh a,\qquad z=w_2h,\qquad L=\tfrac12(z-y)^2 .
+\]
+
+\begin{center}
+\begin{tikzpicture}[node distance=1.6cm,every node/.style={draw,rounded corners,minimum width=0.9cm,minimum height=0.6cm}]
+  \node (x) {$x$};
+  \node[below=0.5cm of x] (w1) {$w_1$};
+  \node[right=1.2cm of x,yshift=-0.55cm] (a) {$a$};
+  \node[right=of a] (h) {$h$};
+  \node[right=of h] (z) {$z$};
+  \node[below=0.5cm of z,xshift=-1.2cm] (w2) {$w_2$};
+  \node[right=of z] (L) {$L$};
+  \draw[->] (x) -- (a); \draw[->] (w1) -- (a);
+  \draw[->] (a) -- node[draw=none,above] {\small tanh} (h);
+  \draw[->] (h) -- (z); \draw[->] (w2) -- (z);
+  \draw[->] (z) -- (L);
+\end{tikzpicture}
+\end{center}
+
+Take $x=1,\ w_1=0.5,\ w_2=2,\ y=1$.
+
+The \textbf{forward pass} computes the value of each node from left to right:
+\[
+a=0.5,\quad h=\tanh0.5\approx0.46212,\quad z\approx0.92423,\quad L=\tfrac12(0.92423-1)^2\approx0.0028702 .
+\]
+
+The \textbf{backward pass} goes from right to left; each node's ``adjoint'' $\bar v=\partial L/\partial v$ equals ``upstream adjoint $\times$ local derivative'':
+\begin{align*}
+\bar z&=z-y\approx-0.075766,\\
+\bar w_2&=\bar z\cdot h\approx-0.035013,\qquad \bar h=\bar z\cdot w_2\approx-0.151531,\\
+\bar a&=\bar h\cdot(1-h^2)\approx-0.151531\times0.786448\approx-0.119172,\\
+\bar w_1&=\bar a\cdot x\approx-0.119172 .
+\end{align*}
+Notice that $\bar w_2$ uses the value $h$ computed in the forward pass, and so does $\bar a$: backpropagation must \textbf{store the intermediate results of the forward pass}, which is the main memory cost of training (Chapters 5 and 13, Advanced). If a node is used by several successors, its adjoint is the \textbf{sum} of the contributions of all paths (Eq.~\eqref{eq:mp-05-paths}); for example, the same $W_h$ is used at every time step of an RNN, so its gradient is the sum over steps.
+
+\subsection{Forward mode and reverse mode}
+
+For $\bm f:\R^n\to\R^m$, the chain rule $J=J_K\cdots J_2J_1$ can be multiplied starting from either end:
+\begin{itemize}
+  \item \textbf{Forward mode}: from right to left, computing $J\bm v$ (a Jacobian--vector product, JVP). One forward sweep gives one column of $J$, i.e.\ ``the derivatives of all outputs along \textbf{one} input direction''. The full $J$ needs $n$ sweeps.
+  \item \textbf{Reverse mode}: from left to right, computing $\bm v^\top J$ (a vector--Jacobian product, VJP). One reverse sweep gives one row of $J$, i.e.\ ``the derivatives of \textbf{one} output with respect to all inputs''. The full $J$ needs $m$ sweeps.
+\end{itemize}
+In training $m=1$ (one scalar loss) and $n$ is the number of parameters (hundreds of millions to hundreds of billions), so reverse mode gets the whole gradient with one forward and one backward pass (a constant factor, about 2--3 times the cost of the forward pass), whereas forward mode or finite differences need about $n$ passes. This is what the complexity tables in Chapters 1 and 5, Advanced mean: \textbf{backpropagation is reverse-mode automatic differentiation.}
+
+\section{Common matrix-calculus results}
+
+\paragraph{The shape convention.} For a scalar $L$ and a matrix $W\in\R^{m\times n}$, $\frac{\partial L}{\partial W}$ is a matrix of the \textbf{same shape} as $W$ whose $(i,j)$ entry is $\partial L/\partial W_{ij}$. This is what lets gradient descent $W\leftarrow W-\eta\frac{\partial L}{\partial W}$ subtract entry by entry. A reliable way to derive any matrix result: write the formula for one entry, take the partial derivative, ``recognize'' the matrix form, and finally check the shapes.
+
+\subsection{Linear layers}
+
+Let $\bm z=W\bm x+\bm b$ with $W\in\R^{m\times n}$ and upstream gradient $\bm g=\nabla_{\bm z}L\in\R^m$. From $z_k=\sum_jW_{kj}x_j+b_k$, $\partial z_k/\partial W_{ij}$ is non-zero only when $k=i$, where it equals $x_j$, so $\partial L/\partial W_{ij}=g_ix_j$:
+\begin{equation}
+\frac{\partial L}{\partial W}=\bm g\,\bm x^\top,\qquad \frac{\partial L}{\partial\bm b}=\bm g,\qquad \nabla_{\bm x}L=W^\top\bm g .
+\label{eq:mp-05-linear-layer}
+\end{equation}
+Shape check: $\bm g\bm x^\top$ is $m\times n$, like $W$; $W^\top\bm g$ is $n$-dimensional, like $\bm x$. The third formula is Eq.~\eqref{eq:mp-05-backstep} with $J=W$. For a minibatch, stack the $B$ examples as rows of $X\in\R^{B\times n}$ and the upstream gradients as rows of $G\in\R^{B\times m}$; then $\partial L/\partial W=G^\top X$ (the sum of the per-example outer products).
+
+\paragraph{NLP connection (LoRA).} Chapter 13, Advanced has $\bm h=W_0\bm x+sBA\bm x$. Let $\bm u=A\bm x$. For $B$ this is ``a linear layer with input $\bm u$'', so $\partial\mathcal L/\partial B=s\,\bm g\bm u^\top$; for $A$, first pass the gradient to $\bm u$: $\nabla_{\bm u}\mathcal L=sB^\top\bm g$, then apply Eq.~\eqref{eq:mp-05-linear-layer} to ``the linear layer $A$ with input $\bm x$'' to get $\partial\mathcal L/\partial A=sB^\top\bm g\bm x^\top$. The latter is zero when $B=0$, which is exactly the discussion of LoRA's initialization.
+
+\subsection{Quadratic forms}
+
+For $f(\bm x)=\bm a^\top\bm x$, $\nabla f=\bm a$. For a \textbf{quadratic form} $f(\bm x)=\bm x^\top A\bm x=\sum_{i,j}A_{ij}x_ix_j$, when we differentiate with respect to $x_k$, $x_k$ appears in two places, $i=k$ and $j=k$:
+\begin{equation}
+\nabla(\bm x^\top A\bm x)=(A+A^\top)\bm x,\qquad\text{which is }2A\bm x\text{ if }A\text{ is symmetric}.
+\label{eq:mp-05-quad}
+\end{equation}
+A special case: $\nabla\|\bm x\|^2=2\bm x$, so the gradient of the L2 regularization term $\frac\lambda2\|\bm w\|^2$ is $\lambda\bm w$ (weight decay).
+
+\subsection{Log-sum-exp and softmax}
+
+Let $\mathrm{LSE}(\bm z)=\log\sum_je^{z_j}$ and $\bm p=\softmax(\bm z)$.
+
+\textbf{The gradient of LSE is softmax}: $\frac{\partial\,\mathrm{LSE}}{\partial z_k}=\frac{e^{z_k}}{\sum_je^{z_j}}=p_k$, i.e.\ $\nabla\mathrm{LSE}=\bm p$.
+
+\textbf{The Jacobian of softmax}: $p_i=e^{z_i}/S$ with $S=\sum_je^{z_j}$. By the quotient rule, with $\partial e^{z_i}/\partial z_j=\delta_{ij}e^{z_i}$ ($\delta_{ij}$ is 1 when $i=j$ and 0 otherwise) and $\partial S/\partial z_j=e^{z_j}$:
+\begin{equation}
+\frac{\partial p_i}{\partial z_j}=\frac{\delta_{ij}e^{z_i}S-e^{z_i}e^{z_j}}{S^2}=p_i(\delta_{ij}-p_j),\qquad J_{\softmax}=\operatorname{diag}(\bm p)-\bm p\bm p^\top .
+\label{eq:mp-05-softmax-jac}
+\end{equation}
+It is symmetric; every row sums to $p_i-p_i\sum_jp_j=0$ (adding the same constant to all scores leaves softmax unchanged); and it is also the Hessian of LSE (next section). Backpropagation never needs to store this $K\times K$ matrix, because the VJP can be computed directly: $\bm v^\top J=\bm p\odot\bm v-(\bm v^\top\bm p)\,\bm p$, at cost $O(K)$ ($\odot$ is elementwise multiplication).
+
+\textbf{The gradient of cross-entropy with respect to the scores}: with target distribution $\bm y$ (one-hot, or any distribution with $\sum_iy_i=1$) and $L=-\sum_iy_i\log p_i$. Since $\log p_i=z_i-\mathrm{LSE}(\bm z)$,
+\[
+L=-\bm y^\top\bm z+\mathrm{LSE}(\bm z)\quad\Longrightarrow\quad \nabla_{\bm z}L=\bm p-\bm y .
+\]
+This is ``prediction minus truth''. You can also take the long road with Eq.~\eqref{eq:mp-05-softmax-jac}: $\frac{\partial L}{\partial z_j}=-\sum_i\frac{y_i}{p_i}p_i(\delta_{ij}-p_j)=-y_j+p_j$.
+
+\begin{example}[title={Worked example: softmax over 3 words}]
+$\bm z=(2,1,0)$: $\bm p\approx(0.6652,0.2447,0.0900)$, $\mathrm{LSE}\approx2.4076$. If the correct word is word 1, then $L=\mathrm{LSE}-z_1\approx0.4076=-\ln0.6652$, and the gradient $\bm p-\bm y\approx(-0.3348,0.2447,0.0900)$ has components summing to 0. The first row of the Jacobian is $(p_1(1-p_1),-p_1p_2,-p_1p_3)\approx(0.2227,-0.1628,-0.0599)$.
+\end{example}
+
+\subsection{Sigmoid and binary cross-entropy}
+
+$\hat y=\sigma(z)$, $z=\bm w^\top\bm x+b$, $L=-[y\log\hat y+(1-y)\log(1-\hat y)]$. Differentiate with respect to $\hat y$ first, then multiply by $\sigma'(z)=\hat y(1-\hat y)$:
+\begin{equation}
+\frac{\partial L}{\partial z}=\Big(-\frac{y}{\hat y}+\frac{1-y}{1-\hat y}\Big)\hat y(1-\hat y)=\hat y-y,\qquad \nabla_{\bm w}L=(\hat y-y)\,\bm x .
+\label{eq:mp-05-bce}
+\end{equation}
+The sigmoid's derivative factor cancels exactly against the denominators of the log loss; this is the two-class version of the same story as softmax's $\bm p-\bm y$.
+
+\subsection{The Jacobian of normalization}
+
+$\bm u=\bm a/\|\bm a\|$ (scaling a vector to length 1, as the CLIP encoders of Chapter 22, Advanced do). From $\partial\|\bm a\|/\partial\bm a=\bm a/\|\bm a\|=\bm u$ and the quotient rule:
+\begin{equation}
+\frac{\partial\bm u}{\partial\bm a}=\frac{1}{\|\bm a\|}\big(I-\bm u\bm u^\top\big).
+\label{eq:mp-05-normalize}
+\end{equation}
+$I-\bm u\bm u^\top$ removes the component of a vector parallel to $\bm u$, so $\frac{\partial\bm u}{\partial\bm a}\bm a=0$: stretching $\bm a$ does not change its direction. The RMSNorm Jacobian of Chapter 14, Advanced has the same structure, with an extra factor $\sqrt d$.
+
+\section{The Hessian and second-order conditions}
+
+The \textbf{Hessian} is the $n\times n$ matrix of all second partial derivatives, i.e.\ the Jacobian of the gradient:
+\[
+H=\nabla^2f,\qquad H_{ij}=\frac{\partial^2f}{\partial x_i\partial x_j}.
+\]
+As long as the second partial derivatives are continuous, the order of differentiation can be swapped and $H$ is \textbf{symmetric}. The second-order Taylor expansion is
+\begin{equation}
+f(\bm x+\bm h)\approx f(\bm x)+\nabla f^\top\bm h+\tfrac12\bm h^\top H\bm h .
+\label{eq:mp-05-taylor2}
+\end{equation}
+Near a stationary point ($\nabla f=\bm 0$), the shape of the function is determined entirely by $\bm h^\top H\bm h$:
+\begin{itemize}
+  \item $H$ \textbf{positive definite} ($\bm h^\top H\bm h>0$ for all $\bm h\ne\bm 0$, equivalently all eigenvalues $>0$): a local minimum (a bowl).
+  \item $H$ negative definite: a local maximum (an upside-down bowl).
+  \item $H$ has both positive and negative eigenvalues (indefinite): a \textbf{saddle point}, like a saddle or a mountain pass, lowest along one direction and highest along another.
+  \item Some eigenvalue is 0: the second-order test says nothing.
+\end{itemize}
+A symmetric $2\times2$ matrix $\begin{pmatrix}a&b\\b&c\end{pmatrix}$ is positive definite if and only if $a>0$ and $ac-b^2>0$.
+
+\begin{example}[title={Worked example: a minimum and a saddle}]
+(1) $f(x,y)=x^2+xy+y^2-3x$. Solving $\nabla f=(2x+y-3,\ x+2y)=\bm 0$ gives $(2,-1)$. $H=\begin{pmatrix}2&1\\1&2\end{pmatrix}$, with $2>0$ and $4-1=3>0$, is positive definite (eigenvalues 3 and 1), so $(2,-1)$ is a minimum, with $f(2,-1)=-3$.\\
+(2) $g(x,y)=x^2-y^2$. The stationary point is $(0,0)$ and $H=\operatorname{diag}(2,-2)$ is indefinite: a saddle point, bending up along the $x$-axis and down along the $y$-axis.
+\end{example}
+
+In the high-dimensional losses of neural networks, saddle points and flat regions are far more common than ``bad local minima''; this is beyond the scope of this booklet, but remember that ``zero gradient does not mean a minimum''.
+
+\section{Convexity in several variables}
+
+The definition of a convex function is the same as in one variable (``the chord lies above the graph''). The multivariable test:
+\begin{equation}
+f\ \text{is convex}\iff H(\bm x)\ \text{is positive semidefinite for all }\bm x\text{, i.e. }\bm v^\top H(\bm x)\bm v\ge0\ \text{for all}\ \bm v .
+\label{eq:mp-05-convex}
+\end{equation}
+\paragraph{Reason.} Convexity just means ``convex along every straight line''. Restrict to a line $\varphi(t)=f(\bm x+t\bm v)$; by the chain rule $\varphi'(t)=\nabla f^\top\bm v$ and $\varphi''(t)=\bm v^\top H\bm v$. So $H$ positive semidefinite $\iff$ $\varphi''\ge0$ on every line $\iff$ convex on every line.
+
+As in one variable, \textbf{a stationary point of a convex function is a global minimum}; if $H$ is positive definite everywhere (strictly convex), there is at most one minimizer. Rules that preserve convexity: non-negative weighted sums of convex functions are convex; a convex function composed with an affine map, $f(A\bm x+\bm b)$, is convex (its Hessian becomes $A^\top HA$).
+
+\begin{example}[title={Worked example: three convexity proofs from the notes}]
+(1) \textbf{LSE is convex.} $\nabla\mathrm{LSE}=\bm p$; differentiating once more, the Hessian is the $\operatorname{diag}(\bm p)-\bm p\bm p^\top$ of Eq.~\eqref{eq:mp-05-softmax-jac}. For any $\bm v$,
+\[
+\bm v^\top H\bm v=\sum_ip_iv_i^2-\Big(\sum_ip_iv_i\Big)^2=\operatorname{Var}_{i\sim\bm p}[v_i]\ge0 .
+\]
+So cross-entropy $-\bm y^\top\bm z+\mathrm{LSE}(\bm z)$ is convex in the scores, and after composing with the linear map $\bm z=W\bm x$, softmax regression is convex in $W$ too (Chapter 1, Advanced).\\
+(2) \textbf{Logistic regression is convex.} Differentiating $\nabla_{\bm w}L_n=(\sigma_n-y_n)\bm x_n$ once more gives $H=\frac1N\sum_n\sigma_n(1-\sigma_n)\bm x_n\bm x_n^\top$, and $\bm v^\top H\bm v=\frac1N\sum_n\sigma_n(1-\sigma_n)(\bm v^\top\bm x_n)^2\ge0$ (Chapter 5, Advanced).\\
+(3) \textbf{L2 regularization makes it strictly convex.} Adding $\frac\lambda2\|\bm w\|^2$ turns the Hessian into $H+\lambda I$, and for $\bm v\ne\bm 0$, $\bm v^\top(H+\lambda I)\bm v\ge\lambda\|\bm v\|^2>0$.
+\end{example}
+
+\paragraph{The other way round: neural networks are not convex.} Swapping two hidden neurons (together with their incoming and outgoing weights) does not change the function the network computes, so if $\bm\theta^\ast$ is a minimizer, so is the swapped $\bm\theta^{\ast\ast}$. The set of minimizers of a convex function is a convex set, so the midpoint of the two would also have to be a minimizer; but the midpoint generally corresponds to a completely different (usually worse) network. So the loss of a multi-layer network is generally not convex, and gradient descent only guarantees getting close to a stationary point.
+
+\section{Gradient checking with finite differences}
+
+Gradients you derive or code by hand are easy to get wrong. The most basic check is to approximate the derivative straight from its definition.
+
+\paragraph{Two kinds of differences.} From the Taylor expansion $f(x\pm h)=f(x)\pm f'(x)h+\frac{f''(x)}{2}h^2\pm\frac{f'''(x)}{6}h^3+\cdots$:
+\begin{align}
+\text{forward difference:}\quad&\frac{f(x+h)-f(x)}{h}=f'(x)+\frac{f''(x)}{2}h+O(h^2),\label{eq:mp-05-fwd}\\
+\text{central difference:}\quad&\frac{f(x+h)-f(x-h)}{2h}=f'(x)+\frac{f'''(x)}{6}h^2+O(h^4).\label{eq:mp-05-central}
+\end{align}
+The central difference is more accurate by more than an order of magnitude ($h^2$ instead of $h$), because the even-power terms cancel.
+
+\begin{example}[title={Worked example: errors match the prediction}]
+$f(x)=e^x$ at $x=0$; the true derivative is 1. Take $h=0.1$. Forward difference: $\frac{e^{0.1}-1}{0.1}\approx1.051709$, error $0.0517$, predicted $\frac h2=0.05$. Central difference: $\frac{e^{0.1}-e^{-0.1}}{0.2}\approx1.001668$, error $0.00167$, predicted $\frac{h^2}{6}\approx0.00167$.
+\end{example}
+
+\paragraph{$h$ must not be too small.} The smaller $h$, the smaller the truncation error, but the computer's floating-point rounding error, about $\epsilon/h$ ($\epsilon$ is the machine precision, about $10^{-16}$ in double precision), keeps growing. For central differences in double precision, $h\approx10^{-5}$ to $10^{-6}$ works well. Single precision (float32) has $\epsilon\approx10^{-7}$, so gradient checks almost always switch to double precision.
+
+\paragraph{With many variables.} Do one central difference per parameter $\theta_i$ (at $\bm\theta\pm h\bm e_i$, where $\bm e_i$ is the $i$-th coordinate direction), $2n$ function evaluations in total; so this is only for \textbf{checking} on small models, never for training. Judge by the relative error $\frac{\|\bm g_a-\bm g_n\|}{\|\bm g_a+\bm g_n\|}$ ($\bm g_a$ is the analytic gradient, $\bm g_n$ the numerical one), which should usually be below $10^{-7}$ in double precision. PyTorch's \texttt{torch.autograd.gradcheck} (Chapter 1, Advanced) does exactly this.
+
+The program below checks the softmax-regression gradient formula $\partial L/\partial W=(\bm p-\bm e_y)\bm x^\top$ (Eq.~\eqref{eq:mp-05-linear-layer} combined with $\bm p-\bm y$):
+\begin{lstlisting}
+import numpy as np
+
+rng = np.random.default_rng(0)
+W = rng.normal(size=(3, 4)); x = rng.normal(size=4); y = 1   # 3 classes
+
+def loss(W):
+    z = W @ x
+    m = z.max()
+    return -(z[y] - m - np.log(np.exp(z - m).sum()))   # -log softmax(z)_y
+
+def grad(W):                       # analytic: (p - e_y) x^T
+    z = W @ x
+    p = np.exp(z - z.max()); p /= p.sum()
+    p[y] -= 1.0
+    return np.outer(p, x)
+
+def numeric(W, h=1e-5):            # central differences, one entry at a time
+    G = np.zeros_like(W)
+    for idx in np.ndindex(W.shape):
+        E = np.zeros_like(W); E[idx] = h
+        G[idx] = (loss(W + E) - loss(W - E)) / (2 * h)
+    return G
+
+ga, gn = grad(W), numeric(W)
+rel = np.linalg.norm(ga - gn) / np.linalg.norm(ga + gn)
+print("relative error: %.1e" % rel)
+\end{lstlisting}
+Output:
+\begin{lstlisting}[numbers=none]
+relative error: 5.6e-12
+\end{lstlisting}
+A relative error of order $10^{-11}$ shows that the formula is right. If \texttt{np.outer(p, x)} were mistakenly written \texttt{np.outer(x, p)}, the shapes would not even match; if \texttt{p[y] -= 1.0} were left out, the relative error would be $O(1)$.
+
+\begin{summarybox}
+\begin{itemize}
+  \item Partial derivative: move one variable only; the gradient $\nabla f$ stacks the partial derivatives into a column vector, points in the steepest uphill direction, has the largest rate of increase as its length, and is perpendicular to level sets; directional derivative $D_{\bm u}f=\nabla f^\top\bm u$.
+  \item Jacobian $J\in\R^{m\times n}$: outputs index rows, inputs index columns; linear layer $J=W$, elementwise activation $J=\operatorname{diag}(g')$, residual $I+J_F$.
+  \item Chain rule: multiply along a path, add across paths; matrix form $J_{\bm f\circ\bm g}=J_{\bm f}J_{\bm g}$; one backward step $\nabla_{\bm x}L=J^\top\nabla_{\bm z}L$.
+  \item Backpropagation = reverse-mode automatic differentiation (VJP): one backward pass gives the gradient of a scalar loss with respect to all parameters, at the price of storing forward intermediates; forward mode (JVP) suits few inputs and many outputs.
+  \item Results to remember: $\partial L/\partial W=\bm g\bm x^\top$, $\nabla_{\bm x}L=W^\top\bm g$; $\nabla\bm x^\top A\bm x=(A+A^\top)\bm x$; $\nabla\mathrm{LSE}=\bm p$; $J_{\softmax}=\operatorname{diag}(\bm p)-\bm p\bm p^\top$; cross-entropy $\bm p-\bm y$; sigmoid-BCE $\hat y-y$; normalization $(I-\bm u\bm u^\top)/\|\bm a\|$.
+  \item The Hessian is symmetric; at a stationary point, positive definite means minimum, negative definite maximum, indefinite saddle; Hessian positive semidefinite everywhere $\iff$ convex; LSE and logistic regression are convex, strictly convex with L2; neural networks are generally not convex.
+  \item Gradient checking uses double-precision central differences (error $O(h^2)$), $h\approx10^{-5}$, and the relative error; it is only for checking.
+\end{itemize}
+\end{summarybox}
+
+\section{Exercises}
+
+\begin{exercise}
+$f(x,y)=x^2y+e^{xy}$. Find $\partial f/\partial x$ and $\partial f/\partial y$, and evaluate them at $(1,0)$.
+\end{exercise}
+\begin{solution}
+$\frac{\partial f}{\partial x}=2xy+ye^{xy}$, $\frac{\partial f}{\partial y}=x^2+xe^{xy}$. At $(1,0)$: $0+0=0$; $1+1\cdot e^0=2$. So $\nabla f(1,0)=(0,2)$.
+\end{solution}
+
+\begin{exercise}
+$f(x,y)=x^2+4y^2$. (a) Find the directional derivative at $(1,1)$ along $\bm u=(0.6,0.8)$. (b) Which unit direction increases $f$ fastest, and what is the fastest rate? (c) Along which direction does $f$ momentarily not change?
+\end{exercise}
+\begin{solution}
+(a) $\nabla f(1,1)=(2,8)$, $D_{\bm u}f=1.2+6.4=7.6$.\\
+(b) $\nabla f/\|\nabla f\|=(2,8)/\sqrt{68}\approx(0.2425,0.9701)$, at rate $\sqrt{68}\approx8.246$.\\
+(c) The directions perpendicular to the gradient, $\pm(8,-2)/\sqrt{68}\approx\pm(0.9701,-0.2425)$, i.e.\ the tangent direction of the level set.
+\end{solution}
+
+\begin{exercise}
+$\bm f(x,y)=(xy,\ x+y^2)$ and $L(u,v)=u^2+v$. (a) Find the Jacobian of $\bm f$ at $(2,1)$. (b) Use Eq.~\eqref{eq:mp-05-backstep} to find the gradient of $L(\bm f(x,y))$ with respect to $(x,y)$ at $(2,1)$. (c) Check by writing $L$ directly as a function of $x,y$.
+\end{exercise}
+\begin{solution}
+(a) $J=\begin{pmatrix}y&x\\1&2y\end{pmatrix}=\begin{pmatrix}1&2\\1&2\end{pmatrix}$.\\
+(b) $(u,v)=\bm f(2,1)=(2,3)$, $\nabla_{(u,v)}L=(2u,1)=(4,1)$. $J^\top(4,1)^\top=(1\cdot4+1\cdot1,\ 2\cdot4+2\cdot1)=(5,10)$.\\
+(c) $L=x^2y^2+x+y^2$, $\partial_x=2xy^2+1=5$, $\partial_y=2x^2y+2y=8+2=10$. They agree.
+\end{solution}
+
+\begin{exercise}
+Scores $\bm z=(2,1,0)$, and the correct class is class 1. (a) Find $\bm p$, the loss $L$ and $\nabla_{\bm z}L$. (b) Write down the softmax Jacobian and check that every row sums to 0. (c) Use the VJP formula $\bm p\odot\bm v-(\bm v^\top\bm p)\bm p$ to compute $\bm v^\top J$ for $\bm v=(1,0,0)$, and compare with the first row of the Jacobian.
+\end{exercise}
+\begin{solution}
+(a) $\bm p\approx(0.6652,0.2447,0.0900)$, $L=-\ln0.6652\approx0.4076$, $\nabla_{\bm z}L=\bm p-\bm e_1\approx(-0.3348,0.2447,0.0900)$.\\
+(b) $J\approx\begin{pmatrix}0.2227&-0.1628&-0.0599\\-0.1628&0.1848&-0.0220\\-0.0599&-0.0220&0.0819\end{pmatrix}$; every row sums to 0 (e.g.\ $0.2227-0.1628-0.0599=0$).\\
+(c) $\bm v^\top\bm p=0.6652$, $\bm p\odot\bm v=(0.6652,0,0)$, and the result is $(0.6652-0.4425,\ -0.1628,\ -0.0599)\approx(0.2227,-0.1628,-0.0599)$, the same as the first row ($J$ is symmetric).
+\end{solution}
+
+\begin{exercise}
+A linear layer $\bm z=W\bm x$ with $W=\begin{pmatrix}1&0&-1\\2&1&0\end{pmatrix}$, $\bm x=(1,2,3)^\top$ and upstream gradient $\bm g=(0.5,-1)^\top$. (a) Find $\bm z$, $\partial L/\partial W$ and $\nabla_{\bm x}L$. (b) In LoRA, $\bm h=W_0\bm x+sBA\bm x$. Explain why $\partial\mathcal L/\partial A=0$ when $B=0$, while $\partial\mathcal L/\partial B$ is generally non-zero.
+\end{exercise}
+\begin{solution}
+(a) $\bm z=(1-3,\ 2+2)=(-2,4)$. $\partial L/\partial W=\bm g\bm x^\top=\begin{pmatrix}0.5&1&1.5\\-1&-2&-3\end{pmatrix}$. $\nabla_{\bm x}L=W^\top\bm g=(0.5-2,\ -1,\ -0.5)=(-1.5,-1,-0.5)$.\\
+(b) $\partial\mathcal L/\partial A=sB^\top\bm g\bm x^\top$ contains the factor $B^\top$, so it is 0 when $B=0$; $\partial\mathcal L/\partial B=s\bm g(A\bm x)^\top$ is non-zero as long as $A\bm x\ne\bm 0$ and $\bm g\ne\bm 0$. So in the first training step only $B$ moves; $A$ starts moving afterwards.
+\end{solution}
+
+\begin{exercise}
+$A=\begin{pmatrix}2&1\\0&3\end{pmatrix}$ (not symmetric) and $f(\bm x)=\bm x^\top A\bm x$. (a) Use Eq.~\eqref{eq:mp-05-quad} to find $\nabla f(1,2)$. (b) Check by expanding $f$ as a polynomial in $x_1,x_2$. (c) What is the Hessian of $f$? Is $f$ convex?
+\end{exercise}
+\begin{solution}
+(a) $A+A^\top=\begin{pmatrix}4&1\\1&6\end{pmatrix}$, $\nabla f(1,2)=(4+2,\ 1+12)=(6,13)$.\\
+(b) $f=2x_1^2+x_1x_2+3x_2^2$, $\partial_1=4x_1+x_2=6$, $\partial_2=x_1+6x_2=13$.\\
+(c) $H=A+A^\top$, with $4>0$ and $24-1=23>0$, is positive definite, so $f$ is strictly convex. (Only the symmetric part $\frac{A+A^\top}2$ of $A$ affects the quadratic form.)
+\end{solution}
+
+\begin{exercise}
+(a) Find the stationary point of $f(x,y)=x^2+xy+y^2-3x$ and its type. (b) For $g(x,y)=x^3-3x+y^2$, find and classify all stationary points.
+\end{exercise}
+\begin{solution}
+(a) See the example in the text: the stationary point is $(2,-1)$, $H=\begin{pmatrix}2&1\\1&2\end{pmatrix}$ is positive definite, so it is a minimum with $f=-3$.\\
+(b) $\nabla g=(3x^2-3,\ 2y)=\bm 0\Rightarrow x=\pm1,y=0$. $H=\operatorname{diag}(6x,2)$. At $(1,0)$: $\operatorname{diag}(6,2)$ is positive definite, a local minimum with $g=-2$; at $(-1,0)$: $\operatorname{diag}(-6,2)$ is indefinite, a saddle point. Note that $(1,0)$ is only a local minimum: $g\to-\infty$ as $x\to-\infty$, and $g$ is not convex.
+\end{solution}
+
+\begin{exercise}
+(At the level of Chapter 1, Advanced.) (a) Prove $\bm v^\top(\operatorname{diag}(\bm p)-\bm p\bm p^\top)\bm v=\operatorname{Var}_{i\sim\bm p}[v_i]$. (b) With $\bm p=(0.5,0.5)$, compute it for $\bm v=(1,-1)$ and for $\bm v=(1,1)$, and explain the second result. (c) Conclude that LSE is convex but not strictly convex.
+\end{exercise}
+\begin{solution}
+(a) $\bm v^\top\operatorname{diag}(\bm p)\bm v=\sum_ip_iv_i^2=\mathbb E[v^2]$ and $\bm v^\top\bm p\bm p^\top\bm v=(\bm p^\top\bm v)^2=(\mathbb E[v])^2$; the difference is the variance.\\
+(b) $\bm v=(1,-1)$: $\mathbb E[v]=0$, $\mathbb E[v^2]=1$, result 1. $\bm v=(1,1)$: $v$ is constant, variance 0. This is the direction ``add the same constant to all scores'', along which LSE is a straight line ($\mathrm{LSE}(\bm z+c\bm 1)=\mathrm{LSE}(\bm z)+c$).\\
+(c) The Hessian is positive semidefinite everywhere, so LSE is convex; but the quadratic form is 0 along $\bm 1$, so the Hessian is not positive definite and the function is straight along that line: not strictly convex.
+\end{solution}
+
+\begin{exercise}
+(At the level of Chapter 5, Advanced.) For the two-layer network of the text, $a=w_1x$, $h=\tanh a$, $z=w_2h$, $L=\frac12(z-y)^2$, take $x=1,w_1=0.5,w_2=2,y=1$. (a) Write the chain-rule expression for $\partial L/\partial w_1$ and compute its value. (b) Estimate $\partial L/\partial w_1$ and $\partial L/\partial w_2$ with central differences (step $\varepsilon=10^{-6}$), and compare with backpropagation. (c) If $w_2=0$, what is $\partial L/\partial w_1$? What does that tell you?
+\end{exercise}
+\begin{solution}
+(a) $\frac{\partial L}{\partial w_1}=(z-y)\cdot w_2\cdot(1-\tanh^2a)\cdot x\approx(-0.075766)(2)(0.786448)(1)\approx-0.119172$.\\
+(b) The numerical results (computed in Python) are $\approx-0.1191715$ and $-0.0350126$, agreeing with backpropagation's $-0.119172$ and $-0.035013$ beyond the sixth digit.\\
+(c) The factor $w_2=0$ makes $\partial L/\partial w_1=0$: when the upper weight is zero, the error signal cannot reach the lower layer. This is also why the exercise in Chapter 5, Advanced says you cannot initialize all weights to 0.
+\end{solution}
+
+\begin{exercise}
+(At the level of Chapters 14 and 22, Advanced.) $\bm u=\bm a/\|\bm a\|$. (a) Derive Eq.~\eqref{eq:mp-05-normalize}. (b) For $\bm a=(3,4)$, write down the Jacobian and check that $J\bm a=\bm 0$. (c) Explain why, after normalization, the gradient passed back to $\bm a$ is always perpendicular to $\bm a$.
+\end{exercise}
+\begin{solution}
+(a) Write $r=\|\bm a\|$, so $\partial r/\partial a_j=a_j/r$. With $u_i=a_i/r$, the quotient rule gives $\frac{\partial u_i}{\partial a_j}=\frac{\delta_{ij}r-a_ia_j/r}{r^2}=\frac1r\big(\delta_{ij}-u_iu_j\big)$, i.e.\ $J=\frac1r(I-\bm u\bm u^\top)$.\\
+(b) $r=5$, $\bm u=(0.6,0.8)$, $J=\frac15\begin{pmatrix}0.64&-0.48\\-0.48&0.36\end{pmatrix}=\begin{pmatrix}0.128&-0.096\\-0.096&0.072\end{pmatrix}$. $J\bm a=(0.384-0.384,\ -0.288+0.288)=\bm 0$.\\
+(c) $\nabla_{\bm a}L=J^\top\nabla_{\bm u}L=\frac1r(I-\bm u\bm u^\top)\nabla_{\bm u}L$, and $\bm a^\top(I-\bm u\bm u^\top)=r\bm u^\top-r\bm u^\top=\bm 0^\top$, so $\bm a^\top\nabla_{\bm a}L=0$. Intuitively: stretching or shrinking $\bm a$ does not change the output, so the gradient naturally has no component in that direction; on the unit sphere you can only ``rotate''.
+\end{solution}
