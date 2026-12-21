@@ -8,8 +8,12 @@
 - **CMPT 839 高级自然语言处理与理解**：[课程网页](https://angelxuanchang.github.io/cmpt839/sp2026)（没有公开讲义，笔记按课程大纲里的阅读材料写成）
 
 📄 **中文版 PDF：[`nlp-lecture-notes.pdf`](nlp-lecture-notes.pdf)**（335 页）
+
 📄 **英文版 PDF：[`nlp-lecture-notes-en.pdf`](nlp-lecture-notes-en.pdf)**（331 页，源文件在 [`en/`](en/)）
-📘 **数学小册子：[`math-primer-zh.pdf`](math-primer-zh.pdf)**（167 页） · **英文版 [`math-primer-en.pdf`](math-primer-en.pdf)**（165 页）
+
+📘 **数学小册子：[`math-primer-zh.pdf`](math-primer-zh.pdf)**（167 页）
+
+📘 **英文版 [`math-primer-en.pdf`](math-primer-en.pdf)**（165 页）
 
 ## 内容
 
