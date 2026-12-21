@@ -1,0 +1,310 @@
+\advsection{A Unifying View: Maximum Likelihood, Dynamic Programming over Semirings, and a Capstone Experiment}
+\label{sec:adv-23}
+
+This section assumes linear algebra, multivariable calculus and probability, and that you have read the beginner part of this chapter, which reviews the whole course. The beginner part looked back chapter by chapter; here we take a different angle. We write almost every model in the course as an instance of \textbf{one formula}, put all the dynamic-programming algorithms into \textbf{one table}, and finally run a small experiment that puts the n-gram model of Chapter 3 and the neural language model of Chapter 8 side by side on the same data.
+
+\subsection{Derivations}
+
+\paragraph{1. Maximum likelihood = minimum cross-entropy = minimum KL divergence}
+Let the data come from an unknown distribution $p^\ast$ and let the model be $p_\theta$. For any distributions we have the identity
+\begin{equation}
+\underbrace{\mathbb E_{x\sim p^\ast}[-\log p_\theta(x)]}_{\text{cross-entropy }H(p^\ast,p_\theta)}
+=\underbrace{\mathbb E_{p^\ast}[-\log p^\ast(x)]}_{\text{entropy }H(p^\ast)}+\underbrace{\mathbb E_{p^\ast}\Big[\log\frac{p^\ast(x)}{p_\theta(x)}\Big]}_{\mathrm{KL}(p^\ast\|p_\theta)} .
+\label{eq:adv-23-ce-kl}
+\end{equation}
+(Add the two terms on the right and the $\log p^\ast$ terms cancel.) $H(p^\ast)$ does not depend on $\theta$, so minimizing the cross-entropy is the same as minimizing the KL divergence. In practice we only have samples $x_1,\dots,x_n$; replacing $p^\ast$ by the empirical distribution $\hat p$ turns the left-hand side into $\frac1n\sum_i-\log p_\theta(x_i)$, the negative average log-likelihood. Therefore
+\[
+\hat\theta_{\text{MLE}}=\argmax_\theta\sum_i\log p_\theta(x_i)=\argmin_\theta H(\hat p,p_\theta)=\argmin_\theta\mathrm{KL}(\hat p\|p_\theta).
+\]
+\textbf{KL is non-negative} (Gibbs' inequality): since $\log$ is concave, Jensen's inequality gives
+$-\mathrm{KL}(p\|q)=\sum_x p(x)\log\frac{q(x)}{p(x)}\le\log\sum_x p(x)\frac{q(x)}{p(x)}=\log\sum_{x:p(x)>0}q(x)\le\log1=0$, with equality if and only if $q=p$. Hence cross-entropy $\ge$ entropy and \textbf{perplexity} $\exp(H(p^\ast,p_\theta))\ge\exp(H(p^\ast))$: no model can have lower perplexity than the data's own ``true perplexity''. The experiment below shows this bound directly.
+
+\paragraph{2. The training objectives of the whole course in one table}
+Almost every model maximizes some (conditional) log-likelihood; they differ only in \textbf{how the probability is factorized} and \textbf{how it is parameterized}.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.4cm}}
+\toprule
+Model (chapter) & Log-likelihood being maximized & How it is solved\\
+\midrule
+n-gram (3) & $\sum_t\log\theta_{w_t\mid w_{t-n+1:t-1}}$ & Closed form: ratios of counts\\
+Naive Bayes (4) & $\log\pi_y+\sum_i\log\theta_{x_i\mid y}$ (joint $p(x,y)$) & Closed form: ratios of counts\\
+Logistic regression / softmax (5) & $\bm w_y^\top\bm x-\log\sum_{y'}e^{\bm w_{y'}^\top\bm x}$ (conditional $p(y\mid x)$) & Convex; gradient descent\\
+word2vec SGNS (6) & $\log\sigma(\bm u_w^\top\bm v_c)+\sum_k\log\sigma(-\bm u_w^\top\bm v_{n_k})$ & Likelihood of ``real vs.\ noise'' binary classification\\
+HMM (7) & $\sum_t[\log A_{y_{t-1}y_t}+\log B_{y_t x_t}]$; unlabelled: $\log\sum_{\bm y}p(\bm x,\bm y)$ & Labelled: counts; unlabelled: EM\\
+RNN / Transformer LM (8, 10) & $\sum_t\log\softmax(W\bm h_t)_{w_t}$, $\bm h_t=f_\theta(w_{<t})$ & Backprop + SGD\\
+BERT (11) & $\sum_{i\in M}\log p_\theta(w_i\mid w_{\setminus M})$ & Pseudo-likelihood, not a normalized joint\\
+Seq2seq / SFT (9, 15) & $\sum_t\log p_\theta(y_t\mid y_{<t},x)$, loss on the answer only & As above\\
+PCFG (19) & $\sum_{r\in\text{tree}}\log q(r)$ & Counts; unlabelled: inside-outside\\
+CLIP / dense retrieval (20, 22) & $\log\softmax_j(s_{ij})_i$: classification over in-batch candidates & As above\\
+Reward model (15) & $\log\sigma\big(r(x,y_w)-r(x,y_l)\big)$ (Bradley--Terry) & Binary cross-entropy\\
+DPO (15) & $\log\sigma\big(\beta[\log\frac{\pi(y_w)}{\pi_{\text{ref}}(y_w)}-\log\frac{\pi(y_l)}{\pi_{\text{ref}}(y_l)}]\big)$ & As above, reward parameterized implicitly\\
+Distillation (17, 24) & $\sum_v p_{\text{teacher}}(v)\log p_{\text{student}}(v)$ & Cross-entropy on soft labels\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Some observations: (i) generative models (Naive Bayes, HMM, PCFG) maximize the \textbf{joint} likelihood, discriminative ones (logistic regression, CRF) the \textbf{conditional} likelihood; this is the mathematical core of ``generative vs.\ discriminative'' in Chapters 4--7; (ii) when the model is a ``lookup table'' (each parameter appears in one kind of count only) there is a closed-form solution, but as soon as parameters are shared (neural networks) we need gradients; (iii) InfoNCE, Bradley--Terry and DPO look new, but each is cross-entropy on an \textbf{artificially constructed classification problem}.
+
+\paragraph{3. The one ``outsider'': reinforcement learning is weighted maximum likelihood too}
+RLHF and GRPO do not maximize a likelihood but an expected reward $J(\theta)=\mathbb E_{y\sim\pi_\theta}[R(y)]$. With the \textbf{log-derivative trick} ($\nabla\pi=\pi\nabla\log\pi$):
+\begin{equation}
+\nabla J=\sum_y\nabla\pi_\theta(y)R(y)=\sum_y\pi_\theta(y)\,R(y)\,\nabla\log\pi_\theta(y)=\mathbb E_{y\sim\pi_\theta}\big[R(y)\nabla\log\pi_\theta(y)\big].
+\label{eq:adv-23-pg}
+\end{equation}
+Compare with the maximum-likelihood gradient $\mathbb E_{y\sim\text{data}}[\nabla\log\pi_\theta(y)]$: the policy gradient is \textbf{maximum likelihood on the model's own samples, weighted by reward}. We may also subtract any baseline $b$ that does not depend on $y$, because $\mathbb E_{\pi}[\nabla\log\pi]=\sum_y\nabla\pi(y)=\nabla1=0$, so $\mathbb E[(R-b)\nabla\log\pi]$ is still unbiased; GRPO uses the average reward of several answers to the same question as $b$ for exactly this reason (Chapter 16).
+
+\paragraph{4. Dynamic programming unified: semirings}
+Viterbi, the forward algorithm, CKY and the inside algorithm look different, but they are \textbf{the same recursion} with two operations $(\oplus,\otimes)$ swapped in and out. For an HMM, the ``total score'' of all paths of length $t$ that end in state $j$ is
+\begin{equation}
+\alpha_t(j)=\bigoplus_{i}\ \alpha_{t-1}(i)\otimes A_{ij}\otimes B_j(x_t).
+\label{eq:adv-23-semiring}
+\end{equation}
+With $(\oplus,\otimes)=(+,\times)$ this is the forward algorithm ($\sum_j\alpha_T(j)=p(\bm x)$); with $(\max,\times)$ it is Viterbi (the probability of the best path). \textbf{Why does this work?} The total score of all paths is a ``sum'' of $K^T$ terms, $\bigoplus_{y_1,\dots,y_t}\bigotimes_s(\cdots)$. As long as $\otimes$ \textbf{distributes} over $\oplus$, $a\otimes(b\oplus c)=(a\otimes b)\oplus(a\otimes c)$, the factors that depend only on $y_t$ can be pulled outside the sum over $y_1,\dots,y_{t-1}$; grouping by $y_{t-1}$ gives Eq.~\eqref{eq:adv-23-semiring}. $\times$ distributes over $+$, $\times$ (on non-negative numbers) over $\max$, and $+$ over $\min$, so the same code with two different operations gives different algorithms. CKY and the inside algorithm work the same way:
+\[
+\beta(i,k,A)=\bigoplus_{A\to BC}\ \bigoplus_{i<j<k}\ q(A\to BC)\otimes\beta(i,j,B)\otimes\beta(j,k,C).
+\]
+
+\begin{center}\small
+\begin{tabular}{lllll}
+\toprule
+Algorithm & Structure & Semiring $(\oplus,\otimes)$ & Computes & Time\\
+\midrule
+Viterbi & chain & $(\max,\times)$ & best tag sequence & $O(TK^2)$\\
+Forward & chain & $(+,\times)$ & $p(\bm x)$ & $O(TK^2)$\\
+Forward--backward & chain & $(+,\times)$ & posteriors, exp.\ counts & $O(TK^2)$\\
+CKY recognition & tree & $(\lor,\land)$ & grammatical? & $O(n^3|G|)$\\
+Viterbi CKY & tree & $(\max,\times)$ & best parse tree & $O(n^3|G|)$\\
+Inside & tree & $(+,\times)$ & $p(\text{sentence})$ & $O(n^3|G|)$\\
+Edit distance & grid & $(\min,+)$ & minimum edit cost & $O(mn)$\\
+Beam search & prefix tree & not DP (approximate) & approx.\ best & $O(TB|V|)$ scores\\
+\bottomrule
+\end{tabular}
+\end{center}
+Why can decoding from a neural language model only use beam search and not DP? DP relies on \textbf{merging states}: in an HMM, two paths that are both in state $j$ at time $t$ have exactly the same future, so we keep only one score. The state of an n-gram model is the last $n-1$ words, which can also be merged. But the state of an RNN or Transformer depends on the \textbf{entire} history, so two prefixes almost never share a state; nothing can be merged, and beam search approximates the search in an exponentially large space.
+
+\subsection{Complexity}
+
+Let $T$ (or $n$) be the sequence length, $|V|$ the vocabulary size, $K$ the number of HMM states, $|G|$ the grammar size, $\mathcal N$ the set of nonterminals, $h$ or $d$ the hidden size, $L$ the number of layers and $N$ the number of words in the training corpus.
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+Model & Training & Inference (per token) & Memory\\
+\midrule
+n-gram & $O(N)$ counting & $O(1)$ lookup & $\le\min(N,|V|^n)$ entries\\
+HMM (labelled / EM) & $O(N)$ / $O(NK^2)$ per iter. & $O(K^2)$ & $O(K^2+K|V|)$\\
+PCFG (inside-outside) & $O(n^3|G|)$ per sentence & parse $O(n^3|G|)$ & $O(n^2|\mathcal N|)$\\
+RNN LM & $O(Nh^2)$, sequential & $O(h^2+h|V|)$ & state $O(h)$\\
+Transformer LM & $O(L(T^2d{+}Td^2))$, parallel & $O(L(Td+d^2)+d|V|)$ & KV cache $O(LTd)$\\
+Reward model / DPO & 2 / 4 passes per pair & --- & ref.\ precomputable\\
+\bottomrule
+\end{tabular}
+\end{center}
+(DPO needs one pass of the policy and one of the reference model for each of $y_w$ and $y_l$, four forward passes in total; the reference log-probabilities can be computed once in advance and stored.)
+
+\subsection{PyTorch Implementation: n-gram and Neural Language Models Head to Head}
+
+We write a small ``grammar'' that generates a toy corpus with subject--verb agreement (a singular subject takes ``runs'', a plural one ``run''), and in half of the sentences we insert ``near the N'' between subject and verb, where N is a \textbf{distractor noun} that may be singular or plural; so the word that decides the verb form can be 4 tokens back. We compare the held-out perplexity of three models: an add-0.1 smoothed bigram model, a trigram model whose interpolation weights are tuned on a development set, and a tiny GRU. We also work out by hand the \textbf{true entropy rate} of the generator, which is the lower bound on perplexity given by Eq.~\eqref{eq:adv-23-ce-kl} (the derivation is Exercise 2).
+
+\begin{lstlisting}
+import math, random, collections, torch, torch.nn as nn, torch.nn.functional as F
+
+random.seed(0); torch.manual_seed(0); torch.set_num_threads(1)
+SG, PL = ["dog", "cat", "bird"], ["dogs", "cats", "birds"]
+VSG, VPL = ["runs", "sleeps", "sings"], ["run", "sleep", "sing"]
+
+def sentence():
+    # Subject-verb agreement; an optional "near the N" phrase puts a distractor
+    # noun between subject and verb, so the deciding word can be 4 tokens back.
+    plural = random.random() < 0.5
+    w = ["the"] + (["big"] if random.random() < 0.3 else []) + [random.choice(PL if plural else SG)]
+    if random.random() < 0.5:
+        w += ["near", "the", random.choice(SG + PL)]
+    return w + [random.choice(VPL if plural else VSG), "."]
+
+def corpus(n):
+    return [t for _ in range(n) for t in sentence()]
+
+train, dev, test = corpus(3000), corpus(300), corpus(500)
+vocab = sorted(set(train)); idx = {w: i for i, w in enumerate(vocab)}; V = len(vocab)
+
+# ---- interpolated trigram (maximum-likelihood counts + linear interpolation) ----
+c1 = collections.Counter(train)
+c2 = collections.Counter(zip(train, train[1:]))
+c3 = collections.Counter(zip(train, train[1:], train[2:]))
+LAM = (0.6, 0.3, 0.1)
+def p_tri(a, b, w):
+    lam = LAM
+    p3 = c3[(a, b, w)] / c2[(a, b)] if c2[(a, b)] else 0.0
+    p2 = c2[(b, w)] / c1[b] if c1[b] else 0.0
+    p1 = c1[w] / len(train)
+    return lam[0] * p3 + lam[1] * p2 + lam[2] * p1
+def p_bi(b, w, k=0.1):   # add-k bigram
+    return (c2[(b, w)] + k) / (c1[b] + k * V)
+
+def ppl_ngram(seq, order):
+    nll = 0.0
+    for i in range(2, len(seq)):
+        p = p_tri(seq[i-2], seq[i-1], seq[i]) if order == 3 else p_bi(seq[i-1], seq[i])
+        nll -= math.log(p)
+    return math.exp(nll / (len(seq) - 2))
+
+# tune the interpolation weights on the dev set (grid search)
+grid = [(a / 10, round(1 - a / 10 - u, 3), u) for a in range(1, 10) for u in (0.001, 0.01, 0.05)]
+best = None
+for g in grid:
+    LAM = g
+    d = ppl_ngram(dev, 3)
+    if best is None or d < best[0]: best = (d, g)
+LAM = best[1]
+print("tuned trigram lambdas (tri, bi, uni):", LAM)
+
+# ---- tiny GRU language model ----
+class GRULM(nn.Module):
+    def __init__(self, V, d=32, h=64):
+        super().__init__()
+        self.emb, self.rnn, self.out = nn.Embedding(V, d), nn.GRU(d, h, batch_first=True), nn.Linear(h, V)
+    def forward(self, x, h0=None):
+        y, h = self.rnn(self.emb(x), h0)
+        return self.out(y), h
+
+def ids(seq): return torch.tensor([idx[w] for w in seq])
+tr, te = ids(train), ids(test)
+model = GRULM(V); opt = torch.optim.Adam(model.parameters(), lr=1e-2)
+T, B = 32, 32
+n_chunks = (len(tr) - 1) // T
+X = tr[:n_chunks * T].view(n_chunks, T); Y = tr[1:n_chunks * T + 1].view(n_chunks, T)
+for epoch in range(6):
+    perm = torch.randperm(n_chunks)
+    for i in range(0, n_chunks, B):
+        j = perm[i:i + B]
+        logits, _ = model(X[j])
+        loss = F.cross_entropy(logits.reshape(-1, V), Y[j].reshape(-1))
+        opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step()
+    print("epoch %d  last-batch train cross-entropy %.3f nats" % (epoch + 1, loss.item()))
+
+@torch.no_grad()
+def ppl_gru(seq):
+    logits, _ = model(seq[:-1].unsqueeze(0))          # one long pass, state carried
+    nll = F.cross_entropy(logits[0, 1:], seq[2:])      # score tokens 2.. like the n-grams
+    return math.exp(nll.item())
+
+# true entropy rate of the generator, worked out by hand (nats per token)
+h03 = -(0.3 * math.log(0.3) + 0.7 * math.log(0.7))
+H = (h03 + math.log(6) + math.log(2) + math.log(3) + 0.5 * math.log(6)) / 5.8
+print("oracle perplexity of the generator: %.3f" % math.exp(H))
+print("vocab %d, train tokens %d, test tokens %d" % (V, len(train), len(test)))
+print("held-out perplexity: bigram(add-0.1) %.3f | trigram(interp) %.3f | GRU %.3f"
+      % (ppl_ngram(test, 2), ppl_ngram(test, 3), ppl_gru(te)))
+\end{lstlisting}
+
+\paragraph{Observed output} (about 4 seconds on CPU):
+\begin{lstlisting}
+tuned trigram lambdas (tri, bi, uni): (0.9, 0.099, 0.001)
+epoch 1  last-batch train cross-entropy 1.012 nats
+...
+epoch 6  last-batch train cross-entropy 0.877 nats
+oracle perplexity of the generator: 2.405
+vocab 16, train tokens 17447, test tokens 2936
+held-out perplexity: bigram(add-0.1) 2.855 | trigram(interp) 2.758 | GRU 2.446
+\end{lstlisting}
+Interpretation: (1) all three models have perplexity above the theoretical lower bound of 2.405, exactly as Gibbs' inequality says. (2) The trigram model is somewhat better than the bigram model, but neither can see the subject 4 tokens back: in ``the dog near the cats \_\_\_'' they can only guess from ``the cats'', which could be a subject (followed by ``near'' or a plural verb) or a distractor (followed by a verb of either number). (3) The GRU's perplexity, 2.446, is already very close to the bound: its hidden state carries ``is the subject singular or plural?'' across the distractor phrase. This is what Chapter 8 means by ``RNNs escape the Markov assumption''. Note that all three models optimize \textbf{the same} objective, cross-entropy, evaluated here on the test set; they differ only in factorization and parameterization. (The training loss printed each epoch is that of the last mini-batch, so it fluctuates.)
+
+\subsection{Paper Readings}
+
+\begin{paperbox}[title={Bengio, Ducharme, Vincent, Jauvin (2003). A Neural Probabilistic Language Model}]
+\textbf{Problem}: n-gram models suffer from the curse of dimensionality: word combinations never seen in training get probability only through crude smoothing, and the model cannot know that ``the cat is walking in the bedroom'' and ``a dog was running in a room'' are similar.\\
+\textbf{Key idea}: learn a \textbf{distributed feature vector} for each word (today we say a word embedding), and use a neural network to map the vectors of the previous $n-1$ words to a probability distribution over the next word; the word vectors and the network are trained together by maximum likelihood. Similar words get similar vectors, so probability ``generalizes'' naturally to unseen combinations.\\
+\textbf{How it works}: concatenate the embeddings of the previous few words, pass them through a $\tanh$ hidden layer, and output a softmax over the whole vocabulary (with additional direct connections from the embeddings to the output).\\
+\textbf{Known for}: the paper reports clearly lower perplexity than the best smoothed n-gram models of the time on the Brown and AP News corpora, with further gains when interpolated with an n-gram model.\\
+\textbf{Limitations}: the output layer needs a softmax over the whole vocabulary, which is expensive (the paper discusses parallel training); the context window is still a fixed $n-1$ words, which is exactly what later RNN language models, and then Transformers, set out to fix. The experiment in this section and Exercise 6 reproduce this point.\\
+\textbf{What to focus on}: the introduction's argument about the ``curse of dimensionality'' and why distributed representations generalize; this paper is the ancestor of word2vec (Chapter 6) and of all neural language models.\\
+Link: \href{https://www.jmlr.org/papers/v3/bengio03a.html}{JMLR volume 3}
+\end{paperbox}
+
+\begin{paperbox}[title={Bender \& Koller (2020). Climbing towards NLU: On Meaning, Form, and Understanding in the Age of Data}]
+\textbf{Problem}: large models keep setting records on benchmarks and are often described as ``understanding'' language. Can a model trained only on linguistic form learn \textbf{meaning}, even in principle?\\
+\textbf{Core argument}: the authors separate \textbf{form} (observable strings of symbols) from \textbf{meaning} (the relation between form and communicative intent and the outside world), and argue that a system trained only on form cannot in principle learn meaning, only the statistical regularities of form.\\
+\textbf{How it argues}: the famous ``octopus thought experiment''. Two people stranded on two islands talk through an undersea cable; a hyper-intelligent octopus listens in on a great deal of their conversation and learns to imitate the replies. It can handle everyday small talk, but when one person meets a bear and asks how to defend themselves with what is at hand, the octopus has no experience of any of these things and cannot give a meaningful answer.\\
+\textbf{Influence}: it shaped the debate on how to talk about model capabilities, and it is one of the most cited papers on the ``grounding'' problem of Chapter 22.\\
+\textbf{Later critique}: some researchers argue that meaning can come partly from relations among symbols (conceptual-role semantics), and internal representations of large models have been found to encode structure such as colour and space; others point out that today's models have multimodal input and human feedback and are no longer ``form only''. The debate is still open.\\
+\textbf{What to focus on}: the definitions of form and meaning; which step of the argument each detail of the thought experiment corresponds to; and the closing recommendations to the research community about how to report results.\\
+Link: \href{https://aclanthology.org/2020.acl-main.463/}{ACL Anthology 2020.acl-main.463}
+\end{paperbox}
+
+\begin{paperbox}[title={Bommasani et al.\ (2021). On the Opportunities and Risks of Foundation Models}]
+\textbf{Problem}: models such as BERT, GPT-3 and CLIP are pretrained on huge amounts of data and then adapted to many downstream tasks. What does this paradigm mean for technology, applications and society?\\
+\textbf{Key idea}: it coins the name ``\textbf{foundation model}'' and sums up its character in two words: \textbf{emergence} (capabilities are not explicitly designed but arise from scale) and \textbf{homogenization} (more and more systems are built on a few models, so their strengths and flaws are inherited by everything downstream).\\
+\textbf{How it is organized}: a long report written by more than a hundred Stanford authors, in four parts: capabilities (language, vision, robotics, reasoning, ...), applications (healthcare, law, education), technology (modelling, training, adaptation, evaluation, data, security, interpretability) and society (inequity, misuse, environment, law, economics).\\
+\textbf{Influence and critique}: the term ``foundation model'' was widely adopted; it was also criticized for suggesting that these models are a ``reliable foundation'' when they may in fact have systematic flaws.\\
+\textbf{What to focus on}: there is no need to read it all. Start with the introduction's discussion of ``emergence'' and ``homogenization'', then pick the sections relevant to this course (language, adaptation, evaluation, data). Compare with the scaling laws of Chapter 17 and the ``social impact'' part of this chapter's beginner section.\\
+Link: \href{https://arxiv.org/abs/2108.07258}{arXiv:2108.07258}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Derivation) Prove Eq.~\eqref{eq:adv-23-ce-kl}, and use it to show that for a coin model with a single parameter $\theta=p(\text{heads})$, observing $k$ heads and $n-k$ tails, minimizing the cross-entropy gives $\hat\theta=k/n$.
+\end{exercise}
+\begin{solution}
+The identity: the right-hand side is $\mathbb E[-\log p^\ast]+\mathbb E[\log p^\ast-\log p_\theta]=\mathbb E[-\log p_\theta]$, the left-hand side.\\
+Coin: the empirical cross-entropy is $H(\hat p,p_\theta)=-\frac kn\log\theta-\frac{n-k}{n}\log(1-\theta)$. Setting the derivative to zero: $-\frac{k}{n\theta}+\frac{n-k}{n(1-\theta)}=0\Rightarrow k(1-\theta)=(n-k)\theta\Rightarrow\theta=k/n$. The second derivative $\frac{k}{n\theta^2}+\frac{n-k}{n(1-\theta)^2}>0$, so this is a minimum, and there $\mathrm{KL}(\hat p\|p_{\hat\theta})=0$.
+\end{solution}
+
+\begin{exercise}
+(Calculation) Derive the true entropy rate (average entropy per token, in nats) of this section's toy generator and the corresponding perplexity, and check the 2.405 in the code. Hint: what is the expected number of tokens per sentence? Which positions are deterministic?
+\end{exercise}
+\begin{solution}
+Expected tokens per sentence: ``the'' (1) + ``big'' (0.3) + subject noun (1) + ``near the N'' ($0.5\times3=1.5$) + verb (1) + full stop (1) = 5.8.\\
+Entropy position by position (only uncertain positions count):
+(a) after ``the'': ``big'' with probability 0.3, otherwise one of 6 nouns; whichever path is taken, the total entropy of ``big or not'' plus ``which noun'' is $H(0.3)+\ln6$, where $H(0.3)=-(0.3\ln0.3+0.7\ln0.7)=0.6109$ and $\ln6=1.7918$.
+(b) after the subject: ``near'' with probability 0.5, otherwise one of 3 agreeing verbs: entropy $\ln2+0.5\ln3=0.6931+0.5493$.
+(c) if there is a prepositional phrase (probability 0.5): distractor noun $\ln6$, then verb $\ln3$: expected contribution $0.5(\ln6+\ln3)=0.8959+0.5493$.
+(``the'', the full stop and the ``the'' after ``near'' are all deterministic.)
+Total: $0.6109+1.7918+0.6931+0.5493+0.8959+0.5493=5.0903$ nats per sentence; divided by 5.8 this is $0.8776$ nats per token, perplexity $e^{0.8776}\approx2.405$.
+\end{solution}
+
+\begin{exercise}
+(Derivation and calculation) The Bradley--Terry reward-model loss is $\ell=-\log\sigma(\Delta)$ with $\Delta=r_w-r_l$. (a) Find $\partial\ell/\partial r_w$ and $\partial\ell/\partial r_l$. (b) Compute the loss and the gradients when $r_w=1,\ r_l=0$. (c) Explain why this is logistic regression with input $\Delta$ and a label that is always 1.
+\end{exercise}
+\begin{solution}
+(a) $\frac{d}{d\Delta}[-\log\sigma(\Delta)]=-(1-\sigma(\Delta))$, so $\partial\ell/\partial r_w=-(1-\sigma(\Delta))$ and $\partial\ell/\partial r_l=1-\sigma(\Delta)$.
+(b) $\sigma(1)=0.7311$, loss $-\ln0.7311=0.3133$; $\partial\ell/\partial r_w=-0.2689$, $\partial\ell/\partial r_l=0.2689$.
+(c) The logistic-regression loss on a positive example is $-\log\sigma(z)$; here $z=\Delta$ and the ``positive'' event is ``humans prefer $y_w$''. So training a reward model is maximum likelihood on the binary classification problem ``which answer is better''.
+\end{solution}
+
+\begin{exercise}
+(Derivation) Let the reward be $R(y)\in\{0,1\}$ (answer right or wrong). Show that the policy gradient of Eq.~\eqref{eq:adv-23-pg} points in the same direction (up to a positive constant) as ``sample from the model, keep only the correct samples, and fine-tune on them by maximum likelihood''. This method is called rejection-sampling fine-tuning.
+\end{exercise}
+\begin{solution}
+$\nabla J=\mathbb E_{\pi}[R\nabla\log\pi]=\sum_{y:R(y)=1}\pi(y)\nabla\log\pi(y)=P(R=1)\cdot\mathbb E_{y\sim\pi(\cdot\mid R=1)}[\nabla\log\pi(y)]$. The expectation on the right is exactly the maximum-likelihood gradient ``on the correct samples'' (which follow $\pi$ conditioned on the set of correct answers), and the factor $P(R=1)>0$ is only a scale. So with a binary reward, the simplest reinforcement learning is equivalent to ``filtered self-distillation''; methods such as GRPO improve on it by using a baseline $b$ so that wrong samples also give a (negative) signal, and by adding a KL constraint so the policy does not drift too far.
+\end{solution}
+
+\begin{exercise}
+(Calculation) A grammar has only two rules, $X\to X\,X$ and $X\to w$ (all rule weights 1). Fill the inside chart for a 4-word sentence with the \textbf{counting semiring} $(+,\times)$ and find the number of distinct parse trees.
+\end{exercise}
+\begin{solution}
+Let $c(\ell)$ be the count for a span of length $\ell$. $c(1)=1$; $c(2)=c(1)c(1)=1$; $c(3)=c(1)c(2)+c(2)c(1)=2$; $c(4)=c(1)c(3)+c(2)c(2)+c(3)c(1)=2+1+2=5$. There are 5 trees, the Catalan number $C_3=5$. Switch the semiring to $(\max,\times)$ and give the rules probabilities, and the same chart yields the probability of the best tree: this is the power of the semiring view.
+\end{solution}
+
+\begin{exercise}
+(Coding) Add a Bengio-style feed-forward neural language model to this section's code: embed the previous $n$ words, concatenate, apply a $\tanh$ hidden layer, output a softmax. Try $n=3$ and $n=4$, compare their test perplexity with the trigram model and the GRU, and explain.
+\end{exercise}
+\begin{solution}
+The key lines:
+\begin{lstlisting}
+model = nn.Sequential(nn.Embedding(V, 16), nn.Flatten(),
+                      nn.Linear(16 * n, 64), nn.Tanh(), nn.Linear(64, V))
+X = torch.stack([tr[i:i + n] for i in range(len(tr) - n)]); Y = tr[n:]
+# train with Adam (lr 1e-2), batch 128, 5 epochs, cross-entropy
+\end{lstlisting}
+We actually ran this (seed 0, 5 epochs) and obtained test perplexities of about 2.603 for $n=3$ and about 2.459 for $n=4$ (scoring starts at token $n$, slightly different from the scored positions in the main text). Explanation: with $n=3$ the context ``near the cats'' does not contain the subject, so it still cannot decide the number of the verb, but it beats the trigram model (2.758) because a three-word context can already tell the ``subject position'' apart from the ``distractor position''; with $n=4$ the context ``dog near the cats'' just contains the subject, so it comes close to the GRU (2.446) and the theoretical bound (2.405). Conclusion: a fixed-window model can do it if the window is large enough, but how large is enough depends on the data; an RNN or Transformer does not need to know this distance in advance.
+\end{solution}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing}, 3rd edition draft (\url{https://web.stanford.edu/~jurafsky/slp3/}): the chapters on language models, HMMs and CKY; review them against the unifying table of this section.
+  \item The Stanford CS224n course website (\url{https://web.stanford.edu/class/cs224n/}): lectures on neural language models and Transformers.
+  \item Goodfellow, Bengio, Courville, \emph{Deep Learning} (\url{https://www.deeplearningbook.org/}), Chapter 5 (maximum likelihood and KL divergence).
+\end{itemize}

@@ -1,0 +1,275 @@
+\advsection{拟合规模定律、计算最优分配与测试时计算}
+\label{sec:adv-17}
+
+本节假设你熟悉对数、偏导数、拉格朗日乘子法和独立事件的概率；直观背景请先读本章前面的入门部分（“规模定律”和“测试时计算”两节）。我们要把三个常被引用的“经验法则”推导出来：为什么训练计算量 $C\approx6ND$？给定预算，参数和数据怎样分配才最优？多采样几次（best-of-$N$）到底能把成功率提高多少？
+
+\subsection{完整推导}
+
+\paragraph{在对数空间拟合幂律。} 若 $L(N)=(N_c/N)^{\alpha}$，两边取对数：
+\begin{equation}
+\log L=\alpha\log N_c-\alpha\log N .
+\label{eq:adv-17-loglin}
+\end{equation}
+令 $u_i=\log N_i$、$v_i=\log L_i$，这就是直线 $v=w_0+w_1u$，斜率 $w_1=-\alpha$。最小二乘的闭式解为
+\begin{equation}
+\hat w_1=\frac{\sum_i(u_i-\bar u)(v_i-\bar v)}{\sum_i(u_i-\bar u)^2},\qquad \hat\alpha=-\hat w_1 .
+\label{eq:adv-17-ols}
+\end{equation}
+为什么在对数空间而不是原空间拟合？因为损失通常带有\textbf{乘性}噪声（相对误差大致恒定），取对数后变为加性、近似同方差的噪声，正好符合最小二乘的假设；而且小模型和大模型的点在对数轴上分布均匀，不会被大损失值主导。
+
+但真实的损失有一个\textbf{不可约项} $E$（数据本身的熵，再大的模型也消不掉），此时 $L=E+A/N^{\alpha}$ 在双对数图上\textbf{不再}是直线：$N$ 越大，曲线越平。Chinchilla 论文的第三种方法因此直接拟合
+\begin{equation}
+L(N,D)=E+\frac{A}{N^{\alpha}}+\frac{B}{D^{\beta}},
+\label{eq:adv-17-chin}
+\end{equation}
+用 L-BFGS 最小化 $\log$ 预测值与 $\log$ 观测值之间的 Huber 损失（对异常点不敏感），并从多组初始值出发取最好的结果。这是一个\textbf{病态}的非线性拟合：$E$、$A$、$\alpha$ 之间可以互相补偿，下面的代码会看到这一点。
+
+\paragraph{为什么 $C\approx6ND$。} 一个参数量为 $N$ 的稠密 Transformer，每处理一个词元，每个权重参与一次乘法和一次加法，所以前向传播约 $2N$ 次浮点运算（FLOPs）。反向传播要算两类梯度：对激活的梯度（传给前一层）和对权重的梯度，各约等于一次前向，合计约 $4N$。于是每个训练词元约 $6N$，训练 $D$ 个词元：
+\begin{equation}
+C\approx 6ND .
+\label{eq:adv-17-6nd}
+\end{equation}
+这里忽略了注意力分数本身的计算。按 Kaplan 等的估计，它在前向中每个词元约贡献\[2\,n_{\text{layer}}\,n_{\text{ctx}}\,d_{\text{model}}\ \text{次 FLOPs，而}\ N\approx12\,n_{\text{layer}}d_{\text{model}}^2,\]二者之比约为 $n_{\text{ctx}}/(12\,d_{\text{model}})$：只要上下文长度不比 $12d_{\text{model}}$ 大很多，就可以忽略。例如 700 亿参数、1.4 万亿词元：$6\times7\times10^{10}\times1.4\times10^{12}\approx5.9\times10^{23}$ FLOPs。
+
+\paragraph{计算最优分配（拉格朗日乘子法）。} 在约束 $6ND=C$ 下最小化式~\eqref{eq:adv-17-chin}。拉格朗日函数 $\mathcal L=E+AN^{-\alpha}+BD^{-\beta}+\lambda(6ND-C)$，令偏导为零：
+\[
+\frac{\partial\mathcal L}{\partial N}=-\alpha AN^{-\alpha-1}+6\lambda D=0,\qquad
+\frac{\partial\mathcal L}{\partial D}=-\beta BD^{-\beta-1}+6\lambda N=0 .
+\]
+第一式乘 $N$、第二式乘 $D$，两式右边都等于 $6\lambda ND$，所以
+\begin{equation}
+\alpha\,\frac{A}{N^{\alpha}}=\beta\,\frac{B}{D^{\beta}} .
+\label{eq:adv-17-balance}
+\end{equation}
+含义很直观：在最优点，“再加一点参数”和“再加一点数据”带来的边际收益相等（$\alpha\cdot$ 参数项 $=\beta\cdot$ 数据项）。把 $D=C/(6N)$ 代入：
+\[
+\alpha AN^{-\alpha}=\beta B\Big(\frac{C}{6}\Big)^{-\beta}N^{\beta}
+\ \Longrightarrow\
+N^{\alpha+\beta}=\frac{\alpha A}{\beta B}\Big(\frac{C}{6}\Big)^{\beta},
+\]
+得到
+\begin{equation}
+N^\star=G\Big(\frac C6\Big)^{\frac{\beta}{\alpha+\beta}},\qquad
+D^\star=G^{-1}\Big(\frac C6\Big)^{\frac{\alpha}{\alpha+\beta}},\qquad
+G=\Big(\frac{\alpha A}{\beta B}\Big)^{\frac1{\alpha+\beta}} .
+\label{eq:adv-17-opt}
+\end{equation}
+这是唯一的极小值：消去 $D$ 后的一元函数 $f(N)=AN^{-\alpha}+B(C/6)^{-\beta}N^{\beta}$ 满足 $f''(N)=\alpha(\alpha+1)AN^{-\alpha-2}+\beta(\beta-1)B(C/6)^{-\beta}N^{\beta-2}$；在驻点处利用式~\eqref{eq:adv-17-balance} 可化为 $f''=\alpha AN^{-\alpha-2}(\alpha+\beta)>0$。
+
+\begin{keyidea}[title={从公式读出“同比例增长”}]
+由式~\eqref{eq:adv-17-opt}，$N^\star\propto C^{\beta/(\alpha+\beta)}$，$D^\star\propto C^{\alpha/(\alpha+\beta)}$，两个指数之和为 1。若 $\alpha\approx\beta$，二者都约为 $C^{0.5}$：计算量翻 4 倍，参数和数据各翻 2 倍。最优的“每参数词元数”
+\[
+\frac{D^\star}{N^\star}=G^{-2}\Big(\frac C6\Big)^{\frac{\alpha-\beta}{\alpha+\beta}}
+\]
+只有在 $\alpha=\beta$ 时才与预算无关。Chinchilla 论文用几种不同的估计方法得到的两个指数都接近 0.5，“约 20 词元/参数”的经验法则就是在这个意义上说的；若 $\alpha>\beta$，最优比例会随预算缓慢增大（见下面的代码）。Kaplan 等（2020）则建议参数增长得比数据快得多；Chinchilla 论文认为一个重要原因是 Kaplan 的实验没有让学习率衰减计划与训练长度相匹配，导致短训练的模型被低估。
+\end{keyidea}
+
+\paragraph{考虑推理成本：为什么人们“过度训练”小模型。} 若模型上线后还要生成 $D_{\text{inf}}$ 个词元，每个词元推理约 $2N$ FLOPs，总成本为 $6ND+2ND_{\text{inf}}$。对固定的总成本，$N$ 的“价格”变成了 $6D+2D_{\text{inf}}$，比只算训练时更贵，于是最优解向更小的 $N$、更大的 $D$ 移动（练习~5 给出数值）。这解释了为什么 70 亿参数的模型常常用几万亿词元训练，远超 20 词元/参数。
+
+\paragraph{best-of-$N$ 的覆盖率。} 设模型对某题单次采样答对的概率为 $p$，各次采样独立。$N$ 次中至少一次答对的概率（覆盖率，coverage）为
+\begin{equation}
+\mathrm{cov}(N)=1-(1-p)^{N}.
+\label{eq:adv-17-cov}
+\end{equation}
+要达到目标覆盖率 $c$，需要 $N\ge\ln(1-c)/\ln(1-p)$；$p$ 小时 $\ln(1-p)\approx-p$，于是 $N\approx-\ln(1-c)/p$：所需样本数与单次成功率成反比。例如 $p=0.05$、$c=0.9$：$N\ge\ln0.1/\ln0.95\approx44.9$，即 45 次。
+
+两点重要的提醒。第一，覆盖率是\textbf{上界}：它假设有一个完美的验证器能从 $N$ 个答案中挑出对的那个。若只能多数投票，而某个错误答案出现的概率比正确答案高，投票会随 $N$ 增大\textbf{收敛到错误答案}。第二，用 $n$ 个样本（其中 $c$ 个正确）估计 pass@$k$ 时，常用的无偏估计（Chen 等，2021，Codex 论文）是
+\begin{equation}
+\widehat{\text{pass@}k}=1-\binom{n-c}{k}\Big/\binom{n}{k},
+\label{eq:adv-17-passk}
+\end{equation}
+即“从 $n$ 个中随机选 $k$ 个、一个正确的都没有”的概率的补。直接把 $\hat p=c/n$ 代入 $1-(1-\hat p)^k$ 是有偏的，因为这个函数对 $\hat p$ 是非线性的。
+
+\subsection{复杂度分析}
+
+记参数量 $N$、训练词元数 $D$、层数 $n_{\text{layer}}$、模型宽度 $d_{\text{model}}$、上下文长度 $n_{\text{ctx}}$、每题采样数 $k$、平均回答长度 $T$。
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{0.33\linewidth}X}
+\toprule
+项目 & 量级 & 说明 \\
+\midrule
+训练计算 & $\approx6ND$ FLOPs & 式~\eqref{eq:adv-17-6nd} \\
+推理计算 & $\approx2N$ FLOPs/词元 & 加注意力项 $\approx2n_{\text{layer}}n_{\text{ctx}}d_{\text{model}}$ \\
+训练显存（不含激活） & $\approx16N$ 字节 & 混合精度 + Adam：半精度权重与梯度各 2 字节，单精度主权重与两个矩各 4 字节 \\
+推理显存 & $\approx2N$ 字节 + KV 缓存 & KV 缓存每序列 $2\,n_{\text{layer}}n_{\text{ctx}}d_{\text{model}}$ 个数（分组查询注意力可缩小） \\
+best-of-$k$ & $\approx2N\cdot kT$ & 样本间可并行；再加验证器成本 \\
+拟合规模定律 & 可忽略 & 几十个点、五个参数；真正的成本是训练那些小模型 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+例如 70 亿参数的模型，仅权重、梯度和优化器状态就约 $16\times7\times10^9\approx112$ GB，超过单张 80 GB 显卡，这就是为什么即使是“小”模型的训练也需要把状态切分到多张卡上（如 ZeRO/FSDP）。
+
+\subsection{PyTorch 实现：拟合幂律并求最优分配}
+
+程序分三部分：(1) 对纯幂律数据在对数空间做最小二乘；(2) 在 $6\times6$ 个“小规模训练”上拟合式~\eqref{eq:adv-17-chin}，合成数据的真值取 Chinchilla 论文第三种方法报告的拟合常数（$E=1.69$，$A=406.4$，$B=410.7$，$\alpha=0.34$，$\beta=0.28$），并加 0.5\% 的乘性噪声；(3) 用式~\eqref{eq:adv-17-opt} 求三个预算下的最优 $N^\star$、$D^\star$，并用网格搜索验证闭式解。
+
+\begin{lstlisting}
+# Fit scaling laws to synthetic data and compute a Chinchilla-style optimum.
+import math, torch
+torch.manual_seed(0)
+torch.set_num_threads(1)
+torch.set_default_dtype(torch.float64)              # the fit is ill-conditioned: use fp64
+
+# ---- Part 1: a pure power law L = (Nc / N)^alpha is a straight line in log-log space.
+N = torch.logspace(7, 10, 12)                       # 1e7 .. 1e10 parameters
+alpha_true, Nc = 0.076, 8.8e13
+L = (Nc / N) ** alpha_true * torch.exp(0.01 * torch.randn(12))   # 1% multiplicative noise
+X = torch.stack([torch.ones(12), N.log()], 1)       # log L = alpha*log Nc - alpha*log N
+w = torch.linalg.lstsq(X, L.log()[:, None]).solution.squeeze()
+print("part 1: fitted alpha = %.4f (true %.3f)" % (-w[1], alpha_true))
+
+# ---- Part 2: fit L(N, D) = E + A/N^a + B/D^b on a grid of small runs.
+TRUE = dict(E=1.69, A=406.4, B=410.7, a=0.34, b=0.28)   # synthetic ground truth
+def law(N, D, E, A, B, a, b):
+    return E + A / N ** a + B / D ** b
+Ns = torch.logspace(7, 9, 6)                        # 10M .. 1B params
+Ds = torch.logspace(9, 11, 6)                       # 1B .. 100B tokens
+NN, DD = torch.meshgrid(Ns, Ds, indexing="ij")
+NN, DD = NN.flatten(), DD.flatten()
+obs = law(NN, DD, **TRUE) * torch.exp(0.005 * torch.randn(NN.numel()))
+
+# parameters in log form so they stay positive; several starts, keep the best.
+def fit(init):
+    p = torch.tensor(init, requires_grad=True)
+    opt = torch.optim.LBFGS([p], lr=1, max_iter=1000, tolerance_grad=1e-12,
+                            tolerance_change=1e-15, line_search_fn="strong_wolfe")
+    def closure():
+        opt.zero_grad()
+        loss = torch.nn.functional.huber_loss(law(NN, DD, *p.exp()).log(), obs.log(), delta=1e-3)
+        loss.backward()
+        return loss
+    opt.step(closure)
+    return closure().item(), p.detach()
+starts = [[e, la, lb, math.log(x), math.log(y)] for e in (0.0, 0.5) for la in (3.0, 6.0)
+          for lb in (3.0, 6.0) for x in (0.2, 0.5) for y in (0.2, 0.5)]
+best_loss, p = min((fit(s0) for s0 in starts), key=lambda t: t[0])
+E, A, B, a, b = [v.item() for v in p.exp()]
+print("part 2: fit E=%.3f A=%.1f B=%.1f a=%.3f b=%.3f" % (E, A, B, a, b))
+
+# ---- Part 3: compute-optimal N, D for a budget C, with C = 6 N D.
+def optimum(C, E, A, B, a, b):                      # closed form from Lagrange multipliers
+    G = (a * A / (b * B)) ** (1 / (a + b))
+    N_opt = G * (C / 6) ** (b / (a + b))
+    return N_opt, C / (6 * N_opt)
+for C in [1e21, 1e23, 1e25]:
+    n_tr, d_tr = optimum(C, **TRUE)
+    n_cf, d_cf = optimum(C, E, A, B, a, b)
+    grid = torch.logspace(7, 13, 20001, dtype=torch.float64)   # brute-force check
+    Lg = law(grid, C / (6 * grid), E, A, B, a, b)
+    n_bf = grid[Lg.argmin()].item()
+    print("C=%.0e: N*=%.2e D*=%.2e D/N=%.1f | grid N*=%.2e | true N*=%.2e D/N=%.1f"
+          % (C, n_cf, d_cf, d_cf / n_cf, n_bf, n_tr, d_tr / n_tr))
+\end{lstlisting}
+
+在 CPU 上运行约 15 秒（32 组初始值的 L-BFGS），实际输出如下：
+\begin{lstlisting}[numbers=none]
+part 1: fitted alpha = 0.0762 (true 0.076)
+part 2: fit E=1.709 A=482.3 B=385.3 a=0.352 b=0.277
+C=1e+21: N*=1.67e+09 D*=1.00e+11 D/N=60.1 | grid N*=1.67e+09 | true N*=1.82e+09 D/N=50.1
+C=1e+23: N*=1.26e+10 D*=1.32e+12 D/N=104.2 | grid N*=1.26e+10 | true N*=1.46e+10 D/N=78.2
+C=1e+25: N*=9.60e+10 D*=1.74e+13 D/N=180.9 | grid N*=9.60e+10 | true N*=1.17e+11 D/N=122.1
+\end{lstlisting}
+
+怎么读：
+\begin{itemize}
+  \item 第一部分：纯幂律在对数空间是直线，12 个点、1\% 噪声就能把指数估到 0.0762（真值 0.076）。
+  \item 第二部分：拟合参数（$A=482$ 而真值 406，$B=385$ 而真值 411）偏离不小，但拟合残差其实\textbf{比真值还小}：我们另外检查过，在这 36 个带噪声的点上，拟合参数的 Huber 损失（约 $3.8\times10^{-6}$）低于真参数（约 $4.2\times10^{-6}$），即模型过拟合了噪声；而去掉噪声后，同一程序能把五个参数逐位恢复。这说明问题出在\textbf{可辨识性}，不是优化器。
+  \item 第三部分：闭式解与网格搜索完全一致，验证了式~\eqref{eq:adv-17-opt}。但外推到 $10^{25}$ FLOPs（比拟合用的最大实验大约 4 个数量级）时，最优的每参数词元数从真实的 122 变成了 181。只有 0.5\% 的观测噪声，就足以让外推的“配方”差出 50\%。由于这里 $\alpha>\beta$，最优比例随预算增长，而不是固定的 20。
+\end{itemize}
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Kaplan, McCandlish, Henighan, Brown, Chess, Child, Gray, Radford, Wu, Amodei (2020). Scaling Laws for Neural Language Models}]
+\textbf{问题}：语言模型的性能如何随模型大小、数据量、计算量变化？能否预测？\par
+\textbf{核心思想}：在跨越多个数量级的实验中，测试损失分别对 $N$、$D$、$C$ 呈幂律（入门部分的三个公式），并且只要不被另一个因素卡住，这些趋势非常平滑。\par
+\textbf{怎么做}：训练大量不同大小、形状的 Transformer；参数量统计时不计嵌入层；拟合单变量幂律和联合的 $L(N,D)$ 形式，并研究过拟合、样本效率、批大小。\par
+\textbf{结果}：论文报告模型形状（深度与宽度之比）在很大范围内影响很小；大模型样本效率更高；在固定计算下，应该训练很大的模型、并在收敛之前就停止。\par
+\textbf{局限与批评}：Chinchilla 论文指出其计算最优分配偏向“大模型少数据”，部分原因是学习率计划没有随训练长度调整。后续工作也讨论了是否计入嵌入参数、实验规模较小等因素对结论的影响。\par
+\textbf{阅读重点}：前几页的总结图（损失对 $C$、$D$、$N$ 的三条直线）；“计算高效训练”那一节的推导，和本节的拉格朗日推导对照着读。\par
+链接：\href{https://arxiv.org/abs/2001.08361}{arXiv:2001.08361}
+\end{paperbox}
+
+\begin{paperbox}[title={Hoffmann, Borgeaud, Mensch, et al. (2022). Training Compute-Optimal Large Language Models (Chinchilla)}]
+\textbf{问题}：给定计算预算，模型大小和训练词元数应该如何分配？\par
+\textbf{核心思想}：用三种互相独立的方法估计最优分配：(1) 固定模型大小、改变训练长度，取每个计算量下的最低损失包络；(2) 固定计算量的“等计算量曲线”（IsoFLOP），找每条曲线的最低点；(3) 直接拟合式~\eqref{eq:adv-17-chin}。三者都得出参数和数据应大致同比例增长。\par
+\textbf{怎么做}：训练四百多个模型（入门部分给出了范围），每次训练都把余弦学习率计划调到与训练长度匹配。\par
+\textbf{结果}：用与 Gopher 相同的计算量训练 700 亿参数、约 1.4 万亿词元的 Chinchilla，论文报告它在大量下游任务上超过了 2800 亿参数的 Gopher，而且推理更便宜。\par
+\textbf{局限与批评}：Besiroglu 等（2024）尝试从论文图表中重建数据并复现第三种方法，报告其拟合参数和过窄的置信区间难以复现，而重新拟合的结果与前两种方法更一致。这和我们代码中看到的“病态拟合”一致。此外，“计算最优”只算训练成本，不考虑推理成本。\par
+\textbf{阅读重点}：IsoFLOP 图（每条曲线都是一个 U 形）；三种方法得到的指数表；附录中关于学习率计划的讨论。\par
+链接：\href{https://arxiv.org/abs/2203.15556}{arXiv:2203.15556}
+\end{paperbox}
+
+\begin{paperbox}[title={Snell, Lee, Xu, Kumar (2024). Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters}]
+\textbf{问题}：如果推理时允许模型用更多计算，应该怎样用？这能否替代更大的模型？\par
+\textbf{核心思想}：把测试时计算分成两类：(1) 修改\textbf{提议分布}，让模型顺序地修订自己的答案；(2) 用\textbf{验证器}搜索，例如用过程奖励模型（PRM）做 best-of-$N$、束搜索或前瞻搜索。最优策略取决于题目难度，所以应按难度“计算最优”地分配。\par
+\textbf{怎么做}：在 MATH 上按题目难度分桶（论文既用了基于真实答案的“oracle”难度，也用了只靠模型自身预测的难度），按难度选择“修订”或“搜索”以及预算。\par
+\textbf{结果}：论文报告计算最优策略比 best-of-$N$ 基线的效率高 4 倍以上；在 FLOPs 相同的比较中，对小模型已有一定成功率的题目，加测试时计算的小模型可以胜过约 14 倍大的模型；但对最难的题，增加预训练规模仍更有效。\par
+\textbf{局限}：结论来自数学这一可验证领域和特定模型族；“难度”需要额外估计；搜索的收益受验证器质量限制（验证器可能被“钻空子”）。\par
+\textbf{阅读重点}：按难度分桶的结果图；顺序修订与并行采样的比例如何随难度变化；FLOPs 匹配比较的设定。\par
+链接：\href{https://arxiv.org/abs/2408.03314}{arXiv:2408.03314}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（估算训练时间）一个 70 亿参数的模型用 2 万亿词元训练。(a) 需要多少 FLOPs？(b) 若每张卡峰值 $10^{15}$ FLOP/s、实际利用率 40\%，用 1000 张卡需要多久？
+\end{exercise}
+\begin{solution}
+(a) $C=6\times7\times10^9\times2\times10^{12}=8.4\times10^{22}$。\\
+(b) 有效吞吐 $1000\times0.4\times10^{15}=4\times10^{17}$ FLOP/s，时间 $8.4\times10^{22}/(4\times10^{17})=2.1\times10^5$ 秒 $\approx58.3$ 小时 $\approx2.4$ 天。
+\end{solution}
+
+\begin{exercise}
+（两点拟合与不可约项）某模型族在 $N=10^8$ 时损失 3.0，在 $N=10^9$ 时损失 2.5。(a) 假设纯幂律 $L=aN^{-\alpha}$，求 $\alpha$ 并预测 $N=10^{10}$ 的损失。(b) 改为假设 $L=1.7+aN^{-\alpha}$，重做。(c) 两个预测差多少？这说明了什么？
+\end{exercise}
+\begin{solution}
+(a) $\alpha=\log_{10}(3.0/2.5)=\log_{10}1.2\approx0.0792$；每 10 倍参数损失除以 1.2，预测 $2.5/1.2\approx2.083$。\\
+(b) 可约部分为 1.3 和 0.8，$\alpha=\log_{10}(1.3/0.8)=\log_{10}1.625\approx0.211$；预测可约部分 $0.8/1.625\approx0.492$，损失 $\approx2.192$。\\
+(c) 相差约 0.11。只拟合两个点时，两种模型都完美通过数据，但外推结论不同：是否存在不可约项、它有多大，必须靠更大范围的数据来确定。这也是第三种方法中 $E$ 难以估准的原因。
+\end{solution}
+
+\begin{exercise}
+（$\alpha=\beta$ 的特例）在式~\eqref{eq:adv-17-chin} 中令 $\alpha=\beta$。(a) 证明最优比例 $D^\star/N^\star=(B/A)^{1/\alpha}$，与预算无关。(b) 若 $\alpha=\beta=0.3$，要让最优比例为 20，$B/A$ 应为多少？
+\end{exercise}
+\begin{solution}
+(a) $G=(A/B)^{1/(2\alpha)}$，由式~\eqref{eq:adv-17-opt}，$D^\star/N^\star=G^{-2}(C/6)^{0}=(B/A)^{1/\alpha}$。也可直接由式~\eqref{eq:adv-17-balance}：$A/N^\alpha=B/D^\alpha$，即 $(D/N)^\alpha=B/A$。\\
+(b) $B/A=20^{0.3}=e^{0.3\ln20}=e^{0.899}\approx2.46$。
+\end{solution}
+
+\begin{exercise}
+（覆盖率与 pass@$k$）(a) 单次成功率 $p=0.05$，要让 best-of-$N$ 的覆盖率达到 90\%，至少需要多少个样本？(b) 对某题采了 $n=10$ 个样本，其中 $c=2$ 个正确，用式~\eqref{eq:adv-17-passk} 估计 pass@3，并与代入法 $1-(1-c/n)^3$ 比较。
+\end{exercise}
+\begin{solution}
+(a) $N\ge\ln0.1/\ln0.95=2.3026/0.05129\approx44.9$，所以 45 个。近似公式 $2.3026/0.05\approx46$ 给出相近的数字。\\
+(b) $1-\binom83/\binom{10}3=1-56/120\approx0.533$；代入法 $1-0.8^3=0.488$。两者不同：代入法把 $\hat p$ 的误差经过非线性函数放大成系统性偏差，无偏估计则精确计算“随机抽 3 个都不对”的概率。
+\end{solution}
+
+\begin{exercise}
+（编程：考虑推理需求的最优分配）把代码第三部分的约束改为 $6ND+2ND_{\text{inf}}=C$，用真值参数和 $C=10^{23}$，通过网格搜索比较 $D_{\text{inf}}\in\{0,10^{12},10^{13}\}$ 时的最优 $N$、$D$、$D/N$。写出关键代码并解释趋势。
+\end{exercise}
+\begin{solution}
+关键代码：
+\begin{lstlisting}
+for D_inf in [0.0, 1e12, 1e13]:
+    grid = torch.logspace(8, 12, 200001)
+    D = (C - 2 * grid * D_inf) / (6 * grid)      # tokens left for training
+    Lg = torch.where(D > 0, law(grid, D.clamp(min=1.0), **TRUE), torch.tensor(float("inf")))
+    i = Lg.argmin()
+    print(D_inf, grid[i].item(), D[i].item(), (D[i] / grid[i]).item())
+\end{lstlisting}
+我们实际运行得到（取三位有效数字）：$D_{\text{inf}}=0$ 时 $N\approx1.46\times10^{10}$，$D/N\approx78$；$D_{\text{inf}}=10^{12}$ 时 $N\approx9.5\times10^9$，$D/N\approx151$；$D_{\text{inf}}=10^{13}$ 时 $N\approx2.8\times10^9$，$D/N\approx973$。推理需求越大，参数越“贵”，最优模型越小、训练词元越多，训练损失则略有上升（这是为降低总成本付出的代价）。
+\end{solution}
+
+\begin{exercise}
+（开放题：涌现是不是“幻觉”？）假设每个词元的正确率 $p$ 随规模平滑上升，而评测要求一个 10 词元的答案\textbf{完全正确}。分别计算 $p=0.5,0.8,0.9,0.95$ 时的完全匹配率，并讨论这与“涌现能力”的关系。
+\end{exercise}
+\begin{solution}
+完全匹配率约为 $p^{10}$：$0.5^{10}\approx0.001$，$0.8^{10}\approx0.107$，$0.9^{10}\approx0.349$，$0.95^{10}\approx0.599$。在 $p$ 从 0.5 升到 0.8 的很长一段里，完全匹配率几乎为零，然后“突然”起飞，看起来像能力的涌现。Schaeffer 等（2023）据此提出，部分涌现现象来自评测指标的非线性或不连续，换成连续指标（如词元级对数似然）后曲线变得平滑。但这并不意味着所有涌现都是假象：对使用者来说，“完全答对”才有用，阈值行为本身就是真实的体验；而且有些任务的连续指标也表现出急剧变化。好的研究应同时报告连续和离散的指标。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Stanford CS336（Language Modeling from Scratch）中关于规模定律与数据的讲座：\href{https://stanford-cs336.github.io/spring2025/}{stanford-cs336.github.io/spring2025}
+  \item Jurafsky \& Martin,《Speech and Language Processing》第 3 版草稿中关于大语言模型的章节（含规模定律）：\href{https://web.stanford.edu/~jurafsky/slp3/}{web.stanford.edu/\textasciitilde jurafsky/slp3}
+\end{itemize}

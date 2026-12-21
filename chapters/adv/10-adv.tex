@@ -1,0 +1,280 @@
+\advsection{Transformer 的数学、代价与实现}
+\label{sec:adv-10}
+
+本节假设读者已经掌握线性代数（矩阵乘法、转置）、多元微积分（偏导数、雅可比矩阵）和基础概率（期望、方差、独立性）；如果对注意力的直观含义还不熟，请先回到本章前面的入门部分。
+
+\subsection{完整推导}
+
+\paragraph{1. 为什么要除以 $\sqrt{d_k}$：方差论证。}
+设查询 $\bm q\in\R^{d_k}$ 和键 $\bm k\in\R^{d_k}$ 的各个分量相互独立，均值为 0、方差为 1（这正是好的初始化和层归一化之后大致成立的情形）。点积 $s=\bm q\cdot\bm k=\sum_{i=1}^{d_k}q_ik_i$。
+
+第一步，均值：由独立性，$\mathbb E[q_ik_i]=\mathbb E[q_i]\,\mathbb E[k_i]=0$，所以 $\mathbb E[s]=0$。
+
+第二步，每一项的方差：$\operatorname{Var}(q_ik_i)=\mathbb E[q_i^2k_i^2]-(\mathbb E[q_ik_i])^2=\mathbb E[q_i^2]\,\mathbb E[k_i^2]-0=1\cdot1=1$。
+
+第三步，不同的 $i$ 之间各项相互独立，方差可以相加：
+\begin{equation}
+\operatorname{Var}(s)=\sum_{i=1}^{d_k}\operatorname{Var}(q_ik_i)=d_k,
+\qquad
+\operatorname{Var}\!\left(\frac{s}{\sqrt{d_k}}\right)=\frac{d_k}{d_k}=1 .
+\label{eq:adv-10-var}
+\end{equation}
+所以缩放之后，无论 $d_k$ 是 64 还是 128，分数的典型大小都在 1 左右。
+
+为什么分数太大有害？看 softmax 的雅可比矩阵。设 $\bm\alpha=\softmax(\bm e)$，则
+\begin{equation}
+\frac{\partial\alpha_i}{\partial e_j}=\alpha_i(\delta_{ij}-\alpha_j),
+\label{eq:adv-10-softmax-jac}
+\end{equation}
+其中 $\delta_{ij}$ 在 $i=j$ 时为 1，否则为 0。推导：$\alpha_i=e^{e_i}/Z$，$Z=\sum_k e^{e_k}$；对 $e_j$ 求导得 $\delta_{ij}e^{e_i}/Z-e^{e_i}e^{e_j}/Z^2=\alpha_i\delta_{ij}-\alpha_i\alpha_j$。如果分数的标准差是 $\sqrt{d_k}\approx 11$（$d_k=128$），最大的那个分数往往比其余的大出好几个单位，$\bm\alpha$ 接近独热向量：某个 $\alpha_m\approx1$，其余 $\approx0$。代入 \eqref{eq:adv-10-softmax-jac}：对 $i\ne m$，$\alpha_i\approx0$ 使整行为零；对 $i=m$，$\alpha_m(1-\alpha_m)\approx0$。于是整个雅可比矩阵接近零，梯度几乎传不回 $W_Q,W_K$，这就是“softmax 饱和”。
+
+\paragraph{2. 一个 Transformer 块的参数量。}
+记模型宽度为 $d$，前馈层中间宽度 $d_{\text{ff}}=4d$（原始论文和 GPT 系列的常用设置），带偏置。
+\begin{itemize}
+  \item 注意力：$W_Q,W_K,W_V,W_O$ 各是 $d\times d$，再加 4 个长度为 $d$ 的偏置：$4d^2+4d$。注意：头数 $h$ 不影响参数量，因为 $h$ 个头各用 $d\times(d/h)$ 的矩阵，拼起来仍是 $d\times d$。
+  \item 前馈网络：$W_1\in\R^{d\times4d}$ 加偏置 $4d$，$W_2\in\R^{4d\times d}$ 加偏置 $d$：$8d^2+5d$。
+  \item 两个层归一化，各有缩放和平移参数：$4d$。
+\end{itemize}
+合计
+\begin{equation}
+P_{\text{block}}=12d^2+13d\approx 12d^2 .
+\label{eq:adv-10-params}
+\end{equation}
+整个仅解码器模型（$L$ 层、词表 $V$、最大长度 $n_{\max}$、输入输出词向量共享）的参数量约为 $12Ld^2+Vd+n_{\max}d$。以 GPT-2 small 为例（$L=12,d=768,V=50257,n_{\max}=1024$）：每块 $7{,}087{,}872$，12 块共 $85{,}054{,}464$；词向量 $38{,}597{,}376$；位置向量 $786{,}432$；最后的层归一化 $1536$。总计 $124{,}439{,}808$，也就是常说的“1.24 亿参数”。
+
+\paragraph{3. 一个块的计算量（FLOPs）。}
+约定一次乘加算 2 个浮点运算（FLOPs）。长度为 $n$ 的序列前向通过一个块：
+\begin{itemize}
+  \item 所有线性层：每个词元和 $\approx12d^2$ 个权重各做一次乘加，共 $2\cdot12d^2\cdot n=24nd^2$。
+  \item 注意力分数 $QK^\top$：$n\times n$ 个点积，每个长度 $d$（所有头加起来），共 $2n^2d$；加权求和 $AV$ 同样 $2n^2d$。合计 $4n^2d$。
+\end{itemize}
+\begin{equation}
+\text{FLOPs}_{\text{block}}\approx 24nd^2+4n^2d,
+\qquad
+\frac{\text{注意力部分}}{\text{线性部分}}=\frac{4n^2d}{24nd^2}=\frac{n}{6d}.
+\label{eq:adv-10-flops}
+\end{equation}
+结论：当 $n<6d$ 时，主要开销在线性层（和参数量成正比）；只有当序列长度超过约 $6d$（$d=4096$ 时约 2.5 万词元），平方项才占主导。这解释了为什么“注意力是平方复杂度”在短文本上并不是瓶颈，在长上下文时才是。
+
+\paragraph{4. 因果掩码为什么是精确的。}
+令掩码矩阵 $M_{ts}=0$（$s\le t$）、$M_{ts}=-\infty$（$s>t$），分数改为 $\tilde e_{ts}=\bm q_t\cdot\bm k_s/\sqrt{d_k}+M_{ts}$。因为 $e^{-\infty}=0$，
+\begin{equation}
+\alpha_{ts}=\frac{\exp(\tilde e_{ts})}{\sum_{s'\le t}\exp(\tilde e_{ts'})}\ \ (s\le t),\qquad \alpha_{ts}=0\ \ (s>t).
+\label{eq:adv-10-mask}
+\end{equation}
+所以第 $t$ 个输出只依赖 $\bm x_1,\dots,\bm x_t$。由于前馈网络、层归一化和残差都是逐位置运算，这个性质逐层保持：整个模型的第 $t$ 个输出与未来输入无关。正因为如此，训练时可以把整句一次性送进去，一次前向就同时得到 $n$ 个“预测下一个词”的训练信号（教师强制），而不必像 RNN 那样逐步展开。注意实现时用一个很大的负数或 $-\infty$ 都可以，但如果某一行被\textbf{全部}遮住（例如整行都是填充），$-\infty$ 会让 softmax 得到 $0/0=\text{NaN}$，需要特殊处理。
+
+\paragraph{5. 残差流与 pre-norm。}
+在 pre-norm 结构中，$\bm x_{\ell+1}=\bm x_\ell+F_\ell(\text{LN}(\bm x_\ell))$，展开得 $\bm x_L=\bm x_0+\sum_{\ell<L}F_\ell(\cdot)$。由链式法则，
+$\partial\bm x_L/\partial\bm x_0=I+\sum(\text{各子层的雅可比项})$，其中恒等矩阵 $I$ 保证了梯度总有一条不经过任何非线性的直通路径。post-norm 把层归一化放在残差相加之后，这条路径上每层都要穿过一次层归一化，深层时更依赖学习率预热才能稳定训练。
+
+\subsection{复杂度分析}
+
+符号：$n$ 为序列长度，$d$ 为模型宽度，$h$ 为头数，$L$ 为层数，$V$ 为词表大小。
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+运算 & 时间 & 额外内存\\
+\midrule
+一层自注意力（训练，整句） & $O(n^2d+nd^2)$ & $O(hn^2)$（若存下注意力矩阵）\\
+一层 RNN（整句） & $O(nd^2)$，但必须串行 $n$ 步 & $O(nd)$\\
+一层前馈网络 & $O(nd^2)$ & $O(nd)$\\
+生成一个新词元（有 KV 缓存） & 每层 $O(nd+d^2)$ & 缓存 $2Lnd$ 个数\\
+生成 $n$ 个词元总计 & $O(L(n^2d+nd^2))$ & 同上\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+两点值得强调。第一，自注意力的\textbf{串行步数}是 $O(1)$（所有位置并行），RNN 是 $O(n)$；任意两个位置之间的路径长度，自注意力是 1，RNN 是 $O(n)$。第二，内存中的 $O(hn^2)$ 来自把注意力矩阵存下来供反向传播使用；FlashAttention 一类方法通过分块计算并在反向时重算，避免存储整块矩阵，时间复杂度不变，但内存降到 $O(nd)$。
+
+\paragraph{KV 缓存。} 生成时，过去词元的键和值不会改变，可以缓存起来。每生成一个新词元只需计算它自己的 $\bm q,\bm k,\bm v$，再与缓存中的 $t$ 个键做点积。缓存大小为每层每个词元 $2d$ 个数（键和值各 $d$），总计 $2Lnd$。
+
+\paragraph{BPE 的复杂度。} 设语料中不同词形的总字符数为 $N$，要学 $M$ 次合并。朴素做法每次合并后重新扫描全部词形统计相邻对，时间 $O(MN)$。实用的实现维护“相邻对 $\to$ 出现次数”的表和“相邻对 $\to$ 含有它的词形”的索引：每次合并只更新包含该对的词形，再用堆取出最高频的对，总代价大约与实际被修改的位置数成正比，外加堆操作的对数因子。把学到的 BPE 应用到一个长度为 $\ell$ 的新词时，反复找出“合并顺序最靠前”的相邻对并合并，朴素实现为 $O(\ell^2)$（每轮 $O(\ell)$，最多 $\ell-1$ 轮）。
+
+\subsection{PyTorch 实现：最小的解码器块}
+
+下面的代码实现了一个完整的解码器块：多头因果自注意力、前馈网络、pre-norm 残差。主程序做三件事：检查形状；把参数量与公式 \eqref{eq:adv-10-params} 对比；用两种方法检验因果掩码确实阻断了来自未来的信息（改变最后一个词元看前面的输出是否改变；以及计算雅可比矩阵 $\partial\bm y_t/\partial\bm x_s$ 的非零模式）。
+
+\begin{lstlisting}
+import math
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+
+class CausalSelfAttention(nn.Module):
+    def __init__(self, d, h):
+        super().__init__()
+        assert d % h == 0
+        self.h, self.dk = h, d // h
+        self.qkv = nn.Linear(d, 3 * d)    # W_Q, W_K, W_V in one matrix
+        self.out = nn.Linear(d, d)        # W_O
+
+    def forward(self, x):                 # x: (B, n, d)
+        B, n, d = x.shape
+        q, k, v = self.qkv(x).split(d, dim=-1)
+        # (B, n, d) -> (B, h, n, dk)
+        q, k, v = [t.view(B, n, self.h, self.dk).transpose(1, 2) for t in (q, k, v)]
+        scores = q @ k.transpose(-2, -1) / math.sqrt(self.dk)   # (B, h, n, n)
+        mask = torch.triu(torch.ones(n, n, dtype=torch.bool), diagonal=1)
+        scores = scores.masked_fill(mask, float("-inf"))        # hide the future
+        att = F.softmax(scores, dim=-1)
+        y = (att @ v).transpose(1, 2).reshape(B, n, d)          # concat heads
+        return self.out(y)
+
+class DecoderBlock(nn.Module):
+    def __init__(self, d, h, ff_mult=4):
+        super().__init__()
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.attn = CausalSelfAttention(d, h)
+        self.ffn = nn.Sequential(nn.Linear(d, ff_mult * d), nn.GELU(),
+                                 nn.Linear(ff_mult * d, d))
+
+    def forward(self, x):
+        x = x + self.attn(self.ln1(x))    # pre-norm residual 1
+        x = x + self.ffn(self.ln2(x))     # pre-norm residual 2
+        return x
+
+if __name__ == "__main__":
+    B, n, d, h = 2, 6, 32, 4
+    block = DecoderBlock(d, h).eval()
+    x = torch.randn(B, n, d)
+    y = block(x)
+    print("input shape :", tuple(x.shape))
+    print("output shape:", tuple(y.shape))
+    n_params = sum(p.numel() for p in block.parameters())
+    print("parameters  :", n_params, "(formula 12d^2+13d =", 12 * d * d + 13 * d, ")")
+
+    # Causality test 1: change only the last token; outputs at positions < n-1 must not move.
+    x2 = x.clone()
+    x2[:, -1] = torch.randn(B, d)
+    y2 = block(x2)
+    diff_past = (y2[:, :-1] - y[:, :-1]).abs().max().item()
+    diff_last = (y2[:, -1] - y[:, -1]).abs().max().item()
+    print("max change at positions 0..n-2:", f"{diff_past:.2e}")
+    print("max change at position n-1    :", f"{diff_last:.2e}")
+
+    # Causality test 2: Jacobian d y_t / d x_s must be zero for s > t.
+    xg = x[:1].clone().requires_grad_(True)
+    J = torch.zeros(n, n)
+    for t in range(n):
+        g, = torch.autograd.grad(block(xg)[0, t].sum(), xg)
+        J[t] = g[0].abs().sum(-1)
+    print("dependency pattern (1 = output t depends on input s):")
+    print((J > 1e-12).int())
+    assert diff_past < 1e-6 and torch.all(torch.triu(J, 1) == 0)
+    print("causal mask test passed")
+\end{lstlisting}
+
+\paragraph{实际运行结果。} 在 CPU 上约 2 秒完成。输入、输出形状都是 \texttt{(2, 6, 32)}；参数量打印为 12704，与 $12\cdot32^2+13\cdot32=12704$ 完全一致。只改变最后一个词元后，前 5 个位置输出的最大变化是 \texttt{0.00e+00}（精确为零），最后一个位置变化了 \texttt{4.33e+00}。雅可比依赖模式打印出一个下三角全 1 矩阵（对角线及以下为 1，上方全为 0），最后输出 \texttt{causal mask test passed}。若把 \texttt{masked\_fill} 那一行删掉，第一项检验的变化量会变为非零，断言失败，读者可以自己试一试。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Vaswani et al. (2017). Attention Is All You Need}]
+\textbf{问题}：当时最好的翻译模型基于 RNN 或卷积，RNN 必须逐步计算，难以并行，长距离依赖的路径很长。
+
+\textbf{核心想法}：完全去掉循环和卷积，只用（多头）注意力加逐位置前馈网络搭成编码器--解码器，并用正弦位置编码补充顺序信息。
+
+\textbf{怎么做}：编码器和解码器各 6 层；缩放点积注意力；残差连接与层归一化（原文是 post-norm）；解码器自注意力加因果掩码；学习率先线性预热再按步数的负二分之一次方衰减；标签平滑。
+
+\textbf{成果}：论文报告在 WMT 2014 英德、英法翻译上取得当时最好的 BLEU，同时训练成本远低于此前的模型。更重要的是，这个架构成为后来 BERT、GPT 及几乎所有大模型的基础。
+
+\textbf{局限与后续}：注意力的平方代价限制了上下文长度；正弦位置编码后来多被可学习位置向量、相对位置或 RoPE 取代；post-norm 在很深时不稳定，后来的模型普遍改用 pre-norm。
+
+\textbf{阅读重点}：第 3 节的结构图和缩放点积注意力的定义（包括原文对 $\sqrt{d_k}$ 的脚注解释）；表格中不同路径长度和每层复杂度的比较；对多头数量、$d_k$ 大小的消融实验。
+
+链接：\href{https://arxiv.org/abs/1706.03762}{arXiv:1706.03762}
+\end{paperbox}
+
+\begin{paperbox}[title={Sennrich, Haddow \& Birch (2016). Neural Machine Translation of Rare Words with Subword Units}]
+\textbf{问题}：神经机器翻译的词表是固定的，遇到罕见词和新词（人名、复合词）只能输出“未知词”。
+
+\textbf{核心想法}：把一个原本用于数据压缩的算法（字节对编码）改造成分词方法：从字符出发，反复合并最常见的相邻符号对，得到一个大小可控的子词词表。
+
+\textbf{怎么做}：在训练语料的词频表上学习合并规则（本章的入门部分就是这个算法的例子）；测试时按学到的合并顺序切分新词；也尝试了源语言和目标语言共享合并规则。
+
+\textbf{成果}：论文报告子词模型在英德、英俄翻译上比依赖回退词典的基线更好，尤其是罕见词的翻译。BPE 后来成为 GPT 系列等模型的标准分词方式（GPT-2 改用字节级 BPE）。
+
+\textbf{局限与后续}：合并是贪心的、确定性的，同一个词只有一种切分；后来的 Unigram 语言模型分词和 BPE-dropout 引入了切分的随机性。对没有空格的语言，需要 SentencePiece 这样直接处理原始文本的工具。
+
+\textbf{阅读重点}：算法伪代码（不到 20 行 Python）；为什么子词能翻译“透明”的词（名字音译、复合词、同源词）。
+
+链接：\href{https://aclanthology.org/P16-1162/}{ACL Anthology P16-1162}
+\end{paperbox}
+
+\begin{paperbox}[title={Clark, Khandelwal, Levy \& Manning (2019). What Does BERT Look At? An Analysis of BERT's Attention}]
+\textbf{问题}：预训练模型学到了什么语言知识？前人多用“探针”分类器分析向量，这篇直接分析注意力图。
+
+\textbf{核心想法}：统计每个注意力头的行为模式，并检查某些头是否对应特定的句法关系。
+
+\textbf{怎么做}：先看总体模式，发现大量注意力落在 \texttt{[SEP]}、\texttt{[CLS]}、标点或相邻词上；再把每个头的“注意力最大的词”当作该词的预测“中心词”，与依存句法标注对比；最后把多个头组合成一个注意力探针。
+
+\textbf{成果}：论文报告某些单独的头能相当准确地找到特定依存关系（如动词的直接宾语、名词的限定词、介词的宾语），也有头擅长共指；同一层的头行为往往相似。这正是本章入门部分里提到的“模型自己学出句法”的证据。
+
+\textbf{局限与后续}：注意力权重是否等于“解释”有争议（后来的 “Attention is not Explanation” 等讨论）；高注意力不等于该信息被真正使用。后续工作转向基于梯度、因果干预的可解释性方法。
+
+\textbf{阅读重点}：对 \texttt{[SEP]} 的大量注意力为何可能是一种“不操作”（no-op）的解释；按关系类型给出的准确率表。
+
+链接：\href{https://arxiv.org/abs/1906.04341}{arXiv:1906.04341}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+若 $\bm q,\bm k$ 的分量独立、均值 0、方差 $\sigma^2$（不一定是 1），点积 $\bm q\cdot\bm k$ 的方差是多少？要让缩放后的分数方差为 1，应该除以什么？
+\end{exercise}
+\begin{solution}
+每一项 $\operatorname{Var}(q_ik_i)=\mathbb E[q_i^2]\mathbb E[k_i^2]=\sigma^2\cdot\sigma^2=\sigma^4$，共 $d_k$ 项独立相加，$\operatorname{Var}(\bm q\cdot\bm k)=d_k\sigma^4$。要使方差为 1，应除以 $\sigma^2\sqrt{d_k}$。原论文只除以 $\sqrt{d_k}$，隐含假设 $\sigma\approx1$；如果没有层归一化而 $\sigma$ 漂移，缩放就不再准确，这也是 QK-norm（对 $\bm q,\bm k$ 先做归一化）等后续技巧的动机之一。
+\end{solution}
+
+\begin{exercise}
+用公式 \eqref{eq:adv-10-params} 计算 $d=1024$、$L=24$ 的仅解码器模型去掉词向量后的参数量（保留到百万）。
+\end{exercise}
+\begin{solution}
+每块 $12\cdot1024^2+13\cdot1024=12\cdot1{,}048{,}576+13{,}312=12{,}582{,}912+13{,}312=12{,}596{,}224$。乘以 24 层得 $302{,}309{,}376$，约 3.02 亿。（这与 GPT-2 medium、BERT-large 主体的规模相当；它们的总参数量还要加上词向量。）
+\end{solution}
+
+\begin{exercise}
+对 $d=4096$ 的模型，序列长度 $n$ 为多少时注意力部分的 FLOPs 等于线性部分？当 $n=2048$ 时注意力部分占一个块总 FLOPs 的比例是多少？
+\end{exercise}
+\begin{solution}
+由 \eqref{eq:adv-10-flops}，比值为 $n/(6d)$，相等时 $n=6d=24{,}576$。当 $n=2048$ 时比值 $=2048/24576=1/12$，注意力占总量的 $\frac{1/12}{1+1/12}=1/13\approx7.7\%$。
+\end{solution}
+
+\begin{exercise}
+继续本章入门部分的 BPE 例子（语料 \texttt{low}×5、\texttt{lower}×2、\texttt{newest}×6、\texttt{widest}×3，已合并 \texttt{es}、\texttt{est}、\texttt{lo}）。第 4 次合并是什么？用这四条合并规则切分 \texttt{lowest}。
+\end{exercise}
+\begin{solution}
+三次合并后语料为 \texttt{lo w}(5)、\texttt{lo w e r}(2)、\texttt{n e w est}(6)、\texttt{w i d est}(3)。相邻对计数：\texttt{lo w}: $5+2=7$；\texttt{n e}: 6；\texttt{e w}: 6；\texttt{w est}: 6；\texttt{w i}、\texttt{i d}、\texttt{d est}: 3；\texttt{w e}、\texttt{e r}: 2。最多的是 \texttt{lo w}（7 次），合并为 \texttt{low}。切分 \texttt{lowest}：从 \texttt{l o w e s t} 开始，按顺序应用规则：\texttt{es} $\to$ \texttt{l o w es t}；\texttt{est} $\to$ \texttt{l o w est}；\texttt{lo} $\to$ \texttt{lo w est}；\texttt{low} $\to$ \texttt{low est}。结果是两个子词 \texttt{low} 和 \texttt{est}。
+\end{solution}
+
+\begin{exercise}
+（编程）把实现中的因果掩码改成“填充掩码”：给定每个句子的真实长度 \texttt{lengths}，让每个位置只能注意到真实词元，不能注意到填充。写出构造掩码的关键几行。如果同时使用因果掩码，会不会有一整行被遮住？
+\end{exercise}
+\begin{solution}
+关键代码（\texttt{True} 表示被遮住）：
+\begin{lstlisting}
+pos = torch.arange(n)
+pad = pos[None, :] >= lengths[:, None]           # (B, n): key s is padding
+causal = torch.triu(torch.ones(n, n, dtype=torch.bool), 1)
+mask = causal[None, None] | pad[:, None, None, :]  # (B, 1, n, n)
+scores = scores.masked_fill(mask, float("-inf"))
+\end{lstlisting}
+对真实位置 $t$，键 $s=0\le t$ 总是真实词元（只要长度至少为 1），所以该行不会被全部遮住。填充位置 $t$ 自己所在的行仍至少能看到位置 0，因而也不会出现 NaN；但如果使用右侧以外的填充方式（如左填充），位置 0 可能是填充，某些行就会被全部遮住，需要把这些行的输出单独置零或改用有限的大负数。
+\end{solution}
+
+\begin{exercise}
+（开放题）一个 $L=32$、$d=4096$ 的模型（不使用分组查询注意力），以 16 位浮点数存储 KV 缓存。上下文长度为 8192 时，一条序列的缓存占多少内存？这对“长上下文”意味着什么？
+\end{exercise}
+\begin{solution}
+缓存数目 $2Lnd=2\times32\times8192\times4096=2^{31}\approx2.15\times10^9$ 个数，每个 2 字节，共 $2^{32}$ 字节 $=4$ GiB。批量为 8 时就是 32 GiB，往往超过模型权重本身。这说明长上下文推理的瓶颈常常是 KV 缓存的内存和带宽，而不是计算；这正是第 14 章分组查询注意力（GQA，多个查询头共享一组键值）和 MLA（把键值压缩到低维）要解决的问题，也是第 24 章线性注意力、状态空间模型用固定大小状态替代缓存的动机。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Jurafsky \& Martin，《Speech and Language Processing》第 3 版草稿中关于 Transformer 与大语言模型的章节：\url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item Harvard NLP 的 “The Annotated Transformer”，逐行实现原始论文：\url{https://nlp.seas.harvard.edu/annotated-transformer/}
+  \item 斯坦福 CS224N 课程主页：\url{https://web.stanford.edu/class/cs224n/}
+\end{itemize}

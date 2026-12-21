@@ -1,0 +1,273 @@
+\advsection{显著性检验、方差来源与消融设计}
+\label{sec:adv-18}
+
+本节假设你熟悉二项分布、正态近似、期望与方差；直观背景请先读本章前面的入门部分（“统计显著性”和“消融实验”）。入门部分给了 McNemar 公式和“多跑几个随机种子”的建议；这里我们把它们推导清楚，并回答三个更实际的问题：一个差距要多大才可信？要跑多少个种子？消融实验的结果该怎样解读？
+
+\subsection{完整推导}
+
+\paragraph{假设检验的框架。} 设系统 A、B 在同一测试集的 $n$ 个样本上评测。\textbf{零假设} $H_0$：两者的真实表现相同。选一个统计量 $S$（比如准确率之差），$p$ 值是“若 $H_0$ 为真，观察到至少这么极端的 $S$ 的概率”。若 $p<\alpha$（常取 0.05）就拒绝 $H_0$。两类错误：第一类错误（$H_0$ 为真却拒绝）的概率被控制在 $\alpha$；第二类错误（真有差别却没检出）的概率记为 $\beta$，$1-\beta$ 叫\textbf{检验力}（power）。$p$ 值\textbf{不是}“$H_0$ 为真的概率”，也不衡量差距的大小。
+
+NLP 中几乎总是\textbf{配对}设计：两个系统看到的是同一批样本。配对的好处是样本难度这一巨大的变异来源被抵消，只剩下“在同一题上谁对谁错”的差异。
+
+\paragraph{McNemar 检验的推导。} 把每个样本按 (A 是否对, B 是否对) 归入四格：两者都对、都错、$n_{10}$（A 对 B 错）、$n_{01}$（A 错 B 对）。两个“意见一致”的格子对“谁更好”没有任何信息，所以只看不一致的 $m=n_{01}+n_{10}$ 个样本。在 $H_0$ 下，一个不一致的样本是“A 错 B 对”还是“A 对 B 错”的可能性相同，于是在给定 $m$ 的条件下
+\begin{equation}
+n_{01}\sim\mathrm{Binomial}\big(m,\tfrac12\big).
+\label{eq:adv-18-binom}
+\end{equation}
+\textbf{精确检验}的双侧 $p$ 值为
+\begin{equation}
+p=\min\Big(1,\ 2\sum_{i=0}^{\min(n_{01},n_{10})}\binom{m}{i}2^{-m}\Big).
+\label{eq:adv-18-exact}
+\end{equation}
+\textbf{近似检验}：二项分布均值 $m/2$、方差 $m/4$，标准化得
+\[
+z=\frac{n_{01}-m/2}{\sqrt{m/4}}=\frac{2n_{01}-m}{\sqrt m}=\frac{n_{01}-n_{10}}{\sqrt{n_{01}+n_{10}}},
+\]
+$m$ 较大时 $z$ 近似标准正态，所以 $z^2$ 近似服从自由度为 1 的卡方分布 $\chi^2_1$。\textbf{连续性校正}：$n_{01}$ 是整数，用连续的正态分布近似离散的二项分布时，要把边界向中心挪半个单位；由于 $n_{01}-n_{10}=2n_{01}-m$，$n_{01}$ 上的半个单位对应差值上的 1 个单位，于是
+\begin{equation}
+\chi^2=\frac{(|n_{01}-n_{10}|-1)^2}{n_{01}+n_{10}},\qquad p=P(\chi^2_1>\chi^2)=\mathrm{erfc}\big(\sqrt{\chi^2/2}\big).
+\label{eq:adv-18-mcnemar}
+\end{equation}
+最后一步是因为 $\chi^2_1$ 就是标准正态的平方：$P(Z^2>s)=P(|Z|>\sqrt s)=\mathrm{erfc}(\sqrt{s/2})$。入门部分的例子 $n_{01}=30$，$n_{10}=15$ 给出 $\chi^2\approx4.36$，$p\approx0.037$。
+
+\paragraph{配对置换检验，以及它与 McNemar 的关系。} 置换检验（permutation test）的想法是：若 $H_0$ 成立，A 和 B 的标签在每个样本上是\textbf{可交换的}。记 $d_i=\mathbb 1[\text{B 对}]-\mathbb 1[\text{A 对}]\in\{-1,0,1\}$。在 $H_0$ 下，每个 $d_i$ 的符号随机翻转（相当于交换 A、B 的输出）不改变分布，所以把 $\bar d$ 与 $2^n$ 种符号翻转下的 $\bar d$ 比较，就得到精确的 $p$ 值；实际中随机抽 $R$ 种翻转，取
+\begin{equation}
+p=\frac{1+\#\{r:\ |\bar d^{(r)}|\ge|\bar d|\}}{R+1},
+\label{eq:adv-18-perm}
+\end{equation}
+分子分母各加 1 保证这仍是一个合法（不偏乐观）的 $p$ 值。对二值正确性，$d_i=0$ 的样本翻转后不变，只有不一致的 $m$ 个样本参与；它们的翻转后之和是 $2\cdot\mathrm{Bin}(m,\frac12)-m$，正好是式~\eqref{eq:adv-18-binom}。所以\textbf{对准确率而言，配对置换检验就是精确 McNemar 检验}（练习~2）。置换检验的价值在于它适用于任何统计量（F1、BLEU 等），只要把“交换 A、B 的输出”后重算指标即可。
+
+\paragraph{配对自助法（paired bootstrap）。} 自助法把测试集当作总体的样本：有放回地从 $n$ 个样本中抽 $n$ 个，得到一个新测试集，在上面重算差值 $\delta^{*}$；重复 $B$ 次，$\delta^*$ 的分布近似于“换一个同分布的测试集，差值会怎样波动”。2.5\% 和 97.5\% 分位数给出 95\% 置信区间（percentile 法）。注意每次重采样的是\textbf{整个样本}，A、B 在同一批样本上计算，所以仍是配对的。
+
+用它做检验时要小心：$\delta^*$ 的分布以\textbf{观测值} $\delta$ 为中心，而不是以 0 为中心。原则性的做法是把分布平移到零假设下：$p=P(\delta^*-\delta\ge\delta)=P(\delta^*\ge2\delta)$（Berg-Kirkpatrick 等 2012 的做法）。当分布近似对称时，这与常见的简化 $P(\delta^*\le0)$ 几乎相等；两者都是\textbf{单侧} $p$ 值，与双侧检验比较时要乘 2。
+
+对于准确率这样可以按样本分解的指标，还可以直接算标准误：$\mathrm{Var}(d_i)=\frac{n_{01}+n_{10}}{n}-\delta^2$，
+\begin{equation}
+\mathrm{SE}(\hat\delta)=\sqrt{\frac{1}{n}\Big(\frac{n_{01}+n_{10}}{n}-\hat\delta^2\Big)},\qquad \text{95\% CI}\approx\hat\delta\pm1.96\,\mathrm{SE}.
+\label{eq:adv-18-se}
+\end{equation}
+可见决定精度的是不一致样本的比例：两个系统越“同进退”，越容易检出小差距。
+
+\paragraph{随机种子带来的方差与检验力。} 上面的检验只考虑了\textbf{测试集抽样}带来的不确定性，而神经网络还有\textbf{训练随机性}：初始化、数据顺序、dropout 都由种子决定。设同一配置不同种子的分数标准差为 $\sigma$，每个系统跑 $k$ 个种子，均值之差的标准误为 $\sigma\sqrt{2/k}$。要在显著性水平 $\alpha$ 下、以检验力 $1-\beta$ 检出真实差距 $\delta$，需要 $\delta/(\sigma\sqrt{2/k})\ge z_{1-\alpha/2}+z_{1-\beta}$，即
+\begin{equation}
+k\ \ge\ \frac{2\sigma^2\,(z_{1-\alpha/2}+z_{1-\beta})^2}{\delta^2}.
+\label{eq:adv-18-power}
+\end{equation}
+取 $\alpha=0.05$、检验力 0.8：$z$ 值为 1.96 和 0.84，$(1.96+0.84)^2\approx7.84$。若 $\sigma=1$ 分、$\delta=0.5$ 分，则 $k\ge2\times7.84\times4\approx62.8$，即\textbf{每个系统要 63 个种子}。这个数字解释了为什么“我们的方法高 0.5 分”的论文结论常常不可复现。比较种子均值时用 Welch $t$ 检验：$t=(\bar x_B-\bar x_A)/\sqrt{s_A^2/k_A+s_B^2/k_B}$。
+
+\paragraph{效应量。} $p$ 值随样本量变化：样本足够多时，微不足道的差距也会“显著”。所以应同时报告\textbf{效应量}（effect size）：原始差值及其置信区间，或标准化的 Cohen's $d=(\mu_B-\mu_A)/\sigma_{\text{pooled}}$。一个合格的结论是“B 比 A 高 2.7 分，95\% 置信区间 $[-1.0,6.4]$”，而不是只写“$p=0.16$”。
+
+\paragraph{多重比较。} 在 $m$ 个数据集或指标上各做一次 $\alpha=0.05$ 的检验，即使 $H_0$ 全部为真，至少一个“显著”的概率（各检验独立时）是 $1-(1-\alpha)^m$。Bonferroni 校正把每个检验的阈值设为 $\alpha/m$：由联合界（union bound），$P(\text{至少一个假阳性})\le\sum_{j=1}^m\alpha/m=\alpha$，且不需要独立性假设。Holm 方法更有力：把 $p$ 值从小到大排序，第 $j$ 个与 $\alpha/(m-j+1)$ 比较，一旦不显著就停止。
+
+\paragraph{消融设计与交互作用。} 一次去掉一个组件（one-factor-at-a-time）的消融默认各组件的贡献可以\textbf{相加}。设基线 70 分，加组件 A 得 72，加组件 B 得 73，两者都加得 73。A 的贡献在没有 B 时是 2，有 B 时是 0：存在\textbf{交互作用} $73-72-73+70=-2$（A、B 可能做的是同一件事）。从完整模型出发“去掉一个”的消融会说 A 的贡献是 0，从基线出发“加上一个”会说是 2，两者都只说了一半。完整的 $2^K$ 析因设计（factorial design）跑遍所有组合，可以估计交互作用；若要一个公平的“归功”，可以用 Shapley 值：组件 A 的贡献是它在所有加入顺序下边际贡献的平均。在这个例子里，A 的 Shapley 值为 $(2+0)/2=1$，B 为 $(3+1)/2=2$，二者之和正好是总提升 $73-70=3$。$K$ 大时 $2^K$ 太贵，可以只测主要的两两交互，或用部分析因设计。
+
+\subsection{复杂度分析}
+
+记测试样本数 $n$、自助重采样次数 $B$、置换次数 $R$、种子数 $k$、组件数 $K$、单次训练成本 $T_{\text{train}}$、单次评测成本 $T_{\text{eval}}$。
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{0.27\linewidth}X}
+\toprule
+方法 & 时间 & 说明 \\
+\midrule
+McNemar（近似或精确） & $O(n)$ & 只需四格计数；精确版求和最多 $m+1$ 项 \\
+配对置换检验 & $O(Rn)$ & 对可分解指标可只用不一致样本，$O(Rm)$ \\
+配对自助法 & $O(Bn)$ 时间；向量化时 $O(Bn)$ 内存 & 不可分解指标（F1、BLEU）每次重算整个指标；可分块以降到 $O(n)$ 内存 \\
+多种子 & $k\cdot(T_{\text{train}}+T_{\text{eval}})$ & 通常是全部开销中最贵的部分 \\
+完整析因消融 & $2^K\cdot k\cdot(T_{\text{train}}+T_{\text{eval}})$ & 一次去一个：$(K+1)\cdot k$ 次训练 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+统计检验本身几乎不花时间（$B=10^4$、$n=10^3$ 也只是 $10^7$ 次加法）；真正昂贵的是要多少次\textbf{训练}。所以先用式~\eqref{eq:adv-18-power} 估算种子数，再决定实验规模。
+
+\subsection{实现：检验工具箱与模拟实验}
+
+下面的程序实现 McNemar（近似与精确）、配对自助法、配对置换检验，并在模拟数据上演示。模拟设定：1000 个测试样本有共同的难度，B 的真实能力略高于 A；再模拟种子带来的 1 分标准差。只用 numpy 和标准库。
+
+\begin{lstlisting}
+# Significance-testing utilities for comparing two NLP systems on one test set.
+import math, numpy as np
+
+def mcnemar(a_ok, b_ok, exact=False):
+    """a_ok, b_ok: boolean arrays (is each prediction correct). Returns (stat, p)."""
+    n01 = int(np.sum(~a_ok & b_ok))          # A wrong, B right
+    n10 = int(np.sum(a_ok & ~b_ok))          # A right, B wrong
+    n = n01 + n10
+    if exact:                                # two-sided binomial test, Bin(n, 1/2)
+        k = min(n01, n10)
+        p = 2 * sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n
+        return (n01, n10), min(1.0, p)
+    stat = (abs(n01 - n10) - 1) ** 2 / n     # chi-square, 1 dof, continuity-corrected
+    return stat, math.erfc(math.sqrt(stat / 2))   # P(chi2_1 > stat)
+
+def paired_bootstrap(a_ok, b_ok, B=10000, rng=None):
+    """Resample test items with replacement; return 95% CI of acc(B)-acc(A) and
+    the one-sided p-value estimate P(delta* <= 0)."""
+    rng = rng or np.random.default_rng(0)
+    d = b_ok.astype(float) - a_ok.astype(float)          # per-item difference
+    idx = rng.integers(0, len(d), size=(B, len(d)))
+    deltas = d[idx].mean(1)
+    lo, hi = np.percentile(deltas, [2.5, 97.5])
+    return d.mean(), (lo, hi), float(np.mean(deltas <= 0))
+
+def permutation_test(a_ok, b_ok, R=10000, rng=None):
+    """Paired (sign-flip) permutation test: randomly swap A and B per item."""
+    rng = rng or np.random.default_rng(1)
+    d = b_ok.astype(float) - a_ok.astype(float)
+    obs = abs(d.mean())
+    signs = rng.choice([-1.0, 1.0], size=(R, len(d)))
+    null = np.abs((signs * d).mean(1))
+    return (1 + np.sum(null >= obs)) / (R + 1)          # add-one keeps p > 0
+
+# ---- Simulated test set: 1000 items, B is truly 2 points better than A.
+rng = np.random.default_rng(42)
+n = 1000
+difficulty = rng.normal(size=n)                          # shared item difficulty
+a_ok = rng.random(n) < 1 / (1 + np.exp(difficulty - 1.0))
+b_ok = rng.random(n) < 1 / (1 + np.exp(difficulty - 1.12))
+print("acc A = %.3f, acc B = %.3f" % (a_ok.mean(), b_ok.mean()))
+stat, p = mcnemar(a_ok, b_ok)
+print("McNemar chi2 = %.3f, p = %.4f" % (stat, p))
+(n01, n10), p_ex = mcnemar(a_ok, b_ok, exact=True)
+print("exact McNemar: n01=%d n10=%d p = %.4f" % (n01, n10, p_ex))
+delta, (lo, hi), p_boot = paired_bootstrap(a_ok, b_ok)
+print("bootstrap: delta = %.3f, 95%% CI = [%.3f, %.3f], p ~ %.4f" % (delta, lo, hi, p_boot))
+print("permutation p = %.4f" % permutation_test(a_ok, b_ok))
+
+# ---- The worked example from the beginner part: n01=30, n10=15.
+s = (abs(30 - 15) - 1) ** 2 / 45
+print("example: chi2 = %.2f, p = %.4f" % (s, math.erfc(math.sqrt(s / 2))))
+
+# ---- Seeds: each training run adds run-to-run noise (std 1.0 points).
+for k in [1, 3, 10]:
+    runsA = 80.0 + rng.normal(0, 1.0, k)                 # true mean 80.0
+    runsB = 80.5 + rng.normal(0, 1.0, k)                 # true mean 80.5
+    sd = lambda x: x.std(ddof=1) if len(x) > 1 else float("nan")
+    print("%2d seeds: A = %.2f +- %.2f, B = %.2f +- %.2f" % (k, runsA.mean(), sd(runsA),
+                                                           runsB.mean(), sd(runsB)))
+\end{lstlisting}
+
+运行不到 1 秒，实际输出如下：
+\begin{lstlisting}[numbers=none]
+acc A = 0.690, acc B = 0.717
+McNemar chi2 = 1.959, p = 0.1616
+exact McNemar: n01=186 n10=159 p = 0.1615
+bootstrap: delta = 0.027, 95% CI = [-0.010, 0.064], p ~ 0.0799
+permutation p = 0.1602
+example: chi2 = 4.36, p = 0.0369
+ 1 seeds: A = 79.32 +- nan, B = 82.53 +- nan
+ 3 seeds: A = 80.31 +- 0.62, B = 80.33 +- 0.37
+10 seeds: A = 80.13 +- 1.08, B = 81.21 +- 0.99
+\end{lstlisting}
+
+怎么读：
+\begin{itemize}
+  \item 在这次抽样中 B 比 A 高 2.7 个百分点，看起来不小，但三种检验一致地给出 $p\approx0.16$（不显著）。近似 McNemar（0.1616）、精确 McNemar（0.1615）和置换检验（0.1602）几乎相同，正如推导所说，三者在检验同一件事。
+  \item 自助法的单侧 $p\approx0.08$，乘 2 后约 0.16，与上面一致；它的 95\% 置信区间 $[-0.010,0.064]$ 包含 0。用式~\eqref{eq:adv-18-se} 手算：$m=345$，$\mathrm{SE}=\sqrt{(0.345-0.027^2)/1000}\approx0.0186$，区间 $0.027\pm0.036=[-0.009,0.063]$，与自助法吻合。
+  \item 种子：真实差距只有 0.5 分，而单个种子显示 B 高 3.2 分；3 个种子时两者几乎相同；10 个种子时差 1.1 分，但标准差约 1 分。按式~\eqref{eq:adv-18-power}，要可靠地检出这 0.5 分，每边需要约 63 个种子。
+\end{itemize}
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Dror, Baumer, Shlomov, Reichart (2018). The Hitchhiker's Guide to Testing Statistical Significance in Natural Language Processing}]
+\textbf{问题}：NLP 论文报告的提升有多少是真的？研究者是否在用正确的检验？\par
+\textbf{核心思想}：作者调查了近期 ACL 和 TACL 论文的实验部分，发现很多论文不做显著性检验，或者做了却不说明用的是哪种检验。论文为 NLP 研究者整理了一份实用指南：根据评测指标的性质和能否满足分布假设来选择检验。\par
+\textbf{怎么做}：区分参数检验（如配对 $t$ 检验，要求近似正态，对样本均值类指标常可由中心极限定理保证）和非参数检验（符号检验、置换检验、自助法等，适合 F1、BLEU 这类复杂指标）；讨论每种检验的假设和适用情形。\par
+\textbf{结果}：给出了一个按任务和指标选择检验的决策流程，以及对社区报告惯例的具体建议。\par
+\textbf{局限}：主要关注\textbf{测试集抽样}的不确定性，对训练随机性（种子）、多数据集上的多重比较只做了有限讨论；这些在作者其他工作和后来的文献中有更多讨论。\par
+\textbf{阅读重点}：参数与非参数检验的对比表；选择检验的流程图；文献调查的统计结果。\par
+链接：\href{https://aclanthology.org/P18-1128/}{ACL Anthology P18-1128}
+\end{paperbox}
+
+\begin{paperbox}[title={Ribeiro, Wu, Guestrin, Singh (2020). Beyond Accuracy: Behavioral Testing of NLP Models with CheckList}]
+\textbf{问题}：测试集上的准确率既高估了模型（测试集与训练集同分布、有捷径），又不能告诉我们模型\textbf{哪里}失败。\par
+\textbf{核心思想}：借鉴软件工程的行为测试，把“语言能力”（词汇、否定、命名实体、时态、共指、逻辑等）和“测试类型”组成一个矩阵，系统地写测试用例。\par
+\textbf{怎么做}：三种测试类型：最小功能测试（MFT，像单元测试，如“I don't hate it”应为非负面）；不变性测试（INV，扰动不应改变预测，如替换人名）；方向期望测试（DIR，扰动应让预测朝已知方向变化，如在末尾加一句负面话）。配套工具用模板和掩码语言模型的补全批量生成用例。\par
+\textbf{结果}：论文报告在商业情感分析 API 和当时的强研究模型（如基于 BERT、RoBERTa 的模型）上都发现了大量失败；用户研究中，使用 CheckList 的从业者在同样时间内找到的缺陷明显更多。该论文获得 ACL 2020 最佳论文奖。\par
+\textbf{局限}：测试用例是人写的，覆盖面取决于作者的想象力；失败率高不一定代表真实分布上的错误率高；模板句子不够自然。\par
+\textbf{阅读重点}：能力 × 测试类型的矩阵图；情感分析案例的失败率表；思考如何为你自己的项目写 10 个 MFT/INV/DIR 测试。\par
+链接：\href{https://aclanthology.org/2020.acl-main.442/}{ACL Anthology 2020.acl-main.442}
+\end{paperbox}
+
+\begin{paperbox}[title={Chen, Bolton, Manning (2016). A Thorough Examination of the CNN/Daily Mail Reading Comprehension Task}]
+\textbf{问题}：CNN/Daily Mail 是大规模自动构建的完形填空式阅读理解数据集（实体被匿名化）。模型的高分说明了多少“理解”？数据集还剩多少提升空间？\par
+\textbf{核心思想}：先建两个强系统，再\textbf{动手看数据}。\par
+\textbf{怎么做}：一个基于人工特征的实体中心分类器，一个端到端的注意力神经网络（对 Attentive Reader 的简化改进，使用双线性注意力）。然后人工检查 100 个样本，按回答所需的推理类型分类（完全匹配、改写、部分线索、多句推理等），并单独标出因共指错误或过于模糊而\textbf{无法回答}的样本。\par
+\textbf{结果}：论文报告其神经网络系统明显超过之前的最好结果，而简单的特征分类器也已相当有竞争力；人工分析表明，相当一部分样本无法回答，而模型在可回答样本上已经做得很好，因此在这个数据集上继续刷分的空间有限，而且该任务需要的推理比预想的少。\par
+\textbf{局限}：人工分析只有 100 个样本，比例估计的误差不小；结论针对这一特定数据集。\par
+\textbf{阅读重点}：特征消融表（哪些特征最重要）；100 个样本的分类表；思考“误差分析 + 数据集上限估计”如何改变我们对一个高分的解读。这正是入门部分误差分析一节的范例。\par
+链接：\href{https://aclanthology.org/P16-1223/}{ACL Anthology P16-1223}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（McNemar 计算）两个系统在 1000 个样本上，$n_{01}=40$，$n_{10}=25$。(a) 用式~\eqref{eq:adv-18-mcnemar} 算 $\chi^2$ 和 $p$。(b) 不做连续性校正时呢？(c) 结论是什么？
+\end{exercise}
+\begin{solution}
+(a) $\chi^2=(15-1)^2/65=196/65\approx3.02$，$p=\mathrm{erfc}(\sqrt{1.508})\approx0.082$。（精确二项检验给出 $p\approx0.082$。）\\
+(b) $225/65\approx3.46$，$p\approx0.063$。\\
+(c) 两种算法都大于 0.05，不能拒绝零假设。B 多对了 15 题（1.5 个百分点），但不一致样本只有 65 个，证据还不够。注意“不显著”不等于“两者一样好”，只是这次数据不足以下结论。
+\end{solution}
+
+\begin{exercise}
+（置换检验即精确 McNemar）证明：对二值正确性，配对符号翻转置换检验的精确零分布与式~\eqref{eq:adv-18-binom} 等价。
+\end{exercise}
+\begin{solution}
+$\sum_id_i$ 中 $d_i=0$ 的项翻转不变；不一致样本中原有 $n_{01}$ 个 $+1$、$n_{10}$ 个 $-1$。随机翻转后每个不一致样本以 1/2 概率为 $+1$，互相独立，所以 $+1$ 的个数 $X\sim\mathrm{Bin}(m,\frac12)$，和为 $X-(m-X)=2X-m$。观测和 $n_{01}-n_{10}=2n_{01}-m$。“翻转后的 $|$和$|$ 不小于观测值”等价于 $|2X-m|\ge|2n_{01}-m|$，这正是精确 McNemar 的双侧拒绝域。
+\end{solution}
+
+\begin{exercise}
+（要跑几个种子）某任务上同一配置不同种子的标准差约 0.8 分。你想以 80\% 的检验力、在 $\alpha=0.05$ 下检出 1.0 分的真实提升。每个系统至少要几个种子？若只能跑 3 个，能可靠检出的最小差距大约是多少？
+\end{exercise}
+\begin{solution}
+由式~\eqref{eq:adv-18-power}：$k\ge2\times0.64\times7.84/1.0^2\approx10.04$，所以 11 个。反过来，$k=3$ 时 $\delta\ge(1.96+0.84)\times0.8\times\sqrt{2/3}\approx2.8\times0.653\approx1.83$ 分。（这里用了正态近似；种子很少时应改用 $t$ 分布的分位数，所需的差距还会更大。）
+\end{solution}
+
+\begin{exercise}
+（多重比较）你在 10 个数据集上比较两个系统，每个都用 $\alpha=0.05$。(a) 若两系统其实完全一样，且各检验独立，至少出现一个“显著”结果的概率是多少？(b) Bonferroni 校正后的阈值是多少？
+\end{exercise}
+\begin{solution}
+(a) $1-0.95^{10}\approx0.401$，也就是约 40\% 的机会“发现”一个虚假的显著提升。\\
+(b) $0.05/10=0.005$。由联合界，此时至少一个假阳性的概率不超过 0.05，且不需要独立性假设。
+\end{solution}
+
+\begin{exercise}
+（消融与 Shapley 值）基线 60 分；只加组件 A 得 64；只加 B 得 63；A、B 都加得 69。(a) 求交互作用。(b) 求 A、B 的 Shapley 值并验证之和。(c) 从完整模型出发“去掉一个”的消融各报告多少？为什么它们的和不等于总提升？
+\end{exercise}
+\begin{solution}
+(a) $69-64-63+60=2$：两者正向互补。\\
+(b) A：加在 B 之前的边际为 $64-60=4$，加在 B 之后为 $69-63=6$，平均 5；B：$(63-60)+(69-64)=3+5$，平均 4。$5+4=9=69-60$。\\
+(c) 去掉 A：$69-63=6$；去掉 B：$69-64=5$；和为 11。一般地，两项“去掉一个”之和 $=2f(AB)-f(A)-f(B)=[f(AB)-f(\varnothing)]+\text{交互作用}$，即总提升 9 加上交互作用 2。有交互时，“去掉一个”的消融把交互作用重复算给了每个组件，而“加上一个”的消融则漏掉它。
+\end{solution}
+
+\begin{exercise}
+（编程：不可分解指标的配对自助法）宏平均 F1 不能写成每个样本得分的平均。写一个配对自助法函数，接受任意指标函数，返回 B 减 A 的 95\% 置信区间。
+\end{exercise}
+\begin{solution}
+关键是每次重采样\textbf{样本下标}，在重采样的集合上对两个系统重算完整的指标：
+\begin{lstlisting}
+def macro_f1(y, p, K):
+    f = []
+    for k in range(K):
+        tp = np.sum((p == k) & (y == k)); fp = np.sum((p == k) & (y != k))
+        fn = np.sum((p != k) & (y == k))
+        f.append(2 * tp / max(2 * tp + fp + fn, 1))
+    return float(np.mean(f))
+
+def paired_bootstrap_metric(y, pa, pb, metric, B=1000, seed=0):
+    rng = np.random.default_rng(seed)
+    n, deltas = len(y), []
+    for _ in range(B):
+        idx = rng.integers(0, n, n)              # resample whole items
+        deltas.append(metric(y[idx], pb[idx]) - metric(y[idx], pa[idx]))
+    return np.percentile(deltas, [2.5, 97.5])
+\end{lstlisting}
+调用时传入 \texttt{lambda a, b: macro\_f1(a, b, 3)} 之类的函数。我们在一个 500 样本、3 类的模拟数据上试过：两个系统宏 F1 约为 0.805 和 0.812，差值的 95\% 区间约为 $[-0.042,0.060]$，包含 0。时间复杂度 $O(Bn)$。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Efron \& Tibshirani,《An Introduction to the Bootstrap》（1993），自助法的经典教材。
+  \item CheckList 的开源实现：\href{https://github.com/marcotcr/checklist}{github.com/marcotcr/checklist}
+\end{itemize}

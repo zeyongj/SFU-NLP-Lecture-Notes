@@ -1,0 +1,7 @@
+{"nodes": [["signif", "显著性检验", "Significance testing", "eval"],
+           ["contam", "数据污染", "Data contamination", "eval"],
+           ["artifact", "标注伪迹", "Annotation artifacts", "eval"]],
+ "edges": [["bench", "signif", "需要", "needs"],
+           ["contam", "bench", "问题", "problem"],
+           ["contam", "data", "解决", "solved by"],
+           ["artifact", "bench", "问题", "problem"]]}

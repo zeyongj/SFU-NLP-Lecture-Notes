@@ -1,0 +1,290 @@
+\advsection{Pretraining Objectives, Fine-Tuning and Compute Estimates}
+\label{sec:adv-11}
+
+This section assumes probability (conditional probability, expectation), multivariable calculus (gradients, the chain rule) and the Transformer architecture of the previous chapter; for the basic ideas of pretraining and fine-tuning, read the beginner part of this chapter first.
+
+\subsection{Derivations}
+
+\paragraph{1. The causal language modelling (CLM) objective.}
+For a token sequence $\bm x=(x_1,\dots,x_n)$, the chain rule of probability gives the \textbf{exact} factorization
+\begin{equation}
+\log p_\theta(\bm x)=\sum_{t=1}^{n}\log p_\theta(x_t\mid x_{<t}).
+\label{eq:adv-11-clm}
+\end{equation}
+There is no approximation here: as long as every conditional is a valid probability distribution, their product is a valid probability of the whole sequence. GPT's training loss is the negative of this divided by $n$ (the average per-token cross-entropy). Thanks to the causal mask of the previous chapter, a single forward pass computes all $n$ conditionals at once.
+
+Let the output vector (logits) at position $t$ be $\bm z_t\in\R^V$, $\bm p_t=\softmax(\bm z_t)$, and let the correct next token be $y$. The loss is $\ell=-\log p_{t,y}=-z_{t,y}+\log\sum_k e^{z_{t,k}}$. Taking the partial derivative with respect to $z_{t,j}$:
+\begin{equation}
+\frac{\partial\ell}{\partial z_{t,j}}=-\delta_{jy}+\frac{e^{z_{t,j}}}{\sum_k e^{z_{t,k}}}=p_{t,j}-\delta_{jy},
+\qquad\text{i.e.}\quad \nabla_{\bm z_t}\ell=\bm p_t-\bm e_y .
+\label{eq:adv-11-ce-grad}
+\end{equation}
+The gradient is simply ``predicted distribution minus the one-hot vector of the right answer''. This simple form is why softmax and cross-entropy are always used together.
+
+\paragraph{2. The masked language modelling (MLM) objective.}
+Choose a random set of positions $\mathcal M$, corrupt $\bm x$ into $\tilde{\bm x}$, and train with
+\begin{equation}
+\mathcal L_{\text{MLM}}(\theta)=-\,\mathbb E_{\mathcal M,\tilde{\bm x}}\Big[\sum_{i\in\mathcal M}\log p_\theta(x_i\mid\tilde{\bm x})\Big].
+\label{eq:adv-11-mlm}
+\end{equation}
+Compared with \eqref{eq:adv-11-clm} there are three differences:
+\begin{enumerate}
+  \item The condition is the \textbf{bidirectional} context $\tilde{\bm x}$, so the representations suit understanding tasks better.
+  \item The masked tokens are \textbf{predicted separately}, which amounts to assuming they are conditionally independent given the context. For example in ``\texttt{[MASK] [MASK]} is a city in the United States'', the two positions might predict ``New'' and ``Francisco'', each plausible alone but wrong together. So \eqref{eq:adv-11-mlm} is not a factorization of $\log p(\bm x)$: BERT cannot directly give the probability of a sentence and is awkward to use for left-to-right generation.
+  \item Only about 15\% of the positions in each sequence produce a loss, whereas in CLM almost every position does. For the same compute, MLM gets less training signal; this is the motivation for ELECTRA, which asks the model whether \textbf{every} token was replaced.
+\end{enumerate}
+
+\paragraph{3. Why 80\%/10\%/10\%.}
+Of the 15\% of tokens selected, 80\% become \texttt{[MASK]}, 10\% become a random token and 10\% stay unchanged. Over all tokens: $15\%\times80\%=12\%$ are masked, $1.5\%$ are randomly replaced, and $1.5\%$ stay as they are but must still be predicted.
+
+Imagine instead that \textbf{all} selected tokens became \texttt{[MASK]}:
+\begin{itemize}
+  \item The model would only be asked to output something at \texttt{[MASK]} positions; for visible ordinary tokens, the loss would never require their top-layer representation to ``remember who they are''. Yet fine-tuning inputs contain no \texttt{[MASK]} at all, and downstream tasks use exactly the representations at ordinary positions. This is the \textbf{distribution mismatch} between pretraining and fine-tuning.
+  \item Adding ``10\% unchanged'': the model must also output the right answer at some visible ordinary tokens, which forces representations at ordinary positions to keep information about the token itself.
+  \item ``Unchanged'' alone is not enough: if selected visible tokens were always correct, simply ``copying'' the input would be optimal. Adding ``10\% random'' means the model can never be sure a visible token is trustworthy, so it must combine context and token at \textbf{every} position. Random replacement affects only 1.5\% of tokens, so it does little harm to language understanding.
+\end{itemize}
+The ablation in the BERT paper's appendix reports that the mixed strategy works best overall, and that using only \texttt{[MASK]} hurts more in the feature-based setting (using features without fine-tuning), which agrees with the analysis above.
+
+\paragraph{4. The ``heads'' added for fine-tuning.}
+Let $\bm h_i\in\R^d$ be the final-layer encoder vector at position $i$ and $\bm h_{\text{CLS}}$ the vector of \texttt{[CLS]}.
+\begin{itemize}
+  \item \textbf{Sentence classification} ($K$ classes): $p(y\mid\bm x)=\softmax(W\bm h_{\text{CLS}}+\bm b)$ with $W\in\R^{K\times d}$, adding $Kd+K$ parameters.
+  \item \textbf{Sequence tagging}: the same $W$ applied to every $\bm h_i$.
+  \item \textbf{Extractive QA} (SQuAD): learn two vectors $\bm s,\bm e\in\R^d$. The start distribution is $P_{\text{start}}(i)=\softmax_i(\bm s\cdot\bm h_i)$ and the end distribution $P_{\text{end}}(j)=\softmax_j(\bm e\cdot\bm h_j)$; the score of span $[i,j]$ is $\bm s\cdot\bm h_i+\bm e\cdot\bm h_j$, maximized over $j\ge i$. Only $2d$ new parameters.
+\end{itemize}
+During fine-tuning the new head and all pretrained parameters are trained together with cross-entropy and a small learning rate.
+
+\paragraph{5. Training compute is about $6ND$.}
+Let the model have $N$ parameters (mostly in matrix multiplications) and be trained on $D$ tokens.
+\begin{itemize}
+  \item \textbf{Forward}: for a linear layer $\bm y=W\bm x$, each entry of $W$ does one multiply-add per token, i.e.\ 2 FLOPs, so the forward pass costs about $2N$ FLOPs per token.
+  \item \textbf{Backward}: two things are needed. The gradient with respect to the input, $\partial\ell/\partial\bm x=W^\top\bm g$, is again one multiply-add per weight, $2N$; the gradient with respect to the weights, $\partial\ell/\partial W=\bm g\bm x^\top$, is another $2N$. Together $4N$.
+\end{itemize}
+\begin{equation}
+C_{\text{train}}\approx(2N+4N)\,D=6ND .
+\label{eq:adv-11-6nd}
+\end{equation}
+This ignores the attention-score part (equation \eqref{eq:adv-10-flops} of the previous chapter shows it matters only when $n>6d$) and small terms such as layer norm and softmax. Example: with $N=1.75\times10^{11}$ and $D=3\times10^{11}$, $C\approx3.15\times10^{23}$, the same order of magnitude as the training compute reported in the GPT-3 paper.
+
+\subsection{Complexity}
+
+Symbols as in the previous chapter: $n$ is the sequence length, $d$ the width, $L$ the number of layers, $N\approx12Ld^2$.
+
+\begin{center}
+\begin{tabular}{>{\raggedright\arraybackslash}p{3.9cm}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}p{4.6cm}}
+\toprule
+& CLM (GPT) & MLM (BERT) & Replaced-token detection (ELECTRA)\\
+\midrule
+Attention direction & left only & bidirectional & bidirectional\\
+Positions with a loss per sequence & $n-1$ & $\approx0.15n$ & $n$\\
+Compute per training step & $\approx6Nn$ & $\approx6Nn$ & discriminator $6Nn$ + small generator\\
+Direct generation & yes & awkward & awkward\\
+Gives $p(\bm x)$ & exactly & no & no\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+  \item One forward pass costs about $2Nn$ (ignoring attention); one training step about $6Nn$. MLM and CLM cost almost the same per step, but MLM gets a signal from only about 15\% of positions.
+  \item The total cost of \textbf{fine-tuning} is still $6ND_{\text{ft}}$, but $D_{\text{ft}}$ is usually several orders of magnitude smaller than the pretraining $D$, so one GPU is enough.
+  \item \textbf{Inference}: classification needs one forward pass, $O(L(n^2d+nd^2))$; generating $m$ new tokens with a KV cache costs about $2Nm$ plus $O(Lm(n+m)d)$ for attention.
+\end{itemize}
+
+\subsection{PyTorch implementation: training a tiny character-level GPT}
+
+The program below trains a 2-layer, width-64 character-level GPT for 300 steps on a short piece of repeated English text, prints the loss, estimates training compute with \eqref{eq:adv-11-6nd}, and finally samples some text. So that it runs on its own, the attention part calls PyTorch's built-in multi-head attention module (\texttt{nn.MultiheadAttention}) with a causal mask; the structure is the same as the previous chapter's decoder block. The output layer shares its weights with the input embedding (as in GPT-2).
+
+\begin{lstlisting}
+import math, time
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+torch.set_num_threads(1)   # small model: one thread is fastest
+text = ("the cat sat on the mat. the dog sat on the log. "
+        "a cat and a dog met on the mat. the dog ran to the log and the cat ran too. ") * 40
+chars = sorted(set(text))
+stoi = {c: i for i, c in enumerate(chars)}
+data = torch.tensor([stoi[c] for c in text])
+V, n_ctx, d, h, L = len(chars), 32, 64, 4, 2
+
+class Block(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.attn = nn.MultiheadAttention(d, h, batch_first=True)
+        self.ffn = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+    def forward(self, x):
+        n = x.size(1)
+        mask = torch.triu(torch.ones(n, n, dtype=torch.bool), 1)   # True = blocked
+        a = self.ln1(x)
+        x = x + self.attn(a, a, a, attn_mask=mask, need_weights=False)[0]
+        return x + self.ffn(self.ln2(x))
+
+class TinyGPT(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.tok = nn.Embedding(V, d)
+        self.pos = nn.Embedding(n_ctx, d)          # learned positions, as in GPT-2
+        self.blocks = nn.Sequential(*[Block() for _ in range(L)])
+        self.ln_f = nn.LayerNorm(d)
+        nn.init.normal_(self.tok.weight, std=0.02)   # GPT-2 style small init
+        nn.init.normal_(self.pos.weight, std=0.02)
+    def forward(self, idx):
+        x = self.tok(idx) + self.pos(torch.arange(idx.size(1)))
+        x = self.ln_f(self.blocks(x))
+        return x @ self.tok.weight.T               # tied output embedding
+
+def batch(bs=32):
+    i = torch.randint(len(data) - n_ctx - 1, (bs,))
+    x = torch.stack([data[j:j + n_ctx] for j in i])
+    y = torch.stack([data[j + 1:j + n_ctx + 1] for j in i])   # shift by one
+    return x, y
+
+@torch.no_grad()
+def sample(model, prompt, steps=60):
+    idx = torch.tensor([[stoi[c] for c in prompt]])
+    for _ in range(steps):
+        logits = model(idx[:, -n_ctx:])[:, -1]
+        nxt = torch.multinomial(F.softmax(logits / 0.8, -1), 1)
+        idx = torch.cat([idx, nxt], 1)
+    return "".join(chars[i] for i in idx[0].tolist())
+
+model = TinyGPT()
+N = sum(p.numel() for p in model.parameters())
+print(f"vocab={V} params={N} uniform-guess loss=ln(V)={math.log(V):.3f}")
+opt = torch.optim.AdamW(model.parameters(), lr=3e-3)
+t0 = time.time()
+for step in range(301):
+    x, y = batch()
+    loss = F.cross_entropy(model(x).reshape(-1, V), y.reshape(-1))
+    opt.zero_grad(); loss.backward(); opt.step()
+    if step % 50 == 0:
+        print(f"step {step:3d}  loss {loss.item():.3f}", flush=True)
+tokens_seen = 301 * 32 * n_ctx
+print(f"time {time.time() - t0:.1f}s, tokens seen {tokens_seen}, "
+      f"approx train FLOPs 6ND = {6 * N * tokens_seen:.2e}")
+model.eval()
+print("sample:", repr(sample(model, "the ")))
+\end{lstlisting}
+
+\paragraph{Observed output.} The vocabulary has only 15 characters and the model has 103{,}104 parameters; a uniform guess has loss $\ln15\approx2.708$. Training took about 5--7 seconds on a CPU (depending on machine load). The observed losses: 2.729 at step 0 (almost exactly the uniform guess, showing the small initialization is right), 0.542 at step 50, 0.147 at step 100, 0.106 at step 150, 0.099 at step 200, 0.088 at step 250, and 0.092 at step 300. The model saw 308{,}224 tokens, so $6ND\approx1.91\times10^{11}$ FLOPs. Sampling from ``\texttt{the }'' gave \texttt{'the mat. the dog ran to the log and the cat ran too. the cat sat'}. Note: the corpus is the same few sentences repeated 40 times, so the model has essentially memorized it; a low loss does not mean it generalizes to new sentences (see Exercise 6). Without the small embedding initialization, the tied weights make the initial logits large and the step-0 loss is far above $\ln V$.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Devlin, Chang, Lee \& Toutanova (2019). BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding}]
+\textbf{Problem}: the language models of GPT-1 and ELMo are essentially unidirectional (ELMo concatenates two unidirectional models), while many understanding tasks need to look both left and right.
+
+\textbf{Key idea}: replace left-to-right language modelling with a cloze-style masked language model, which makes it possible to train a truly bidirectional deep Transformer encoder; add next-sentence prediction to learn relations between sentences.
+
+\textbf{How it works}: WordPiece tokenization; \texttt{[CLS]}, \texttt{[SEP]} and segment embeddings; 15\% masking with the 80/10/10 rule; pretraining on a books corpus and English Wikipedia; downstream tasks add only a tiny output layer and fine-tune all parameters.
+
+\textbf{Known for}: the paper reports new state-of-the-art results at the time on eleven tasks including GLUE, SQuAD and SWAG, and its ablations show the importance of bidirectionality and model size.
+
+\textbf{Limitations and later critique}: RoBERTa found that dropping NSP and training longer is better; \texttt{[MASK]} during pretraining causes a distribution mismatch; MLM gets a signal at only 15\% of positions; the model cannot naturally generate text.
+
+\textbf{What to focus on}: Figure 1 (the unified pretraining and fine-tuning architecture); the masking procedure in Section 3.1; the appendix ablations on masking strategies and number of training steps.
+
+Links: \href{https://aclanthology.org/N19-1423/}{ACL Anthology N19-1423}; \href{https://arxiv.org/abs/1810.04805}{arXiv:1810.04805}
+\end{paperbox}
+
+\begin{paperbox}[title={Radford, Wu, Child, Luan, Amodei \& Sutskever (2019). Language Models are Unsupervised Multitask Learners (GPT-2)}]
+\textbf{Problem}: can a sufficiently good language model do many tasks without task-specific fine-tuning?
+
+\textbf{Key idea}: a task can itself be written as text, for example appending ``TL;DR:'' after an article so the model continues with a summary. A large language model trained on diverse web text picks up such tasks as a side effect of predicting the next word well.
+
+\textbf{How it works}: collect WebText (web pages linked from Reddit posts with a minimum number of upvotes); byte-level BPE, so there are no unknown characters; four sizes from 117 million to 1.5 billion parameters; architectural tweaks such as pre-norm; zero-shot evaluation.
+
+\textbf{Known for}: the paper reports that zero-shot it beat the then state of the art on several language-modelling datasets (such as LAMBADA), and that performance on many tasks improved steadily with model size. It also used 8-gram Bloom filters to check overlap between test sets and WebText, which is exactly the ``data contamination'' check of the next chapter.
+
+\textbf{Limitations and later critique}: on summarization, translation and question answering, zero-shot performance was still far below supervised systems; GPT-3 scaled up roughly a hundredfold and turned to few-shot prompting.
+
+\textbf{What to focus on}: the argument in Section 2 that writes a ``task'' as the conditional probability $p(\text{output}\mid\text{input},\text{task})$; the plots of performance against scale; the memorization-versus-generalization analysis in Section 4.
+
+Link: \href{https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf}{OpenAI technical report (PDF)}
+\end{paperbox}
+
+\begin{paperbox}[title={Raffel et al. (2020). Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer (T5)}]
+\textbf{Problem}: pretraining methods vary widely (architecture, objective, data, fine-tuning method), making it hard to tell which choices really matter.
+
+\textbf{Key idea}: cast every task as ``text in, text out'' and run large-scale controlled comparisons within that single framework.
+
+\textbf{How it works}: build a cleaned web corpus, C4; compare encoder--decoder, decoder-only and prefix-LM architectures; compare language-modelling, BERT-style denoising, span-corruption and other objectives; compare data size, multi-task training and model size; finally combine the best choices and scale up to 11 billion parameters.
+
+\textbf{Known for}: the paper reports that, in its comparisons, an encoder--decoder with the span-corruption objective worked best, and its largest model reached the state of the art at the time on several benchmarks including GLUE and SuperGLUE.
+
+\textbf{Limitations and later critique}: mainly English (a multilingual mT5 came later); the experiments are expensive and the conclusions depend on its specific setup; in the era of generative large models, the decoder-only architecture became dominant for its scalability and generality.
+
+\textbf{What to focus on}: the item-by-item comparison tables of Section 3 as a model of experimental design; the exact format of the span-corruption objective (sentinel tokens).
+
+Link: \href{https://arxiv.org/abs/1910.10683}{arXiv:1910.10683}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+A sequence of length 512 is masked with BERT's rule. On average how many positions are selected? How many of them become \texttt{[MASK]}, a random token, and unchanged?
+\end{exercise}
+\begin{solution}
+$512\times0.15=76.8$ are selected. Of these, $76.8\times0.8=61.44$ become \texttt{[MASK]}, $7.68$ become random tokens and $7.68$ stay unchanged. (Real implementations sample randomly each time; these are expected values.)
+\end{solution}
+
+\begin{exercise}
+Starting from $\ell=-\log\softmax(\bm z)_y$, verify formula \eqref{eq:adv-11-ce-grad}. What is the sum of the gradient's components, and what does that mean?
+\end{exercise}
+\begin{solution}
+$\ell=-z_y+\log\sum_ke^{z_k}$. Differentiating with respect to $z_j$: the first term gives $-\delta_{jy}$; the second gives $e^{z_j}/\sum_ke^{z_k}=p_j$. So $\partial\ell/\partial z_j=p_j-\delta_{jy}$. The components sum to $\sum_jp_j-1=0$. Meaning: adding the same constant to all logits does not change the softmax, so the gradient along $(1,\dots,1)$ is zero; the gradient only ``moves'' probability from wrong classes to the right one.
+\end{solution}
+
+\begin{exercise}
+Using $C\approx6ND$, how many FLOPs does it take to train a 7-billion-parameter model on 2 trillion tokens? If each accelerator sustains $4\times10^{14}$ FLOP/s in practice, how many accelerator-hours is that? About how many days on 1024 accelerators?
+\end{exercise}
+\begin{solution}
+$C=6\times7\times10^9\times2\times10^{12}=8.4\times10^{22}$ FLOPs. One accelerator needs $8.4\times10^{22}/(4\times10^{14})=2.1\times10^8$ seconds $\approx58{,}333$ accelerator-hours. On 1024 accelerators in parallel (assuming perfect scaling): $58{,}333/1024\approx57$ hours, about 2.4 days. In practice communication, restarts after failures and other overheads make it longer.
+\end{solution}
+
+\begin{exercise}
+How many new parameters does extractive-QA fine-tuning add to BERT-base ($d=768$)? Given a passage of length $n$ with start and end scores, how much time do a naive and a better algorithm need to find the best span subject to ``$j\ge i$ and answer length at most $\ell_{\max}$''?
+\end{exercise}
+\begin{solution}
+The two new vectors $\bm s,\bm e$ add $2\times768=1536$ parameters (a bias for each would add 2 more, but a bias is cancelled inside the softmax, so it is usually omitted). The naive method enumerates every $(i,j)$ satisfying the constraints, $O(n\,\ell_{\max})$; without a length limit, $O(n^2)$. Without a length limit, $O(n)$ is possible: scan $j$ from left to right while maintaining the prefix maximum $\max_{i\le j}(\bm s\cdot\bm h_i)$; the best score ending at $j$ is that prefix maximum plus $\bm e\cdot\bm h_j$. With a length limit, a monotonic queue maintains the sliding-window maximum, also $O(n)$.
+\end{solution}
+
+\begin{exercise}
+(Coding) Turn the implementation into a tiny MLM: remove the causal mask and write a function that corrupts the input with the 80/10/10 rule, computing the loss only at selected positions. Write the key code.
+\end{exercise}
+\begin{solution}
+Assume a new special token with id \texttt{MASK\_ID} is added to the vocabulary (whose size grows by 1).
+\begin{lstlisting}
+def mlm_corrupt(x, p=0.15):
+    sel = torch.rand(x.shape) < p                      # positions to predict
+    r = torch.rand(x.shape)
+    x_in = x.clone()
+    x_in[sel & (r < 0.8)] = MASK_ID                    # 80%: [MASK]
+    rnd = sel & (r >= 0.8) & (r < 0.9)                 # 10%: random token
+    x_in[rnd] = torch.randint(V, (int(rnd.sum()),))
+    target = torch.where(sel, x, torch.full_like(x, -100))   # -100 = ignored
+    return x_in, target                                # remaining 10%: unchanged
+
+x_in, target = mlm_corrupt(x)
+logits = model(x_in)                                   # block without attn_mask
+loss = F.cross_entropy(logits.reshape(-1, V + 1), target.reshape(-1),
+                       ignore_index=-100)
+\end{lstlisting}
+Note: input and target are no longer shifted by one; \texttt{Block} calls \texttt{self.attn} without \texttt{attn\_mask}, so attention becomes bidirectional.
+\end{solution}
+
+\begin{exercise}
+(Open question) Why is the initial loss of 2.729 in the experiment close to $\ln15$? What perplexity does the final loss of about 0.09 correspond to? Can we conclude that the model ``learned English''? How would you change the experiment to separate ``memorization'' from ``generalization''?
+\end{exercise}
+\begin{solution}
+With a very small initialization all logits are nearly equal, the prediction is nearly uniform, and the cross-entropy is about $\ln V=\ln15\approx2.708$. The final perplexity is $e^{0.09}\approx1.09$: on average the model hesitates among only about 1.09 characters per step. But the corpus is one passage repeated 40 times, so contexts seen in training almost determine the next character; this is mainly memorization. To tell them apart, hold out validation text the model has never seen (for example new sentences written with the same words) and report the loss on it; one can also check $n$-gram overlap between validation and training text as the GPT-2 paper did (next chapter).
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing}, 3rd edition draft, chapters on masked language models and large language models: \url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item nanoGPT (\url{https://github.com/karpathy/nanoGPT}), a concise GPT training codebase by Karpathy.
+  \item The scaling-laws paper of Kaplan et al.\ (2020) gives a more detailed derivation of the $6ND$ estimate: \href{https://arxiv.org/abs/2001.08361}{arXiv:2001.08361}
+\end{itemize}

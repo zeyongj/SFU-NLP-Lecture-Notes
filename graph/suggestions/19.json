@@ -1,0 +1,5 @@
+{"nodes": [["insideout", "内向-外向算法", "Inside-outside algorithm", "struct"],
+           ["mst", "最大生成树 (Chu-Liu/Edmonds)", "Maximum spanning tree (Chu-Liu/Edmonds)", "struct"]],
+ "edges": [["cky", "insideout", "max 换成 sum", "max replaced by sum"],
+           ["insideout", "cfg", "估计", "estimates"],
+           ["dep", "mst", "方法", "method"]]}

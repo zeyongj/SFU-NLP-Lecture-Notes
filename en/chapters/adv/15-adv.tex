@@ -1,0 +1,260 @@
+\advsection{From Bradley--Terry to DPO: A Complete Derivation of Preference Alignment}
+\label{sec:adv-15}
+
+This section assumes multivariable calculus, basic probability (expectation, maximum likelihood) and the definition of KL divergence; the overall post-training pipeline and its intuition are in the beginner part of this chapter (Chapter~\ref{ch:post}). Our main thread is a chain of derivations: a probability model of preference data $\to$ the reward-model loss $\to$ the KL-constrained reinforcement-learning objective $\to$ its closed-form optimum $\to$ the DPO loss. Every step can be checked by hand.
+
+\subsection{Derivations}
+
+\subsubsection{The Bradley--Terry model and the reward-model loss}
+
+For a prompt $x$ and two responses $y_1,y_2$, assume there is a hidden "quality score" $r^\ast(x,y)$ such that the probability a labeler prefers $y_1$ is
+\begin{equation}
+P(y_1\succ y_2\mid x)=\frac{e^{r^\ast(x,y_1)}}{e^{r^\ast(x,y_1)}+e^{r^\ast(x,y_2)}}=\sigma\big(r^\ast(x,y_1)-r^\ast(x,y_2)\big).
+\label{eq:adv-15-bt}
+\end{equation}
+(Divide numerator and denominator by $e^{r^\ast(x,y_1)}$ to get the second equality.) Given a preference dataset $\mathcal D=\{(x,y_w,y_l)\}$ and a parameterized $r_\phi$ in place of $r^\ast$, the log-likelihood is $\sum\log\sigma(r_\phi(x,y_w)-r_\phi(x,y_l))$. Negating it gives the reward-model loss:
+\begin{equation}
+\mathcal L_{\text{RM}}(\phi)=-\mathbb E_{(x,y_w,y_l)\sim\mathcal D}\big[\log\sigma\big(r_\phi(x,y_w)-r_\phi(x,y_l)\big)\big].
+\label{eq:adv-15-rm}
+\end{equation}
+Let $\Delta=r_\phi(x,y_w)-r_\phi(x,y_l)$. Since $\frac{d}{d\Delta}\log\sigma(\Delta)=1-\sigma(\Delta)=\sigma(-\Delta)$,
+\[
+\frac{\partial\mathcal L_{\text{RM}}}{\partial r_\phi(x,y_w)}=-\sigma(-\Delta),\qquad
+\frac{\partial\mathcal L_{\text{RM}}}{\partial r_\phi(x,y_l)}=+\sigma(-\Delta).
+\]
+When the model ranks the pair wrongly ($\Delta<0$), $\sigma(-\Delta)>1/2$ and the push is strong; when it ranks correctly and confidently, the push goes to 0.
+
+\paragraph{Non-identifiability.} For any function $c(x)$ of the prompt alone, $r\to r+c(x)$ leaves \eqref{eq:adv-15-bt} unchanged. So the reward is determined only up to "one constant per prompt", and in practice it is normalized (InstructGPT shifts the reward before RL so that labeler demonstrations have mean score 0).
+
+\paragraph{Ranking several responses.} InstructGPT has labelers rank $K$ responses to the same prompt ($4\le K\le9$), giving $\binom K2$ comparisons, and puts all pairs from one prompt into a single batch element: this needs only $K$ forward passes and avoids overfitting from reusing the same response many times within an epoch. The more general Plackett--Luce model gives the probability of a whole ranking $\tau$ as $\prod_{i=1}^{K}\exp(r_{\tau(i)})/\sum_{j\ge i}\exp(r_{\tau(j)})$, which reduces to \eqref{eq:adv-15-bt} for $K=2$.
+
+\subsubsection{The KL-constrained objective and its closed-form solution}
+
+Given a reward $r$, the RLHF objective (considered separately for each prompt $x$) is:
+\begin{equation}
+\max_{\pi}\ J(\pi)=\mathbb E_{y\sim\pi(\cdot\mid x)}\big[r(x,y)\big]-\beta\,\mathrm{KL}\big(\pi(\cdot\mid x)\,\|\,\pi_{\text{ref}}(\cdot\mid x)\big).
+\label{eq:adv-15-klobj}
+\end{equation}
+Define the partition function $Z(x)=\sum_y\pi_{\text{ref}}(y\mid x)\exp\big(r(x,y)/\beta\big)$ and the distribution
+\begin{equation}
+\pi^\ast(y\mid x)=\frac{1}{Z(x)}\,\pi_{\text{ref}}(y\mid x)\exp\Big(\frac{r(x,y)}{\beta}\Big).
+\label{eq:adv-15-opt}
+\end{equation}
+\textbf{Proposition}: $\pi^\ast$ is the unique maximizer of \eqref{eq:adv-15-klobj}.\par
+\textbf{Proof}: Expand the KL and factor out $-\beta$:
+\begin{align*}
+J(\pi)&=\sum_y\pi(y)\Big[r(y)-\beta\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}\Big]
+=-\beta\sum_y\pi(y)\Big[\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}-\frac{r(y)}{\beta}\Big]\\
+&=-\beta\sum_y\pi(y)\log\frac{\pi(y)}{\pi_{\text{ref}}(y)e^{r(y)/\beta}}
+=-\beta\sum_y\pi(y)\Big[\log\frac{\pi(y)}{\pi^\ast(y)}-\log Z\Big]\\
+&=\beta\log Z-\beta\,\mathrm{KL}(\pi\,\|\,\pi^\ast).
+\end{align*}
+(The second line uses $\pi_{\text{ref}}e^{r/\beta}=Z\pi^\ast$, and the last step uses $\sum_y\pi(y)=1$.) $\beta\log Z$ does not depend on $\pi$, and $\mathrm{KL}\ge0$ with equality only when $\pi=\pi^\ast$ (Gibbs' inequality). So the maximum is $\beta\log Z(x)$, attained uniquely at $\pi=\pi^\ast$. $\square$
+
+This result says: the optimal policy under the KL constraint simply \textbf{reweights} the reference policy by $e^{r/\beta}$. As $\beta\to\infty$, $\pi^\ast\to\pi_{\text{ref}}$; as $\beta\to0$, $\pi^\ast$ concentrates on the highest-reward response. But \eqref{eq:adv-15-opt} cannot be used directly: $Z(x)$ sums over all possible responses, and their number is the vocabulary size raised to the sequence length. That is why RLHF uses PPO to \textbf{approximate} it. (In practice the sequence-level KL splits into per-token terms, $\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}=\sum_t\log\frac{\pi(y_t\mid y_{<t})}{\pi_{\text{ref}}(y_t\mid y_{<t})}$; PPO implementations usually treat $-\beta\log\frac{\pi}{\pi_{\text{ref}}}$ as a per-token reward and add the reward model's score only at the last token.)
+
+\subsubsection{DPO: eliminating the reward}
+
+The key step is to read \eqref{eq:adv-15-opt} \textbf{backwards}: given the optimal policy, the reward can be written as
+\begin{equation}
+r(x,y)=\beta\log\frac{\pi^\ast(y\mid x)}{\pi_{\text{ref}}(y\mid x)}+\beta\log Z(x).
+\label{eq:adv-15-inv}
+\end{equation}
+Substitute this into the Bradley--Terry model \eqref{eq:adv-15-bt}. Both responses share the same prompt, so $\beta\log Z(x)$ \textbf{cancels} in the difference:
+\begin{equation}
+P(y_w\succ y_l\mid x)=\sigma\Big(\beta\log\frac{\pi^\ast(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)}-\beta\log\frac{\pi^\ast(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)}\Big).
+\end{equation}
+Now the preference probability depends only on the policy. Replacing $\pi^\ast$ by a parameterized $\pi_\theta$ and doing maximum likelihood on the preference data gives the DPO loss:
+\begin{equation}
+\mathcal L_{\text{DPO}}(\theta)=-\mathbb E_{(x,y_w,y_l)\sim\mathcal D}\Big[\log\sigma\Big(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)}-\beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)}\Big)\Big].
+\label{eq:adv-15-dpo}
+\end{equation}
+It has exactly the form of \eqref{eq:adv-15-rm}, with the "reward model" replaced by $\hat r_\theta(x,y):=\beta\log\frac{\pi_\theta(y\mid x)}{\pi_{\text{ref}}(y\mid x)}$; this is what the DPO paper's subtitle means by "your language model is secretly a reward model".
+
+\paragraph{Why no generality is lost.} Rewards differing by a $c(x)$ belong to the same equivalence class; they induce the same preference distribution and the same optimal policy. For any reward $r$, let $\pi_r$ be the policy given by \eqref{eq:adv-15-opt}; then $\beta\log\frac{\pi_r}{\pi_{\text{ref}}}=r-\beta\log Z(x)$, which is in the same class as $r$. So the parameterization "reward $=\beta\log\pi/\pi_{\text{ref}}$" can represent \textbf{every} equivalence class, and under the Bradley--Terry assumption no expressive power is lost.
+
+\paragraph{The gradient and adaptive weighting.} Write $\hat r_w=\hat r_\theta(x,y_w)$ and $\hat r_l=\hat r_\theta(x,y_l)$. As in the reward-model derivation,
+\begin{equation}
+\nabla_\theta\mathcal L_{\text{DPO}}=-\beta\,\mathbb E\Big[\underbrace{\sigma(\hat r_l-\hat r_w)}_{\text{how wrong the ranking is}}\big(\nabla_\theta\log\pi_\theta(y_w\mid x)-\nabla_\theta\log\pi_\theta(y_l\mid x)\big)\Big].
+\label{eq:adv-15-grad}
+\end{equation}
+Gradient descent moves along $-\nabla\mathcal L$: it raises the log-probability of the good response and lowers that of the bad one; the more wrongly the implicit reward ranks the pair, the larger the weight $\sigma(\hat r_l-\hat r_w)$. The DPO paper's ablation shows that dropping this weight (pushing all examples equally) makes the model degenerate. Since $\log\pi_\theta(y\mid x)=\sum_t\log\pi_\theta(y_t\mid x,y_{<t})$, each example needs just one forward and backward pass per sequence for the two sequences, as simple as supervised fine-tuning.
+
+\paragraph{Exact solution in a toy case.} Suppose there is one prompt and $K$ candidate responses, the preference data come from a BT model with true reward $r^\ast$, and the data are infinite (each ordered pair $(i,j)$ has weight $p_{ij}=\sigma(r^\ast_i-r^\ast_j)$). Let $h_i=\log\frac{\pi(i)}{\pi_{\text{ref}}(i)}$. The expected loss on the unordered pair $\{i,j\}$ is $-[p_{ij}\log\sigma(\Delta)+p_{ji}\log\sigma(-\Delta)]$ with $\Delta=\beta(h_i-h_j)$. This is a cross-entropy in $\sigma(\Delta)$, minimized at $\sigma(\Delta)=p_{ij}$, i.e.\ $\beta(h_i-h_j)=r^\ast_i-r^\ast_j$. Taking $h=r^\ast/\beta+\text{const}$ satisfies all pairs at once, so the global optimum is exactly $\pi\propto\pi_{\text{ref}}e^{r^\ast/\beta}=\pi^\ast$, and the minimum loss equals the average binary entropy $H(p_{ij})$ over pairs. The code below verifies this.
+
+\subsection{Complexity}
+
+Let $N$ be the policy's parameter count and $T$ the response length. One forward pass costs about $2NT$ floating-point operations, forward plus backward about $6NT$.
+
+\begin{center}
+\begin{tabular}{p{2.3cm}p{6.3cm}p{6.3cm}}
+\toprule
+& RLHF (PPO) & DPO\\
+\midrule
+Models in memory & policy, reference, reward model, value network & policy (+ reference, or its precomputed log-probs)\\
+Sampling needed? & yes: autoregressively generate $T$ tokens per step & no: only a fixed preference dataset\\
+Compute per example & generation $\approx2NT$ (sequential, bandwidth bound) & two sequences: $2\times6NT$\\
+& + reference/reward forward + several epochs of value and policy updates & + reference forward $2\times2NT$ (can be precomputed)\\
+Data & online: fresh samples from the current policy & offline: a fixed dataset\\
+Hyper\-parameters & many (clipping, GAE, KL coefficient, epochs, \ldots) & few (mainly $\beta$ and learning rate)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Reward-model training: $K$ responses per prompt yield $\binom K2$ pairs but need only $K$ forward passes; the comparisons themselves are $O(K^2)$ scalar operations, negligible. The price of DPO's cheapness is being offline: it can only redistribute probability among responses the data cover, and regions outside the data are uncontrolled; online methods use fresh samples from the current policy every round, with a higher ceiling but much higher cost.
+
+\subsection{PyTorch implementation}
+
+A minimal but complete DPO: one prompt, 4 candidate responses, and a policy that is a softmax over 4 logits. Preference data are generated from a hidden true reward $r^\ast=(2,1,0,-1)$ by the BT model (we use the expected weights directly, equivalent to infinitely many comparisons). The reference policy deliberately favors the third response; we check whether DPO moves probability to the truly best first response, and compare with the closed form \eqref{eq:adv-15-opt}.
+
+\begin{lstlisting}
+import torch
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+K, beta = 4, 0.5                                   # 4 candidate responses to one prompt
+r_true = torch.tensor([2.0, 1.0, 0.0, -1.0])       # hidden "human" reward (unknown to learner)
+ref_logits = torch.tensor([0.0, 0.5, 1.0, 0.5])    # reference (SFT) policy prefers response 2
+logp_ref = F.log_softmax(ref_logits, -1)
+
+# Preference data: all ordered pairs (i, j), weighted by the Bradley-Terry
+# probability that a labeler prefers i over j. This is the expected DPO loss.
+pairs = [(i, j) for i in range(K) for j in range(K) if i != j]
+w = torch.tensor([torch.sigmoid(r_true[i] - r_true[j]).item() for i, j in pairs])
+win = torch.tensor([i for i, _ in pairs]); lose = torch.tensor([j for _, j in pairs])
+
+def dpo_loss(logits):
+    logp = F.log_softmax(logits, -1)
+    h = logp - logp_ref                            # log pi / pi_ref per response
+    margin = beta * (h[win] - h[lose])
+    return -(w * F.logsigmoid(margin)).sum() / w.sum()
+
+logits = ref_logits.clone().requires_grad_(True)   # policy starts at the reference
+opt = torch.optim.Adam([logits], lr=0.05)
+for step in range(2001):
+    loss = dpo_loss(logits)
+    if step in (0, 50, 200, 500, 2000):
+        p = F.softmax(logits, -1).detach()
+        print("step %4d  loss %.4f  pi =" % (step, loss.item()), p.numpy().round(3))
+    opt.zero_grad(); loss.backward(); opt.step()
+
+# Theory: the optimum is pi* proportional to pi_ref * exp(r / beta).
+pi_star = F.softmax(logp_ref + r_true / beta, -1)
+print("closed-form pi* =", pi_star.numpy().round(3))
+implied = beta * (F.log_softmax(logits, -1) - logp_ref).detach()
+print("implied reward (centered):", (implied - implied.mean()).numpy().round(3))
+print("true reward    (centered):", (r_true - r_true.mean()).numpy().round(3))
+\end{lstlisting}
+
+The output from an actual run:
+\begin{lstlisting}
+step    0  loss 0.6931  pi = [0.143 0.235 0.387 0.235]
+step   50  loss 0.4616  pi = [0.595 0.299 0.09  0.017]
+step  200  loss 0.4447  pi = [0.783 0.175 0.039 0.003]
+step  500  loss 0.4447  pi = [0.783 0.175 0.039 0.003]
+step 2000  loss 0.4447  pi = [0.783 0.175 0.039 0.003]
+closed-form pi* = [0.783 0.175 0.039 0.003]
+implied reward (centered): [ 1.5  0.5 -0.5 -1.5]
+true reward    (centered): [ 1.5  0.5 -0.5 -1.5]
+\end{lstlisting}
+Reading the output: (1) At the start $\pi=\pi_{\text{ref}}$, all margins are 0, and the loss is exactly $\log2\approx0.6931$. (2) The best response's probability rises from 0.143 to 0.783, while the third response favored by the reference drops from 0.387 to 0.039. (3) The converged policy matches the closed-form $\pi^\ast$ digit for digit; the implied reward $\beta\log\pi/\pi_{\text{ref}}$, after removing its mean, recovers the true reward exactly (up to a constant, which is precisely the non-identifiability). (4) The minimum loss 0.4447 can be computed by hand: among the 6 unordered pairs, 3, 2 and 1 pairs have reward differences 1, 2 and 3, with binary entropies about 0.5822, 0.3653 and 0.1909, whose average is $(3\times0.5822+2\times0.3653+0.1909)/6\approx0.4447$.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Christiano et al. (2017). Deep Reinforcement Learning from Human Preferences}]
+\textbf{Link}: \href{https://arxiv.org/abs/1706.03741}{arXiv:1706.03741} (NeurIPS 2017)\par
+\textbf{Problem}: For many tasks the goal is hard to write down as a reward function (e.g.\ "do a nice backflip"), and having a human score every step is too expensive.\par
+\textbf{Key idea}: Have a human compare two very short clips of behavior and pick the better one; train a reward predictor on these comparisons with the Bradley--Terry model, then optimize the learned reward with reinforcement learning.\par
+\textbf{How it works}: The policy, the reward predictor and the human labeling run asynchronously; experiments use Atari games and MuJoCo simulated robotics, and the clip pairs on which the predictor is most "uncertain" are sent to the human.\par
+\textbf{Known for}: The paper reports that feedback on a very small fraction of the agent's interactions (under 1\%) is enough to approach the performance of training on the true reward in many tasks, and that it can teach the agent novel behaviors whose rewards are hard to hand-write (such as a backflip).\par
+\textbf{Limitations and follow-ups}: The policy exploits the reward predictor, so new labels must be collected continually; human comparisons are themselves noisy and inconsistent. It laid the basic framework for later RLHF on language models (summarization in Stiennon et al.\ 2020, InstructGPT).\par
+\textbf{What to focus on}: The reward predictor's loss in Section 2 (which is exactly this section's \eqref{eq:adv-15-rm}) and the discussion of how a reward learned offline gets exploited.
+\end{paperbox}
+
+\begin{paperbox}[title={Ouyang et al. (2022). Training Language Models to Follow Instructions with Human Feedback}]
+\textbf{Link}: \href{https://arxiv.org/abs/2203.02155}{arXiv:2203.02155} (NeurIPS 2022)\par
+\textbf{Problem}: Bigger language models are not necessarily more helpful: they make up facts, produce harmful content and do not follow the user's intent.\par
+\textbf{Key idea}: A three-step pipeline: supervised fine-tuning (SFT) $\to$ train a reward model on ranking data $\to$ optimize the KL-penalized objective with PPO; plus mixing pretraining gradients into PPO (PPO-ptx) to reduce performance regressions on public benchmarks (the "alignment tax").\par
+\textbf{How it works}: Prompts come mainly from real user requests to the OpenAI API and from prompts written by labelers; about 40 labelers; the reward model is 6B (the paper notes that training a 175B reward model was unstable).\par
+\textbf{Known for}: The paper reports that labelers prefer the 1.3B-parameter InstructGPT over the 175B GPT-3; it is more truthful on TruthfulQA and produces somewhat fewer harmful outputs, but shows no clear improvement on bias benchmarks.\par
+\textbf{Limitations and follow-ups}: The model is "aligned" to the preferences of a small group of labelers and researchers; it still makes simple mistakes and can be induced to produce harmful content. DPO and other methods later tried to simplify its RL part.\par
+\textbf{What to focus on}: The three-step pipeline and loss functions in Section 3; the labeling guidelines in the appendix; the discussion of "aligned to whom".
+\end{paperbox}
+
+\begin{paperbox}[title={Rafailov et al. (2023). Direct Preference Optimization: Your Language Model is Secretly a Reward Model}]
+\textbf{Link}: \href{https://arxiv.org/abs/2305.18290}{arXiv:2305.18290} (NeurIPS 2023)\par
+\textbf{Problem}: RLHF needs a separately trained reward model, sampling during training and PPO tuning, which is complex and unstable.\par
+\textbf{Key idea}: Use the closed-form solution \eqref{eq:adv-15-opt} of the KL-constrained objective as a change of variables, writing the reward as a log-probability ratio of the policy; substituting into the Bradley--Terry model yields a classification-style loss \eqref{eq:adv-15-dpo} that depends only on the policy.\par
+\textbf{How it works}: Compare with PPO and other methods on controlled sentiment generation (IMDb), summarization (TL;DR) and single-turn dialogue (Anthropic HH); judge win rates with GPT-4, and check the reliability of GPT-4's judgments with a human study.\par
+\textbf{Known for}: The paper reports that on the sentiment task DPO's reward--KL frontier dominates PPO's, and that on summarization and dialogue its win rates match or exceed PPO's, with a much simpler implementation.\par
+\textbf{Limitations and follow-ups}: DPO is offline and can only use responses the data cover; when preferences are nearly deterministic it pushes the margin too far (IPO targets this); during training the log-probability of the preferred response is often observed to decrease too. Some studies (e.g.\ Xu et al.\ 2024) report that well-tuned PPO can still beat DPO on some tasks.\par
+\textbf{What to focus on}: The derivation in Section 4 and the theoretical analysis in Section 5 (equivalence classes and the "reward model" interpretation); the weighting term in the gradient and its ablation.
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Calculation) A reward model scores the good response $r_w=1$ and the bad one $r_l=0$. (a) Compute this pair's loss in \eqref{eq:adv-15-rm} and $\partial\mathcal L/\partial r_w$. (b) What happens if 5 is added to both scores? What does it show?
+\end{exercise}
+\begin{solution}
+(a) $\sigma(1)\approx0.7311$, loss $-\ln0.7311\approx0.3133$; $\partial\mathcal L/\partial r_w=-\sigma(-1)\approx-0.2689$ (gradient descent keeps raising $r_w$). (b) The difference is unchanged, so the loss and gradients are unchanged: the reward is determined only up to a constant that does not depend on the response, which is the non-identifiability.
+\end{solution}
+
+\begin{exercise}
+(Derivation) For finitely many responses, solve \eqref{eq:adv-15-klobj} directly with a Lagrange multiplier (constraint $\sum_y\pi(y)=1$) to obtain \eqref{eq:adv-15-opt}.
+\end{exercise}
+\begin{solution}
+The Lagrangian is $\mathcal F=\sum_y\pi(y)r(y)-\beta\sum_y\pi(y)\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}+\lambda(\sum_y\pi(y)-1)$. Setting the partial derivative in $\pi(y)$ to 0: $r(y)-\beta\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}-\beta+\lambda=0$, so $\pi(y)=\pi_{\text{ref}}(y)\exp\big(r(y)/\beta\big)\exp\big((\lambda-\beta)/\beta\big)$. The last factor does not depend on $y$ and is fixed to $1/Z$ by normalization. The objective is strictly concave in $\pi$ ($-\pi\log\pi$ is strictly concave), so the stationary point is the unique maximizer. The constraint $\pi(y)>0$ is satisfied automatically.
+\end{solution}
+
+\begin{exercise}
+(Calculation) Three responses, uniform $\pi_{\text{ref}}$, $r=(1,0,-1)$. (a) Compute $\pi^\ast$ for $\beta=1$ and for $\beta=0.5$. (b) For $\beta=1$, compute the expected reward, $\mathrm{KL}(\pi^\ast\|\pi_{\text{ref}})$ and the objective value $J(\pi^\ast)$, and verify $J(\pi^\ast)=\beta\log Z$.
+\end{exercise}
+\begin{solution}
+(a) $\beta=1$: weights $e^{1},e^{0},e^{-1}=2.7183,1,0.3679$, sum 4.0862, $\pi^\ast\approx(0.665,0.245,0.090)$. $\beta=0.5$: weights $e^2,1,e^{-2}=7.3891,1,0.1353$, sum 8.5244, $\pi^\ast\approx(0.867,0.117,0.016)$. The smaller $\beta$, the closer to "pick only the best". (b) Expected reward $0.665-0.090=0.575$. $\log(\pi^\ast/\pi_{\text{ref}})=r-\log Z$ with $Z=4.0862/3=1.3621$ and $\log Z\approx0.3090$, giving $0.691,-0.309,-1.309$; $\mathrm{KL}=0.665\times0.691+0.245\times(-0.309)+0.090\times(-1.309)\approx0.266$. $J=0.575-0.266=0.309\approx\log Z$, as claimed.
+\end{solution}
+
+\begin{exercise}
+(Derivation and discussion) Suppose a pair $(y_w,y_l)$ appears many times in the dataset and labelers always choose $y_w$ (deterministic preference). (a) Show that the infimum of the DPO loss is then 0 but is not attained, and that optimization drives $\pi_\theta(y_l\mid x)/\pi_{\text{ref}}(y_l\mid x)\to0$ regardless of $\beta$. (b) How does this conflict with the purpose of the KL constraint in \eqref{eq:adv-15-klobj}?
+\end{exercise}
+\begin{solution}
+(a) This pair's loss is $-\log\sigma(\beta(h_w-h_l))$, which decreases monotonically in the margin and tends to 0 as the margin $\to\infty$; no finite margin is a minimum. The most direct way to increase the margin is $h_l=\log\frac{\pi_\theta(y_l)}{\pi_{\text{ref}}(y_l)}\to-\infty$; $\beta$ changes only the speed, not the limit. (b) In RLHF the KL term pulls the policy back toward the reference, and a finite reward difference leads only to a finite probability ratio. In DPO the KL enters only \textbf{implicitly} through the BT likelihood: an empirical win rate of 1 amounts to "an infinite reward difference", the KL constraint loses its effect, and overfitting is easy. IPO and related methods fix this by regressing the margin to a finite target; in practice early stopping, label smoothing or a larger $\beta$ are also used.
+\end{solution}
+
+\begin{exercise}
+(Derivation) Derive the gradient \eqref{eq:adv-15-grad} from \eqref{eq:adv-15-dpo}. At the start of training, when $\pi_\theta=\pi_{\text{ref}}$, what is the weight $\sigma(\hat r_l-\hat r_w)$?
+\end{exercise}
+\begin{solution}
+Let $u=\hat r_w-\hat r_l$ and $\mathcal L=-\log\sigma(u)$, so $d\mathcal L/du=-\sigma(-u)$. Also $\nabla_\theta u=\beta(\nabla_\theta\log\pi_\theta(y_w)-\nabla_\theta\log\pi_\theta(y_l))$ ($\pi_{\text{ref}}$ does not depend on $\theta$). The chain rule gives $\nabla_\theta\mathcal L=-\beta\sigma(-u)(\nabla\log\pi_\theta(y_w)-\nabla\log\pi_\theta(y_l))$, and $\sigma(-u)=\sigma(\hat r_l-\hat r_w)$. At the start $\hat r_w=\hat r_l=0$, so the weight is $\sigma(0)=1/2$ and all examples are treated equally; afterwards correctly ranked examples get smaller weights and wrongly ranked ones larger.
+\end{solution}
+
+\begin{exercise}
+(Coding) Implement sequence-level DPO and SimPO losses. The inputs are the per-token logits and labels for the good and bad responses, plus a mask that is 1 only on response tokens. SimPO uses no reference model; it uses length-normalized log-probabilities and subtracts a margin $\gamma$.
+\end{exercise}
+\begin{solution}
+First sum the per-token log-probabilities over the response, then apply the formulas:
+\begin{lstlisting}
+def seq_logp(logits, labels, mask):
+    # logits: (B, T, V); labels, mask: (B, T); mask = 1 on response tokens
+    lp = torch.gather(F.log_softmax(logits, -1), 2, labels[..., None])[..., 0]
+    return (lp * mask).sum(-1), mask.sum(-1)
+
+def dpo_loss(pw, pl, rw, rl, beta=0.1):
+    # pw, pl: policy log-probs; rw, rl: reference log-probs (precomputed)
+    return -F.logsigmoid(beta * ((pw - rw) - (pl - rl))).mean()
+
+def simpo_loss(pw, nw, pl, nl, beta=2.0, gamma=1.0):
+    # nw, nl: response lengths; no reference model needed
+    return -F.logsigmoid(beta * (pw / nw - pl / nl) - gamma).mean()
+\end{lstlisting}
+The values of $\beta,\gamma$ here are only examples. Note: the labels must be shifted by one relative to the logits (the logits at position $t$ predict token $t+1$), and the mask is 0 on the prompt. We checked with random tensors that \texttt{dpo\_loss} equals exactly $\log2\approx0.6931$ when the policy equals the reference.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Schulman et al.\ (2017), PPO: \href{https://arxiv.org/abs/1707.06347}{arXiv:1707.06347}.
+  \item Azar et al.\ (2023), IPO and a unified view of preference learning: \href{https://arxiv.org/abs/2310.12036}{arXiv:2310.12036}.
+  \item Meng et al.\ (2024), SimPO: \href{https://arxiv.org/abs/2405.14734}{arXiv:2405.14734}.
+  \item Sutton \& Barto, \emph{Reinforcement Learning: An Introduction}, 2nd edition (free on the author's page): \href{http://incompleteideas.net/book/the-book-2nd.html}{incompleteideas.net}.
+  \item Hugging Face TRL library documentation (with DPO and PPO implementations): \href{https://huggingface.co/docs/trl}{huggingface.co/docs/trl}.
+\end{itemize}

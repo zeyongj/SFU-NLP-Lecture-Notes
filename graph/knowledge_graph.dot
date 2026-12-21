@@ -11,6 +11,9 @@ digraph KG {
     gd [label="梯度下降\nGradient descent / SGD", fillcolor="#E8E8E8"];
     entropy [label="熵与交叉熵\nEntropy & cross-entropy", fillcolor="#E8E8E8"];
     mle [label="最大似然估计\nMaximum likelihood", fillcolor="#E8E8E8"];
+    kl [label="KL 散度\nKL divergence", fillcolor="#E8E8E8"];
+    autodiff [label="自动微分\nAutomatic differentiation", fillcolor="#E8E8E8"];
+    map [label="MAP 与共轭先验\nMAP & conjugate priors", fillcolor="#E8E8E8"];
   }
   subgraph cluster_classic { label="经典统计 NLP"; style="rounded,dashed"; color="#999999"; fontsize=15;
     token [label="分词\nTokenization", fillcolor="#FFE0B2"];
@@ -25,6 +28,8 @@ digraph KG {
     logreg [label="逻辑回归\nLogistic regression", fillcolor="#FFE0B2"];
     softmax [label="Softmax\nSoftmax", fillcolor="#FFE0B2"];
     reg [label="正则化\nRegularization", fillcolor="#FFE0B2"];
+    zipf [label="Zipf 与 Heaps 定律\nZipf's and Heaps' laws", fillcolor="#FFE0B2"];
+    kn [label="Kneser-Ney 平滑\nKneser-Ney smoothing", fillcolor="#FFE0B2"];
   }
   subgraph cluster_repr { label="表示学习"; style="rounded,dashed"; color="#999999"; fontsize=15;
     onehot [label="独热向量\nOne-hot vector", fillcolor="#C8E6C9"];
@@ -36,6 +41,7 @@ digraph KG {
     ffnn [label="前馈神经网络\nFeed-forward NN", fillcolor="#C8E6C9"];
     backprop [label="反向传播\nBackpropagation", fillcolor="#C8E6C9"];
     ctxemb [label="上下文词向量\nContextual embeddings", fillcolor="#C8E6C9"];
+    init [label="参数初始化 (Xavier/He)\nInitialization (Xavier/He)", fillcolor="#C8E6C9"];
   }
   subgraph cluster_seq { label="序列模型"; style="rounded,dashed"; color="#999999"; fontsize=15;
     tagging [label="序列标注 (POS/NER)\nSequence tagging", fillcolor="#B3E5FC"];
@@ -49,6 +55,11 @@ digraph KG {
     decode [label="解码策略\nDecoding (beam, top-p)", fillcolor="#B3E5FC"];
     bleu [label="BLEU\nBLEU", fillcolor="#B3E5FC"];
     attn [label="注意力机制\nAttention", fillcolor="#B3E5FC"];
+    fwdbwd [label="前向-后向算法\nForward-backward", fillcolor="#B3E5FC"];
+    em [label="EM / Baum-Welch\nEM / Baum-Welch", fillcolor="#B3E5FC"];
+    bptt [label="随时间反向传播\nBPTT", fillcolor="#B3E5FC"];
+    gradclip [label="梯度裁剪\nGradient clipping", fillcolor="#B3E5FC"];
+    semiring [label="半环动态规划\nSemiring DP", fillcolor="#B3E5FC"];
   }
   subgraph cluster_tfm { label="Transformer 与预训练"; style="rounded,dashed"; color="#999999"; fontsize=15;
     selfattn [label="自注意力\nSelf-attention", fillcolor="#D1C4E9"];
@@ -60,6 +71,9 @@ digraph KG {
     bert [label="BERT (掩码 LM)\nBERT / MLM", fillcolor="#D1C4E9"];
     gpt [label="GPT (自回归)\nGPT / autoregressive", fillcolor="#D1C4E9"];
     t5 [label="T5 / BART\nEncoder-decoder (T5)", fillcolor="#D1C4E9"];
+    causalmask [label="因果掩码\nCausal mask", fillcolor="#D1C4E9"];
+    kvcache [label="KV 缓存\nKV cache", fillcolor="#D1C4E9"];
+    finetune [label="微调\nFine-tuning", fillcolor="#D1C4E9"];
   }
   subgraph cluster_use { label="使用与适配 LLM"; style="rounded,dashed"; color="#999999"; fontsize=15;
     prompt [label="提示与上下文学习\nPrompting / ICL", fillcolor="#F8BBD0"];
@@ -71,6 +85,9 @@ digraph KG {
     rope [label="RoPE\nRotary position emb.", fillcolor="#F8BBD0"];
     moe [label="混合专家\nMixture of Experts", fillcolor="#F8BBD0"];
     gqa [label="GQA / MLA\nGQA / MLA", fillcolor="#F8BBD0"];
+    selfcons [label="自洽性\nSelf-consistency", fillcolor="#F8BBD0"];
+    rmsnorm [label="RMSNorm 与前置归一化\nRMSNorm & pre-norm", fillcolor="#F8BBD0"];
+    swiglu [label="门控激活 SwiGLU\nSwiGLU gating", fillcolor="#F8BBD0"];
   }
   subgraph cluster_post { label="后训练与推理"; style="rounded,dashed"; color="#999999"; fontsize=15;
     sft [label="指令微调\nInstruction tuning (SFT)", fillcolor="#FFCDD2"];
@@ -81,6 +98,11 @@ digraph KG {
     grpo [label="GRPO\nGRPO", fillcolor="#FFCDD2"];
     reasoning [label="推理模型\nReasoning models", fillcolor="#FFCDD2"];
     prm [label="过程奖励模型\nProcess reward model", fillcolor="#FFCDD2"];
+    bt [label="Bradley-Terry 模型\nBradley-Terry model", fillcolor="#FFCDD2"];
+    klopt [label="KL 约束下的最优策略\nKL-regularized optimal policy", fillcolor="#FFCDD2"];
+    policygrad [label="策略梯度 (REINFORCE)\nPolicy gradient (REINFORCE)", fillcolor="#FFCDD2"];
+    ppo [label="PPO 截断目标\nPPO clipped objective", fillcolor="#FFCDD2"];
+    verifsearch [label="验证器引导的搜索\nVerifier-guided search", fillcolor="#FFCDD2"];
   }
   subgraph cluster_scale { label="规模与效率"; style="rounded,dashed"; color="#999999"; fontsize=15;
     scaling [label="规模定律\nScaling laws", fillcolor="#FFF9C4"];
@@ -89,12 +111,17 @@ digraph KG {
     distill [label="知识蒸馏\nDistillation", fillcolor="#FFF9C4"];
     quant [label="量化与剪枝\nQuantization / pruning", fillcolor="#FFF9C4"];
     tts [label="测试时计算\nTest-time compute", fillcolor="#FFF9C4"];
+    computeopt [label="计算最优分配\nCompute-optimal allocation", fillcolor="#FFF9C4"];
+    bestofn [label="best-of-N 与 pass@k\nBest-of-N & pass@k", fillcolor="#FFF9C4"];
   }
   subgraph cluster_struct { label="句法结构"; style="rounded,dashed"; color="#999999"; fontsize=15;
     cfg [label="上下文无关文法\nCFG / PCFG", fillcolor="#D7CCC8"];
     cky [label="CKY 算法\nCKY", fillcolor="#D7CCC8"];
     dep [label="依存句法\nDependency parsing", fillcolor="#D7CCC8"];
     shiftreduce [label="移进-归约\nTransition-based", fillcolor="#D7CCC8"];
+    chomsky [label="Chomsky 层级\nChomsky hierarchy", fillcolor="#D7CCC8"];
+    insideout [label="内向-外向算法\nInside-outside algorithm", fillcolor="#D7CCC8"];
+    mst [label="最大生成树 (Chu-Liu/Edmonds)\nMaximum spanning tree (Chu-Liu/Edmonds)", fillcolor="#D7CCC8"];
   }
   subgraph cluster_rag { label="检索与智能体"; style="rounded,dashed"; color="#999999"; fontsize=15;
     bm25 [label="稀疏检索 BM25\nSparse retrieval", fillcolor="#B2DFDB"];
@@ -103,6 +130,7 @@ digraph KG {
     ann [label="近似最近邻\nANN (HNSW, FAISS)", fillcolor="#B2DFDB"];
     rag [label="检索增强生成\nRAG", fillcolor="#B2DFDB"];
     agent [label="LLM 智能体\nLLM agents", fillcolor="#B2DFDB"];
+    irmetric [label="检索评测 (MRR/nDCG)\nRetrieval metrics (MRR/nDCG)", fillcolor="#B2DFDB"];
   }
   subgraph cluster_ground { label="接地与多模态"; style="rounded,dashed"; color="#999999"; fontsize=15;
     grounding [label="符号接地\nGrounding", fillcolor="#DCEDC8"];
@@ -110,6 +138,8 @@ digraph KG {
     vlm [label="视觉语言模型\nVLM (LLaVA)", fillcolor="#DCEDC8"];
     t2i [label="文生图/3D\nText-to-image / 3D", fillcolor="#DCEDC8"];
     vla [label="视觉-语言-动作\nVLA models", fillcolor="#DCEDC8"];
+    zeroshot [label="零样本分类\nZero-shot classification", fillcolor="#DCEDC8"];
+    fusion [label="多模态融合\nMultimodal fusion", fillcolor="#DCEDC8"];
   }
   subgraph cluster_eval { label="评测与安全"; style="rounded,dashed"; color="#999999"; fontsize=15;
     bench [label="基准测试\nBenchmarks", fillcolor="#CFD8DC"];
@@ -117,6 +147,11 @@ digraph KG {
     jailbreak [label="越狱与防御\nJailbreaks & defenses", fillcolor="#CFD8DC"];
     formal [label="形式化数学\nFormal math (Lean)", fillcolor="#CFD8DC"];
     interp [label="可解释性\nInterpretability", fillcolor="#CFD8DC"];
+    sigtest [label="显著性检验\nSignificance testing (McNemar, bootstrap)", fillcolor="#CFD8DC"];
+    contam [label="数据污染\nData contamination", fillcolor="#CFD8DC"];
+    artifact [label="标注伪迹\nAnnotation artifacts", fillcolor="#CFD8DC"];
+    ablation [label="消融与析因设计\nAblation & factorial design", fillcolor="#CFD8DC"];
+    smoothing [label="随机平滑防御\nRandomized smoothing (SmoothLLM)", fillcolor="#CFD8DC"];
   }
   subgraph cluster_adv { label="CMPT 839 进阶"; style="rounded,dashed"; color="#999999"; fontsize=15;
     ssm [label="状态空间模型\nSSM (Mamba)", fillcolor="#FFCCBC"];
@@ -127,6 +162,8 @@ digraph KG {
     selfevolve [label="自我进化智能体\nSelf-evolving agents", fillcolor="#FFCCBC"];
     selfverify [label="自我验证推理\nSelf-verification", fillcolor="#FFCCBC"];
     openmodel [label="全开放模型\nFully open models", fillcolor="#FFCCBC"];
+    zoh [label="离散化（零阶保持）\nDiscretization (ZOH)", fillcolor="#FFCCBC"];
+    scan [label="并行扫描\nParallel scan", fillcolor="#FFCCBC"];
   }
   prob -> bayes [label="基础"];
   prob -> lm [label="基础"];
@@ -246,4 +283,78 @@ digraph KG {
   modern -> openmodel [label="实例"];
   lora -> linattn [label="LoLCATs"];
   data -> openmodel [label="公开"];
+  entropy -> kl [label="推广"];
+  kl -> mle [label="等价于"];
+  deriv -> autodiff [label="自动化"];
+  autodiff -> backprop [label="反向模式"];
+  zipf -> smooth [label="导致稀疏"];
+  zipf -> bpe [label="词表增长"];
+  chomsky -> cfg [label="包含"];
+  chomsky -> ngram [label="有限状态"];
+  smooth -> kn [label="最佳方法"];
+  kn -> ppl [label="降低"];
+  mle -> map [label="加先验"];
+  map -> smooth [label="解释"];
+  map -> reg [label="解释"];
+  init -> ffnn [label="训练前提"];
+  init -> vanish [label="缓解"];
+  w2v -> ppmi [label="隐式分解"];
+  hmm -> fwdbwd [label="算法"];
+  viterbi -> fwdbwd [label="同为 DP"];
+  fwdbwd -> em [label="用于"];
+  mle -> em [label="推广"];
+  em -> hmm [label="训练"];
+  fwdbwd -> crf [label="用于"];
+  backprop -> bptt [label="推广"];
+  bptt -> rnn [label="训练"];
+  bptt -> vanish [label="问题"];
+  gradclip -> vanish [label="缓解爆炸"];
+  causalmask -> selfattn [label="用于"];
+  causalmask -> gpt [label="组件"];
+  kvcache -> gpt [label="加速"];
+  gqa -> kvcache [label="降复杂度"];
+  pretrain -> finetune [label="下一步"];
+  finetune -> bert [label="适配"];
+  peft -> finetune [label="改进"];
+  bench -> sigtest [label="需要"];
+  contam -> bench [label="问题"];
+  contam -> data [label="解决"];
+  artifact -> bench [label="问题"];
+  cot -> selfcons [label="改进"];
+  tts -> selfcons [label="实例"];
+  modern -> rmsnorm [label="组件"];
+  modern -> swiglu [label="组件"];
+  ffnn -> swiglu [label="改进"];
+  bt -> rm [label="基础"];
+  bt -> dpo [label="基础"];
+  rlhf -> klopt [label="最优解"];
+  klopt -> dpo [label="推导出"];
+  policygrad -> ppo [label="改进"];
+  ppo -> rlhf [label="算法"];
+  ppo -> grpo [label="去掉评论家"];
+  policygrad -> rlvr [label="算法"];
+  scaling -> computeopt [label="推导出"];
+  computeopt -> chinchilla [label="实例"];
+  bestofn -> tts [label="基础"];
+  prob -> sigtest [label="基础"];
+  sigtest -> analysis [label="配合"];
+  ablation -> analysis [label="组成"];
+  cky -> insideout [label="max 换成 sum"];
+  insideout -> cfg [label="估计"];
+  dep -> mst [label="方法"];
+  irmetric -> bm25 [label="评测"];
+  irmetric -> dense [label="评测"];
+  softmax -> contrast [label="损失"];
+  smoothing -> jailbreak [label="防御"];
+  formal -> verifsearch [label="提供"];
+  verifsearch -> tts [label="用于"];
+  clip -> zeroshot [label="用于"];
+  logreg -> zeroshot [label="思想相近"];
+  fusion -> vlm [label="组件"];
+  viterbi -> semiring [label="推广"];
+  cky -> semiring [label="推广"];
+  zoh -> ssm [label="组件"];
+  scan -> ssm [label="加速"];
+  linattn -> rnn [label="思想相近"];
+  mle -> policygrad [label="加权版本"];
 }

@@ -1,0 +1,271 @@
+\advsection{逻辑回归与反向传播的数学}
+\label{sec:adv-05}
+
+本节假设你已经掌握线性代数（矩阵乘法、转置、半正定矩阵）、多元微积分（偏导数、梯度、链式法则）和基础概率；入门部分里的 sigmoid、softmax、交叉熵和 XOR 例子是这里的出发点。我们要做三件事：把“梯度 = 误差 × 输入”严格推出来，证明逻辑回归的损失是凸的，再亲手推导一个两层网络的反向传播。
+
+\subsection{完整推导}
+
+\subsubsection{sigmoid 的导数与二分类交叉熵的梯度}
+
+$\sigma(z)=(1+e^{-z})^{-1}$。直接求导：
+\begin{equation}
+\sigma'(z)=\frac{e^{-z}}{(1+e^{-z})^2}=\frac{1}{1+e^{-z}}\cdot\frac{e^{-z}}{1+e^{-z}}=\sigma(z)\big(1-\sigma(z)\big).
+\label{eq:adv-05-sigmoid-deriv}
+\end{equation}
+单个样本的损失是 $L=-[y\log\hat y+(1-y)\log(1-\hat y)]$，$\hat y=\sigma(z)$，$z=\bm w\cdot\bm x+b$。先对 $\hat y$ 求导，再乘 $\sigma'(z)$：
+\begin{equation}
+\frac{\partial L}{\partial z}=\Big(-\frac{y}{\hat y}+\frac{1-y}{1-\hat y}\Big)\hat y(1-\hat y)=-y(1-\hat y)+(1-y)\hat y=\hat y-y .
+\label{eq:adv-05-dz}
+\end{equation}
+由于 $\partial z/\partial w_j=x_j$，$\partial z/\partial b=1$，链式法则给出入门部分的结论 $\nabla_{\bm w}L=(\hat y-y)\bm x$，$\partial L/\partial b=\hat y-y$。sigmoid 导数里的 $\hat y(1-\hat y)$ 和对数损失的分母恰好抵消，这不是巧合：交叉熵是伯努利分布的负对数似然，而 sigmoid 是伯努利分布的“典范连接函数”（canonical link）。
+
+\subsubsection{softmax 的雅可比矩阵与多分类梯度}
+
+$p_i=e^{z_i}/\sum_k e^{z_k}$。对 $z_j$ 求导，分 $i=j$ 和 $i\ne j$ 两种情况，合起来写成
+\begin{equation}
+\frac{\partial p_i}{\partial z_j}=p_i(\delta_{ij}-p_j),\qquad\text{即}\quad J=\mathrm{diag}(\bm p)-\bm p\bm p^\top .
+\label{eq:adv-05-softmax-jac}
+\end{equation}
+损失 $L=-\sum_i y_i\log p_i$（$\bm y$ 为独热向量）。于是
+\[
+\frac{\partial L}{\partial z_j}=-\sum_i\frac{y_i}{p_i}\,p_i(\delta_{ij}-p_j)=-y_j+p_j\sum_i y_i=p_j-y_j ,
+\]
+也就是 $\nabla_{\bm z}L=\bm p-\bm y$。若 $\bm z=W\bm x+\bm b$，则 $\nabla_WL=(\bm p-\bm y)\bm x^\top$。二分类的式~\eqref{eq:adv-05-dz} 是它的特例。
+
+\subsubsection{凸性：黑塞矩阵是半正定的}
+
+对 $N$ 个样本求平均的二分类损失 $J(\bm w)=\frac1N\sum_n L_n$（把偏置并进 $\bm w$，在 $\bm x$ 末尾补 1）。由 $\nabla_{\bm w}L_n=(\sigma(\bm w\cdot\bm x_n)-y_n)\bm x_n$ 再求一次导：
+\begin{equation}
+H=\nabla^2_{\bm w}J=\frac1N\sum_n\sigma_n(1-\sigma_n)\,\bm x_n\bm x_n^\top,\qquad \sigma_n=\sigma(\bm w\cdot\bm x_n).
+\label{eq:adv-05-hessian}
+\end{equation}
+对任意向量 $\bm v$，$\bm v^\top H\bm v=\frac1N\sum_n\sigma_n(1-\sigma_n)(\bm v\cdot\bm x_n)^2\ge0$，所以 $H$ 半正定，$J$ 是凸函数，任何局部最小值都是全局最小值。多分类时，对 $\bm z$ 的黑塞矩阵是 $\mathrm{diag}(\bm p)-\bm p\bm p^\top$，而 $\bm v^\top(\mathrm{diag}(\bm p)-\bm p\bm p^\top)\bm v=\sum_ip_iv_i^2-(\sum_ip_iv_i)^2$ 正是“以 $\bm p$ 为分布时 $v$ 的方差”，同样非负；再与线性映射 $\bm z=W\bm x$ 复合不改变凸性。
+
+两点补充：
+\begin{itemize}
+  \item \textbf{凸但不一定有最小值点。} 如果训练数据线性可分，存在 $\bm w^\ast$ 使每个样本都分对；沿 $t\bm w^\ast$ 方向，$t\to\infty$ 时损失严格下降并趋于 0，但永远取不到。此时梯度下降会让 $\|\bm w\|$ 无限增长。
+  \item \textbf{L2 正则让问题严格凸。} 加上 $\frac\lambda2\|\bm w\|^2$ 后黑塞矩阵变为 $H+\lambda I\succeq\lambda I$，严格正定，最小值点存在且唯一。从概率角度看，这等价于给 $\bm w$ 一个高斯先验 $\mathcal N(\bm 0,\lambda^{-1}I)$ 后做 MAP 估计，和上一章“平滑 = 狄利克雷先验”是同一个思路。
+\end{itemize}
+
+\subsubsection{两层网络的反向传播，逐步推导}
+
+考虑一个样本（列向量记法）：
+\begin{equation}
+\bm z_1=W_1\bm x+\bm b_1,\quad \bm h=g(\bm z_1),\quad \bm z_2=W_2\bm h+\bm b_2,\quad \bm p=\softmax(\bm z_2),\quad L=-\log p_y ,
+\label{eq:adv-05-forward}
+\end{equation}
+其中 $W_1\in\R^{m\times d}$，$W_2\in\R^{K\times m}$，$g$ 是逐元素的激活函数。反向传播就是从 $L$ 往回，一个变量一个变量地应用链式法则，每一步只用到“上游梯度”和“本地导数”：
+\begin{align}
+\bm\delta_2&\equiv\frac{\partial L}{\partial\bm z_2}=\bm p-\bm e_y &&\text{（上一小节的结论）}\label{eq:adv-05-bp1}\\
+\frac{\partial L}{\partial W_2}&=\bm\delta_2\bm h^\top,\qquad\frac{\partial L}{\partial\bm b_2}=\bm\delta_2 &&\text{（}\partial z_{2,k}/\partial W_{2,kj}=h_j\text{）}\label{eq:adv-05-bp2}\\
+\frac{\partial L}{\partial\bm h}&=W_2^\top\bm\delta_2 &&\text{（对 }k\text{ 求和）}\label{eq:adv-05-bp3}\\
+\bm\delta_1&\equiv\frac{\partial L}{\partial\bm z_1}=\big(W_2^\top\bm\delta_2\big)\odot g'(\bm z_1) &&\text{（}g\text{ 逐元素作用）}\label{eq:adv-05-bp4}\\
+\frac{\partial L}{\partial W_1}&=\bm\delta_1\bm x^\top,\qquad\frac{\partial L}{\partial\bm b_1}=\bm\delta_1 .\label{eq:adv-05-bp5}
+\end{align}
+式~\eqref{eq:adv-05-bp2} 的验证：$z_{2,k}=\sum_jW_{2,kj}h_j+b_{2,k}$，所以 $\partial L/\partial W_{2,kj}=\sum_i\frac{\partial L}{\partial z_{2,i}}\frac{\partial z_{2,i}}{\partial W_{2,kj}}=\delta_{2,k}h_j$，写成矩阵就是外积 $\bm\delta_2\bm h^\top$。常用的本地导数：$\tanh'(z)=1-\tanh^2(z)$，$\mathrm{ReLU}'(z)=\mathbb 1[z>0]$，$\sigma'(z)=\sigma(z)(1-\sigma(z))$。
+
+两条值得记住的规律：(1) 每一层权重的梯度都是“该层输出端的误差信号 $\bm\delta$”与“该层输入”的外积，和逻辑回归的“误差 × 输入”完全一样；(2) 误差信号往下传一层，就要乘一次 $W^\top$ 和一次 $g'$。层数一多，这个连乘可能越来越小或越来越大，这就是第 8 章要讲的梯度消失和梯度爆炸。
+
+\textbf{小批量（mini-batch）形式}：把 $B$ 个样本按行堆成 $X\in\R^{B\times d}$，并按代码的习惯让 $W_1\in\R^{d\times m}$（即上面 $W_1$ 的转置），则 $Z_1=XW_1+\bm 1\bm b_1^\top$，反向时 $\partial L/\partial W_1=X^\top\Delta_1$，$\partial L/\partial\bm b_1=\Delta_1^\top\bm 1$。如果损失是批平均，$\Delta_2$ 要除以 $B$。下面的代码就是逐行照着这组公式写的。
+
+\subsubsection{初始化：Xavier/Glorot 的方差推导}
+
+为什么不能把权重全设成 0，又为什么不能随便用标准正态？考虑一层 $z_j=\sum_{i=1}^{n_{\text{in}}}W_{ji}x_i$，假设 $W_{ji}$ 与 $x_i$ 相互独立、均值为 0、各自同分布。则
+\begin{equation}
+\mathrm{Var}(z_j)=\sum_{i}\mathbb E[W_{ji}^2]\,\mathbb E[x_i^2]=n_{\text{in}}\,\mathrm{Var}(W)\,\mathrm{Var}(x).
+\label{eq:adv-05-var}
+\end{equation}
+要让前向传播时方差逐层保持不变（在 $\tanh$ 的近似线性区 $\tanh z\approx z$ 内），需要 $\mathrm{Var}(W)=1/n_{\text{in}}$。同理，反向时 $\partial L/\partial x_i=\sum_jW_{ji}\,\partial L/\partial z_j$，要让梯度方差逐层不变，需要 $\mathrm{Var}(W)=1/n_{\text{out}}$。两者一般不能同时满足，Glorot 和 Bengio 取折中：
+\begin{equation}
+\mathrm{Var}(W)=\frac{2}{n_{\text{in}}+n_{\text{out}}}\quad\Longrightarrow\quad W\sim U\!\left[-\sqrt{\tfrac{6}{n_{\text{in}}+n_{\text{out}}}},\ \sqrt{\tfrac{6}{n_{\text{in}}+n_{\text{out}}}}\right],
+\label{eq:adv-05-xavier}
+\end{equation}
+因为均匀分布 $U[-a,a]$ 的方差是 $a^2/3$。对 ReLU，一半的输入被置零，二阶矩减半，对应的修正是 $\mathrm{Var}(W)=2/n_{\text{in}}$（He 初始化）。
+
+\subsection{复杂度分析}
+
+记输入维度 $d$、隐藏层宽度 $m$、类别数 $K$、批大小 $B$、样本数 $N$、训练轮数 $E$，参数总数 $P=dm+mK$（忽略偏置）。
+\begin{itemize}
+  \item \textbf{前向}：一个批次 $O(B(dm+mK))$ 次乘加，主要是两次矩阵乘法。
+  \item \textbf{反向}：式~\eqref{eq:adv-05-bp2}--\eqref{eq:adv-05-bp5} 中每个权重矩阵需要两次同规模的矩阵乘法（一次算权重梯度，一次把误差传给下一层；最底层不必传给输入），所以反向大约是前向的 2 倍，一步训练约为前向的 3 倍。
+  \item \textbf{内存}：参数和梯度 $O(P)$；反向时要用到前向的中间结果 $\bm z_1,\bm h,\bm p$，需存储 $O(B(m+K))$。$\ell$ 层深的网络存激活需要 $O(B\,\ell\,m)$，这常常是显存的瓶颈。
+  \item \textbf{整次训练}：$O(E\,N\,(dm+mK))$。逻辑回归是 $m$ 消失的特例：$O(E\,N\,dK)$。
+\end{itemize}
+
+为什么一定要用反向传播？比较三种求全部 $P$ 个偏导数的办法：
+\begin{center}
+\begin{tabular}{llp{5.2cm}}
+\toprule
+方法 & 计算量（以前向次数计） & 备注\\
+\midrule
+有限差分 & $O(P)$ 次前向 & 有截断与舍入误差，只适合做检查\\
+前向模式自动微分 & $O(P)$ 次（每个输入方向一次） & 输入少、输出多时划算\\
+反向模式（反向传播） & 常数倍（约 2--3 倍） & 输出是标量损失时最划算，但要存激活\\
+\bottomrule
+\end{tabular}
+\end{center}
+今天的模型有上亿甚至上千亿个参数，只有反向模式的“与参数个数无关的常数倍”代价才可行。
+
+\subsection{PyTorch 实现}
+
+下面的代码在 XOR 上训练一个 $2\to4\to1$ 的网络（隐藏层 $\tanh$，输出 sigmoid，二分类交叉熵）。梯度完全按式~\eqref{eq:adv-05-bp1}--\eqref{eq:adv-05-bp5} 手写（按行堆样本的批量形式），初始化用式~\eqref{eq:adv-05-xavier}。程序先在初始点把手写梯度和 PyTorch 自动微分（autograd）的结果比较，再只用手写梯度做全批量梯度下降。
+
+\begin{lstlisting}
+# 2-layer MLP on XOR: manual backprop, checked against autograd, then trained.
+import torch
+torch.manual_seed(0); torch.set_num_threads(1)
+X = torch.tensor([[0., 0.], [0., 1.], [1., 0.], [1., 1.]])
+y = torch.tensor([[0.], [1.], [1.], [0.]])
+d_in, d_h, n = 2, 4, X.shape[0]
+
+def init(fan_in, fan_out):
+    # Xavier/Glorot uniform: U(-a, a), a = sqrt(6 / (fan_in + fan_out))
+    a = (6.0 / (fan_in + fan_out)) ** 0.5
+    return (torch.rand(fan_in, fan_out) * 2 - 1) * a
+
+W1, b1 = init(d_in, d_h), torch.zeros(d_h)
+W2, b2 = init(d_h, 1), torch.zeros(1)
+
+def forward(W1, b1, W2, b2):
+    z1 = X @ W1 + b1          # (n, d_h)
+    h = torch.tanh(z1)        # hidden layer
+    z2 = h @ W2 + b2          # (n, 1) logits
+    p = torch.sigmoid(z2)
+    loss = -(y * torch.log(p) + (1 - y) * torch.log(1 - p)).mean()
+    return z1, h, p, loss
+
+def manual_grads(W1, b1, W2, b2):
+    z1, h, p, loss = forward(W1, b1, W2, b2)
+    dz2 = (p - y) / n                 # dL/dz2: error, averaged over batch
+    dW2 = h.T @ dz2                   # (d_h, 1)
+    db2 = dz2.sum(0)
+    dh = dz2 @ W2.T                   # (n, d_h)
+    dz1 = dh * (1 - h ** 2)           # tanh'(z) = 1 - tanh(z)^2
+    dW1 = X.T @ dz1
+    db1 = dz1.sum(0)
+    return loss, [dW1, db1, dW2, db2]
+
+# 1) gradient check against autograd at the initial point
+params = [t.clone().requires_grad_(True) for t in (W1, b1, W2, b2)]
+_, _, _, loss_ag = forward(*params)
+loss_ag.backward()
+_, g_manual = manual_grads(W1, b1, W2, b2)
+err = max((g - p.grad).abs().max().item() for g, p in zip(g_manual, params))
+print("max |manual - autograd| = %.2e" % err)
+
+# 2) train with the manual gradients (full-batch gradient descent)
+lr = 1.0
+for step in range(2001):
+    loss, (dW1, db1, dW2, db2) = manual_grads(W1, b1, W2, b2)
+    W1 -= lr * dW1; b1 -= lr * db1; W2 -= lr * dW2; b2 -= lr * db2
+    if step % 500 == 0:
+        print("step %4d  loss %.4f" % (step, loss.item()))
+_, _, p, _ = forward(W1, b1, W2, b2)
+print("predictions:", [round(v, 3) for v in p.squeeze(1).tolist()])
+\end{lstlisting}
+
+运行 \texttt{python3 xor\_mlp.py}（CPU 上约 2 秒），实际输出如下：
+\begin{lstlisting}
+max |manual - autograd| = 3.73e-09
+step    0  loss 0.7030
+step  500  loss 0.0056
+step 1000  loss 0.0026
+step 1500  loss 0.0017
+step 2000  loss 0.0012
+predictions: [0.0, 0.999, 0.999, 0.002]
+\end{lstlisting}
+手写梯度与 autograd 的最大差异约为 $4\times10^{-9}$，只是 float32 舍入误差的量级，说明推导正确。损失从 $0.70$（约等于 $\ln2$，即“完全不知道”时的交叉熵）降到 $0.0012$，四个点的预测分别接近 $0,1,1,0$：入门部分说“线性模型做不到”的 XOR，被一个隐藏层学会了。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Rumelhart, Hinton \& Williams (1986). Learning representations by back-propagating errors}]
+\textbf{问题}：多层网络中间的“隐藏单元”没有监督信号，怎么知道该学什么？这正是 Minsky 和 Papert 对感知机的批评所指向的难题。\\
+\textbf{核心想法}：定义输出与目标之间的误差，用链式法则把误差对每个权重的偏导从输出层逐层往回传，再按梯度调整权重，即本节的式~\eqref{eq:adv-05-bp1}--\eqref{eq:adv-05-bp5}。\\
+\textbf{结果}：这篇很短的 Nature 论文用几个小任务说明，隐藏单元会自己学出有意义的特征。最有名的是“家族树”任务：网络学会了关于人物的分布式表示，一些隐藏单元对应国籍、辈分等没有直接告诉它的属性。论文还讨论了把循环网络按时间展开后同样可以训练。\\
+\textbf{局限与后续}：作者自己指出可能陷入局部极小值，也说明这一过程不是大脑学习的合理模型。反向模式求导的思想在更早的工作中也出现过（例如 Linnainmaa 1970、Werbos 1974），这篇论文的贡献在于展示它能“学表示”。\\
+\textbf{阅读重点}：家族树实验里隐藏单元的可视化，这是“分布式表示”最早、最直观的证据之一，也是第 6 章词向量的思想源头。\\
+链接：\href{https://www.nature.com/articles/323533a0}{Nature 323, 533--536}
+\end{paperbox}
+
+\begin{paperbox}[title={Glorot \& Bengio (2010). Understanding the difficulty of training deep feedforward neural networks}]
+\textbf{问题}：为什么当时深层前馈网络用标准随机初始化和梯度下降很难训练好？\\
+\textbf{核心想法}：在训练过程中逐层监测激活值和梯度的分布（均值、方差、饱和程度），把现象和初始化、激活函数联系起来。\\
+\textbf{结果}：论文观察到，用 sigmoid 激活时，最上面一层隐藏单元在训练初期会被推到饱和区，很久才恢复；不同层的激活和梯度方差差别很大。据此提出“归一化初始化”，即式~\eqref{eq:adv-05-xavier}，论文报告它让各层方差更接近、收敛更快。论文还比较了 tanh、softsign 等激活函数，以及交叉熵与平方误差损失的误差曲面。\\
+\textbf{局限与后续}：推导假设网络处在线性区；ReLU 流行后，He 等人（2015）给出了 $2/n_{\text{in}}$ 的修正；后来的批归一化和残差连接也大大降低了对初始化的敏感程度。\\
+\textbf{阅读重点}：逐层激活和梯度的直方图，以及式~\eqref{eq:adv-05-var} 那样的方差推导。学会“训练前先看看每层数值是否健康”的习惯。\\
+链接：\href{https://proceedings.mlr.press/v9/glorot10a.html}{PMLR v9 (AISTATS 2010)}
+\end{paperbox}
+
+\begin{paperbox}[title={Collobert, Weston, Bottou, Karlen, Kavukcuoglu \& Kuksa (2011). Natural Language Processing (Almost) from Scratch}]
+\textbf{问题}：词性标注、组块分析、命名实体识别、语义角色标注，传统上各自依赖大量人工特征。能不能用一个统一的神经网络、几乎不做特征工程就做好？\\
+\textbf{核心想法}：每个词先查表得到词向量，再经过神经网络打分。“窗口法”把一个词周围固定窗口的词向量拼起来送进多层感知机；“句子法”在整句上做卷积再做最大池化，用于需要全句信息的语义角色标注。输出层可用类似 CRF 的句子级对数似然训练。词向量先在大量无标注文本上预训练：训练目标是让真实文本窗口的分数高于把中心词随机替换后的窗口（一种排序损失），然后多任务共享。\\
+\textbf{结果}：论文报告这一统一架构在四个任务上接近当时的最好系统；加入少量额外特征后可以达到或超过最好水平，相应系统以 SENNA 发布。\\
+\textbf{局限与后续}：无标注预训练代价很高；词向量是静态的。但它把“预训练词向量 + 神经网络 + 多任务”的路线完整地摆了出来，直接启发了 word2vec（第 6 章）以及后来的预训练范式（第 11 章）。\\
+\textbf{阅读重点}：窗口法网络结构图，以及“排序式语言模型”的目标函数，把它和第 6 章的负采样比较，会发现两者都是“正例分高、负例分低”。\\
+链接：\href{https://arxiv.org/abs/1103.0398}{arXiv:1103.0398}（JMLR 12）
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（计算）沿用入门部分的例子：$\bm x=(3,1,1)$，$\bm w=(1.5,-2,-0.8)$，$b=0.2$，但这次真实标签是 $y=0$。求损失、$\nabla_{\bm w}L$ 和 $\partial L/\partial b$；用学习率 $\eta=0.1$ 做一步梯度下降，新的 $\hat y$ 和损失是多少？
+\end{exercise}
+\begin{solution}
+$z=1.9$，$\hat y=\sigma(1.9)\approx0.8699$，损失 $-\log(1-0.8699)\approx2.039$。由式~\eqref{eq:adv-05-dz}，$\nabla_{\bm w}L=(\hat y-0)\bm x\approx(2.610,0.870,0.870)$，$\partial L/\partial b\approx0.870$。更新后 $\bm w\approx(1.239,-2.087,-0.887)$，$b\approx0.113$。新的 $z=3\times1.239-2.087-0.887+0.113\approx0.856$，$\hat y\approx0.702$，损失 $\approx-\log0.298\approx1.210$。一步就把错误的自信从 0.87 降到 0.70；注意“正面词数”特征值最大（3），所以它的权重被调得最多。
+\end{solution}
+
+\begin{exercise}
+（证明）设训练集线性可分：存在 $\bm w^\ast$ 使得对所有 $y_n=1$ 有 $\bm w^\ast\cdot\bm x_n>0$，对所有 $y_n=0$ 有 $\bm w^\ast\cdot\bm x_n<0$。证明不带正则的逻辑回归损失没有最小值点；再说明加上 $\frac\lambda2\|\bm w\|^2$（$\lambda>0$）后最小值点存在且唯一。
+\end{exercise}
+\begin{solution}
+令 $\bm w=t\bm w^\ast$。对 $y_n=1$ 的样本，损失 $\log(1+e^{-t\,\bm w^\ast\cdot\bm x_n})$ 随 $t$ 严格递减并趋于 0；对 $y_n=0$ 的样本，损失 $\log(1+e^{t\,\bm w^\ast\cdot\bm x_n})$ 同样严格递减趋于 0。因此 $\inf J=0$，但 $J(\bm w)>0$ 对任何有限 $\bm w$ 都成立（每一项都为正），所以下确界取不到，没有最小值点。加正则后：$J_\lambda(\bm w)\ge\frac\lambda2\|\bm w\|^2\to\infty$（当 $\|\bm w\|\to\infty$），连续函数在有界闭集上取到最小值，故最小值点存在；黑塞矩阵 $H+\lambda I$ 正定，$J_\lambda$ 严格凸，故唯一。
+\end{solution}
+
+\begin{exercise}
+（推导）由式~\eqref{eq:adv-05-softmax-jac} 证明：对任意 $\bm v$，$\bm v^\top(\mathrm{diag}(\bm p)-\bm p\bm p^\top)\bm v\ge0$，并说明什么时候等号成立。这对 softmax 回归意味着什么？
+\end{exercise}
+\begin{solution}
+$\bm v^\top\mathrm{diag}(\bm p)\bm v=\sum_ip_iv_i^2=\mathbb E_{\bm p}[v^2]$，$\bm v^\top\bm p\bm p^\top\bm v=(\sum_ip_iv_i)^2=(\mathbb E_{\bm p}[v])^2$，差就是随机变量 $v$（以概率 $p_i$ 取值 $v_i$）的方差，非负。等号成立当且仅当 $v$ 在 $\bm p$ 有正概率的位置上取常数，例如 $\bm v=c\bm 1$。这对应 softmax 的平移不变性：所有分数同时加一个常数，概率不变，所以损失在这个方向上是“平的”。因此不加正则的 softmax 回归最小值点不唯一（各类权重可以同时平移）；实际中加 L2 或固定一类的权重为 0 即可。
+\end{solution}
+
+\begin{exercise}
+（计算）一个 $\tanh$ 层有 $n_{\text{in}}=300$，$n_{\text{out}}=100$。按 Glorot 均匀初始化，$a$ 和 $\mathrm{Var}(W)$ 各是多少？如果改用 ReLU 并按 He 初始化（正态分布），标准差是多少？
+\end{exercise}
+\begin{solution}
+$a=\sqrt{6/(300+100)}=\sqrt{0.015}\approx0.1225$，$\mathrm{Var}(W)=a^2/3=2/400=0.005$。He 初始化：$\mathrm{Var}(W)=2/n_{\text{in}}=2/300\approx0.00667$，标准差 $\approx0.0816$。对比：若直接用标准正态 $\mathrm{Var}(W)=1$，由式~\eqref{eq:adv-05-var}，每层方差会放大约 300 倍，$\tanh$ 立刻饱和。
+\end{solution}
+
+\begin{exercise}
+（编程）用中心差分 $\frac{L(\theta+\epsilon)-L(\theta-\epsilon)}{2\epsilon}$ 为上面的网络写一个梯度检查函数，并解释为什么要用 float64、$\epsilon$ 为什么既不能太大也不能太小。
+\end{exercise}
+\begin{solution}
+关键几行（对每个参数的每个元素扰动一次）：
+\begin{lstlisting}
+def numeric_grad(f, T, eps=1e-6):
+    g = torch.zeros_like(T)
+    for i in range(T.numel()):
+        old = T.view(-1)[i].item()
+        T.view(-1)[i] = old + eps; lp = f().item()
+        T.view(-1)[i] = old - eps; lm = f().item()
+        T.view(-1)[i] = old
+        g.view(-1)[i] = (lp - lm) / (2 * eps)
+    return g
+# usage: cast X, y, W1, b1, W2, b2 to float64 first, then
+# numeric_grad(lambda: forward(W1, b1, W2, b2)[3], W1)
+\end{lstlisting}
+中心差分的截断误差是 $O(\epsilon^2)$（单侧差分是 $O(\epsilon)$）；但 $\epsilon$ 太小时，$L(\theta\pm\epsilon)$ 之差会被浮点舍入误差淹没，舍入误差约为机器精度除以 $\epsilon$。float32 的机器精度约 $10^{-7}$，几乎没有好用的 $\epsilon$；float64 约 $10^{-16}$，取 $\epsilon\approx10^{-6}$ 时两种误差都很小。一般看相对误差 $\frac{|g_{\text{num}}-g|}{\max(|g_{\text{num}}|,|g|)}$，小于 $10^{-6}$ 左右就可以放心。
+\end{solution}
+
+\begin{exercise}
+（思考）如果把上面代码中的 $W_1,W_2$ 全部初始化为 0（偏置也为 0），训练会怎样？如果 $W_1$ 的所有元素都初始化为同一个非零常数呢？
+\end{exercise}
+\begin{solution}
+全零时：$\bm h=\tanh(\bm 0)=\bm 0$，所以 $\partial L/\partial W_2=H^\top\Delta_2=0$；$\partial L/\partial H=\Delta_2W_2^\top=0$，所以 $W_1,\bm b_1$ 的梯度也是 0。只有 $b_2$ 会动，网络退化为常数预测，最终输出 $0.5$，损失停在 $\ln2\approx0.693$，永远学不会 XOR。若 $W_1$ 的元素全相同（$\bm b_1=0$），四个隐藏单元的输入相同，输出相同；只要 $W_2$ 的各元素也相同，它们收到的梯度也相同，更新后仍然相同。这叫\textbf{对称性}问题：网络实际上只有一个隐藏单元。随机初始化的首要目的就是打破对称。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Jurafsky \& Martin，\textit{Speech and Language Processing}（第 3 版草稿）中逻辑回归与神经网络两章：\url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item Goodfellow, Bengio \& Courville，\textit{Deep Learning} 第 6 章（深度前馈网络）：\url{https://www.deeplearningbook.org/}
+  \item Stanford CS224N 课程网页（反向传播与神经网络讲义）：\url{https://web.stanford.edu/class/cs224n/}
+\end{itemize}

@@ -1,0 +1,281 @@
+\advsection{Contrastive Learning, the Cost of Fusion, and Visual Instruction Tuning}
+\label{sec:adv-22}
+
+This section assumes linear algebra, multivariable calculus and basic probability, and that you have read the beginner part of this chapter (the intuitive account of CLIP, fusion methods, LLaVA and BLIP-2). Here we turn those intuitions into exact formulas, work out parameter counts and compute costs, and then build a ``mini CLIP'' by hand.
+
+\subsection{Derivations}
+
+\paragraph{1. The symmetric InfoNCE loss}
+Take a batch of $N$ image--text pairs $(I_i,T_i)$. The image encoder $f$ and the text encoder $g$ produce vectors that are then $L_2$-normalized:
+$\bm u_i=f(I_i)/\|f(I_i)\|$ and $\bm v_j=g(T_j)/\|g(T_j)\|$, so $\bm u_i^\top\bm v_j$ is a cosine similarity in $[-1,1]$.
+Introduce a \textbf{temperature} $\tau>0$ and define the similarity matrix (the logits)
+\begin{equation}
+s_{ij}=\frac{\bm u_i^\top\bm v_j}{\tau},\qquad \tau=e^{-t}\ \ (t\ \text{a learnable scalar}).
+\label{eq:adv-22-logits}
+\end{equation}
+Row $i$ is an $N$-way classification problem, ``pick the right caption for image $i$ among the $N$ captions'', whose answer is $j=i$; likewise column $j$ is ``pick the right image for caption $j$''. CLIP's loss is the average of the cross-entropies in the two directions:
+\begin{equation}
+\mathcal L=\frac{1}{2N}\sum_{i=1}^N\Big[-\log\frac{e^{s_{ii}}}{\sum_{j}e^{s_{ij}}}\Big]+\frac{1}{2N}\sum_{j=1}^N\Big[-\log\frac{e^{s_{jj}}}{\sum_{i}e^{s_{ij}}}\Big].
+\label{eq:adv-22-infonce}
+\end{equation}
+This cross-entropy for ``recognize the positive among a batch of candidates'' is called \textbf{InfoNCE} (info noise-contrastive estimation).
+
+\paragraph{2. The gradient with respect to the logits: hard negatives get attention automatically}
+Look at the image-to-text direction only, $\mathcal L_{\text{i2t}}=\frac1N\sum_i\big(-s_{ii}+\log\sum_j e^{s_{ij}}\big)$, and write the row softmax as $p_{ij}=e^{s_{ij}}/\sum_{k}e^{s_{ik}}$. Differentiating with respect to $s_{ij}$: the term $-s_{ii}$ contributes $-1$ only when $j=i$, and the derivative of $\log\sum_k e^{s_{ik}}$ is $p_{ij}$. Hence
+\begin{equation}
+\frac{\partial\mathcal L_{\text{i2t}}}{\partial s_{ij}}=\frac1N\big(p_{ij}-\delta_{ij}\big).
+\label{eq:adv-22-grad-s}
+\end{equation}
+Interpretation: the positive $s_{ii}$ has gradient $(p_{ii}-1)/N\le0$, so gradient descent pushes it up; each negative $s_{ij}$ is pushed down with a force proportional to $p_{ij}$, i.e.\ \textbf{the more easily the model mistakes it for the positive, the harder it is pushed}. This is why ``hard-negative mining'' comes built into the softmax.
+
+The chain rule then gives the gradient with respect to the image vector (ignoring for now the projection caused by normalization). Since $s_{ij}=\bm u_i^\top\bm v_j/\tau$,
+\[
+\frac{\partial\mathcal L_{\text{i2t}}}{\partial\bm u_i}=\frac{1}{N\tau}\sum_j(p_{ij}-\delta_{ij})\bm v_j=\frac{1}{N\tau}\Big(\underbrace{\textstyle\sum_j p_{ij}\bm v_j}_{\text{weighted mean of candidates}}-\bm v_i\Big).
+\]
+The descent direction is $\bm v_i-\mathbb E_{p}[\bm v]$: pull $\bm u_i$ towards its own caption and away from the average of the captions the model currently thinks look similar. With normalization taken into account, the Jacobian of $\bm u=\bm a/\|\bm a\|$ is $(I-\bm u\bm u^\top)/\|\bm a\|$, which only removes the component of the gradient parallel to $\bm u$ (on the unit sphere you can only ``rotate'').
+
+\paragraph{3. The gradient of the learnable temperature}
+Because $s_{ij}=e^{t}\,c_{ij}$ with $c_{ij}=\bm u_i^\top\bm v_j$, we have $\partial s_{ij}/\partial t=s_{ij}$, so
+\begin{equation}
+\frac{\partial\mathcal L_{\text{i2t}}}{\partial t}=\sum_{i,j}\frac{\partial\mathcal L_{\text{i2t}}}{\partial s_{ij}}\,s_{ij}=\frac1N\sum_i\Big(\mathbb E_{j\sim p_{i\cdot}}[s_{ij}]-s_{ii}\Big).
+\label{eq:adv-22-temp}
+\end{equation}
+If positives are generally more similar than the average similarity under the model's distribution (the model mostly ranks correctly), this derivative is negative, so gradient descent \textbf{increases} $t$ and \textbf{lowers} the temperature, sharpening the distribution; when the ranking is poor the opposite happens. CLIP initializes $\tau$ at $0.07$ (i.e.\ $t=\log(1/0.07)\approx2.66$) and clips $1/\tau$ at $100$ to keep training stable.
+
+\paragraph{4. Two useful facts}
+(a) If all $s_{ij}$ are equal at initialization, every row has $p_{ij}=1/N$ and the loss is exactly $\log N$. With a batch of $32768$ the initial loss is therefore about $\ln 32768=15\ln2\approx10.40$.
+(b) Known theoretical results (van den Oord et al.\ 2018; Poole et al.\ 2019) show that, under suitable conditions, $I(\bm U;\bm V)\ge\log N-\mathcal L_{\text{InfoNCE}}$: InfoNCE is a lower bound on mutual information, and the bound \textbf{can never exceed} $\log N$. This is one way to see why contrastive learning likes large batches.
+
+\paragraph{5. Zero-shot classification = a linear classifier ``generated'' by the text encoder}
+Write one prompt per class (e.g.\ ``a photo of a \{label\}'') for each of $C$ classes, giving normalized text vectors $\bm w_1,\dots,\bm w_C$. For an image vector $\bm u$,
+\begin{equation}
+p(y=c\mid I)=\frac{\exp(\bm u^\top\bm w_c/\tau)}{\sum_{c'}\exp(\bm u^\top\bm w_{c'}/\tau)},\qquad \hat y=\argmax_c\ \bm u^\top\bm w_c .
+\label{eq:adv-22-zeroshot}
+\end{equation}
+This is exactly multiclass logistic regression (Chapter 5), except that the weight vectors $\bm w_c$ are not trained: they are \textbf{generated by the text encoder from the class names} (you can view the text encoder as a ``hypernetwork''). Because $\tau$ is shared by all classes, the $\argmax$ does not depend on $\tau$: we simply ``find the nearest text vector''. \textbf{Prompt ensembling}: write $M$ templates per class, average their normalized vectors and renormalize, which amounts to taking the class ``centre'' in embedding space.
+
+\paragraph{6. The parameter bill of fusion: full bilinear versus low rank}
+Let the image vector be $\bm x\in\R^{m}$, the question vector $\bm y\in\R^{n}$, and the output $o$-dimensional (e.g.\ $o$ candidate answers in VQA). The $k$-th output of \textbf{bilinear pooling} is
+\[
+z_k=\bm x^\top W_k\bm y=\sum_{a,b}W_{k,ab}\,x_a y_b,\qquad W\in\R^{o\times m\times n},
+\]
+with $omn$ params. The course's example, $o=3000$ and $m=n=2048$, gives $3000\times2048\times2048=12{,}582{,}912{,}000\approx1.26\times10^{10}$.
+
+\textbf{Low-rank factorization}: let $W_k=\sum_{r=1}^{d}P_{rk}\,\bm a_r\bm b_r^\top$ (rank at most $d$). Substituting,
+\begin{equation}
+z_k=\sum_{r=1}^{d}P_{rk}\,(\bm a_r^\top\bm x)(\bm b_r^\top\bm y)\quad\Longleftrightarrow\quad \bm z=P^\top\big((A^\top\bm x)\odot(B^\top\bm y)\big),
+\label{eq:adv-22-lowrank}
+\end{equation}
+where $A\in\R^{m\times d}$, $B\in\R^{n\times d}$, $P\in\R^{d\times o}$ and $\odot$ is the element-wise product. In words: \textbf{project each vector to $d$ dimensions, multiply element-wise, then apply a linear output layer}; this is equivalent to a bilinear layer of rank $\le d$. The parameter count drops from $omn$ to $(m+n)d+do$. With $d=1000$: $2\times2048\times1000+1000\times3000=7{,}096{,}000$, about $1/1773$ of the full bilinear layer. (This is the idea behind the low-rank bilinear pooling MLB of Kim et al.\ 2017; another line of work, MCB, compresses with random hashing instead.)
+
+\paragraph{7. The architecture of visual instruction tuning}
+The ``encoder + projector + LLM'' design, of which LLaVA is the standard example, can be written in three steps:
+\begin{align}
+Z&=\mathrm{ViT}(I)\in\R^{N_p\times d_v} &&\text{($N_p$ patches, one vector each)}\nonumber\\
+H&=\mathrm{Proj}(Z)\in\R^{N_p\times d_{\text{LM}}} &&\text{(linear layer or 2-layer MLP)}\nonumber\\
+\mathcal L&=-\sum_{t\in\text{answer}}\log p_\theta\big(x_t\mid H,\ x_{\text{instr}},\ x_{<t}\big) &&\text{(answer tokens only)}.
+\label{eq:adv-22-llava}
+\end{align}
+The patch vectors $H$ are inserted in front of the text as if they were ``words of a foreign language''. A ViT with resolution $224$ and patch size $14$ yields $(224/14)^2=256$ visual tokens; at resolution $336$ it yields $24^2=576$. Training usually has two stages: first freeze the ViT and the LLM and train only the projector to align images and text; then unfreeze the LLM (or use LoRA) for instruction tuning. BLIP-2 instead inserts a Q-Former: a fixed set of learnable query vectors ``reads'' the image features through cross-attention, \textbf{compressing} an arbitrary number of patches into a fixed number of visual tokens.
+
+\subsection{Complexity}
+
+Let $N$ be the batch size, $d$ the embedding dimension, $C$ the number of classes, $M$ the number of images in a gallery, $N_p$ the number of visual tokens, $T$ the text length, $\ell$ the number of LLM layers and $d_{\text{LM}}$ its hidden size.
+
+\begin{center}\footnotesize
+\begin{tabular}{lll}
+\toprule
+Operation & Time & Memory / parameters\\
+\midrule
+CLIP similarities, one batch & $O(N^2d)$ & $O(N^2)$ logits\\
+Zero-shot classification & $O(Cd)$ per image & $O(Cd)$\\
+Text-to-image search (brute) & $O(Md)$ per query & $O(Md)$ (or use ANN)\\
+Full bilinear fusion & $O(omn)$ & $omn$ params\\
+Low-rank bilinear (rank $d$) & $O((m+n)d+do)$ & $(m+n)d+do$ params\\
+Concat + linear layer & $O((m+n)o)$ & $(m+n)o$ params (no products)\\
+LLaVA-style forward ($D=d_{\text{LM}}$) & $O\big(\ell[(N_p{+}T)^2D+(N_p{+}T)D^2]\big)$ & KV cache $O(\ell(N_p{+}T)D)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Two remarks: (1) with $N=32768$, $N^2\approx1.07\times10^9$, so the similarity matrix itself is large; in practice the batch is split across many GPUs, each computing a block that is then gathered; (2) the number of visual tokens $N_p$ enters the quadratic attention term directly, which is why BLIP-2 compresses to 32 queries and why many later papers study ``visual token pruning''.
+
+\subsection{PyTorch Implementation: a Mini CLIP}
+
+We build a ``synthetic world'': a hidden concept $\bm z\in\R^8$ is observed by two noisy ``sensors'', one producing 32-dimensional ``image features'' and one producing 24-dimensional ``text features''. Two small MLP encoders map them onto the unit sphere in 16 dimensions and are trained with Eq.~\eqref{eq:adv-22-infonce} and a learnable temperature. Before and after training we measure image-to-text Recall@1 (the fraction of images for which the right caption is ranked first among 500 candidates) on 500 \textbf{unseen} test pairs, and zero-shot classification: 4 classes defined by the signs of the first two coordinates of $\bm z$, with ``the text features of the class centre'' as each class's prompt.
+
+\begin{lstlisting}
+import torch, torch.nn as nn, torch.nn.functional as F
+
+torch.manual_seed(0); torch.set_num_threads(1)
+# Synthetic "world": a hidden concept z (8-dim) is seen by two noisy sensors.
+D_Z, D_IMG, D_TXT, D_EMB, N_TR, N_TE = 8, 32, 24, 16, 2000, 500
+A_img, A_txt = torch.randn(D_Z, D_IMG), torch.randn(D_Z, D_TXT)
+
+def make_pairs(n):
+    z = torch.randn(n, D_Z)
+    img = torch.tanh(z @ A_img) + 0.3 * torch.randn(n, D_IMG)   # "image features"
+    txt = torch.tanh(z @ A_txt) + 0.3 * torch.randn(n, D_TXT)   # "caption features"
+    return z, img, txt
+
+z_tr, img_tr, txt_tr = make_pairs(N_TR)
+z_te, img_te, txt_te = make_pairs(N_TE)
+
+def mlp(d_in):
+    return nn.Sequential(nn.Linear(d_in, 64), nn.ReLU(), nn.Linear(64, D_EMB))
+
+f_img, f_txt = mlp(D_IMG), mlp(D_TXT)
+log_scale = nn.Parameter(torch.tensor(2.659))   # log(1/0.07), as in CLIP
+
+def embed(img, txt):
+    return F.normalize(f_img(img), dim=-1), F.normalize(f_txt(txt), dim=-1)
+
+def clip_loss(u, v):
+    logits = log_scale.exp() * u @ v.t()        # (B, B) cosine sims / temperature
+    target = torch.arange(u.shape[0])           # positives on the diagonal
+    return 0.5 * (F.cross_entropy(logits, target) + F.cross_entropy(logits.t(), target))
+
+@torch.no_grad()
+def recall_at_1(img, txt):
+    u, v = embed(img, txt)
+    pred = (u @ v.t()).argmax(dim=1)            # image -> text retrieval
+    return (pred == torch.arange(len(img))).float().mean().item()
+
+@torch.no_grad()
+def zero_shot(img, z, n_cls=4):
+    # classes = sign pattern of the first two latent coordinates
+    labels = (z[:, 0] > 0).long() * 2 + (z[:, 1] > 0).long()
+    protos = torch.zeros(n_cls, D_Z)
+    for c in range(n_cls):                      # one "prompt" per class:
+        protos[c, 0] = 1.0 if c >= 2 else -1.0  # a caption of the class centre
+        protos[c, 1] = 1.0 if c % 2 == 1 else -1.0
+    prompt_txt = torch.tanh(protos @ A_txt)
+    u, v = embed(img, prompt_txt)
+    return ((u @ v.t()).argmax(1) == labels).float().mean().item()
+
+print("before: recall@1 = %.3f (chance %.3f), zero-shot acc = %.3f"
+      % (recall_at_1(img_te, txt_te), 1 / N_TE, zero_shot(img_te, z_te)))
+opt = torch.optim.Adam(list(f_img.parameters()) + list(f_txt.parameters()) + [log_scale], lr=3e-3)
+B = 256
+for epoch in range(60):
+    perm = torch.randperm(N_TR)
+    for i in range(0, N_TR, B):
+        idx = perm[i:i + B]
+        loss = clip_loss(*embed(img_tr[idx], txt_tr[idx]))
+        opt.zero_grad(); loss.backward(); opt.step()
+        with torch.no_grad():
+            log_scale.clamp_(max=4.6052)        # cap 1/T at 100, as in CLIP
+    if epoch % 20 == 19:
+        print("epoch %d  loss %.3f  1/T %.1f" % (epoch + 1, loss.item(), log_scale.exp().item()))
+print("after:  recall@1 = %.3f, zero-shot acc = %.3f"
+      % (recall_at_1(img_te, txt_te), zero_shot(img_te, z_te)))
+\end{lstlisting}
+
+\paragraph{Observed output} (about 4 seconds on CPU):
+\begin{lstlisting}
+before: recall@1 = 0.000 (chance 0.002), zero-shot acc = 0.244
+epoch 20  loss 0.610  1/T 19.1
+epoch 40  loss 0.374  1/T 25.6
+epoch 60  loss 0.223  1/T 32.0
+after:  recall@1 = 0.592, zero-shot acc = 0.776
+\end{lstlisting}
+Interpretation: before training the two encoders are unrelated, so Recall@1 is 0 (chance is $1/500=0.002$) and zero-shot accuracy, 0.244, is close to the 4-class chance level of 0.25. After training, the right caption is ranked first among 500 candidates for 59.2\% of test images, and zero-shot accuracy rises to 0.776, even though we \textbf{never trained with class labels}: a ``text description of the class centre'' is enough to classify most images correctly. We also see $1/\tau$ climb from its initial value of about 14.3 to 32, just as Eq.~\eqref{eq:adv-22-temp} predicts: the better the model ranks, the lower the learned temperature. (The printed loss is that of the last mini-batch of each epoch, which has only 208 pairs, so it is not directly comparable to a batch of 256.)
+
+\subsection{Paper Readings}
+
+\begin{paperbox}[title={Radford et al.\ (2021). Learning Transferable Visual Models From Natural Language Supervision (CLIP)}]
+\textbf{Problem}: traditional vision models recognize only the fixed set of classes they were trained on, and every new task needs new labels. Can the huge number of ``image + caption'' pairs on the internet serve directly as supervision?\\
+\textbf{Key idea}: instead of predicting every word of the caption (which the authors found inefficient), learn only ``which text goes with which image'': symmetric InfoNCE, a very large batch (32768), and a learnable temperature.\\
+\textbf{How it works}: a self-collected dataset of about 400 million image--text pairs; image encoders from two families (ResNets and ViTs) and a Transformer text encoder; at zero-shot time, prompt templates such as ``A photo of a \{label\}.'' with prompt ensembling.\\
+\textbf{Known for}: the paper reports that zero-shot CLIP matches the accuracy of the original fully supervised ResNet-50 on ImageNet without using any of ImageNet's training examples, and that it is much more robust under distribution shift than supervised models of the same ImageNet accuracy.\\
+\textbf{Limitations and later critique}: the authors themselves note poor performance on fine-grained classification, counting objects and abstract reasoning, sensitivity to prompt wording, and they analyse social biases inherited from web data. Later work (e.g.\ ALIGN, and SigLIP, which replaces the softmax with a pairwise sigmoid loss) kept improving the recipe.\\
+\textbf{What to focus on}: the pseudocode in Section 2 (the whole training objective in under 20 lines), the figure showing why the contrastive objective is more data-efficient than a generative one, and the section on ``prompt engineering''.\\
+Link: \href{https://arxiv.org/abs/2103.00020}{arXiv:2103.00020}
+\end{paperbox}
+
+\begin{paperbox}[title={Li, Li, Savarese, Hoi (2023). BLIP-2: Bootstrapping Language-Image Pre-training with Frozen Image Encoders and Large Language Models}]
+\textbf{Problem}: training a large vision--language model end to end is very expensive. Can we reuse an already trained image encoder and an LLM? The difficulty is the ``modality gap'' between them when both are frozen.\\
+\textbf{Key idea}: put a lightweight \textbf{Q-Former} between the two frozen models: a set of learnable query vectors extracts information from the image features through cross-attention and outputs a fixed number of vectors, which a linear layer feeds to the LLM as a ``soft prompt''.\\
+\textbf{How it works}: two-stage pretraining. Stage 1 connects only the image encoder and uses three objectives (image--text contrastive, image--text matching and image-grounded text generation) so that the queries learn to extract text-relevant visual information; stage 2 attaches a frozen LLM (the paper uses OPT and FlanT5) and trains with a language-modelling objective.\\
+\textbf{Known for}: the paper reports beating models such as Flamingo on zero-shot VQAv2 with far fewer trainable parameters, and shows image-grounded, instruction-following conversation.\\
+\textbf{Limitations}: it inherits the hallucinations and biases of the frozen LLM; a fixed number of queries can lose detail (small text, tiny objects).\\
+\textbf{What to focus on}: the three attention masks of the Q-Former (how much queries and text can see of each other under each objective), and how ``frozen models + a small bridge'' resembles the PEFT ideas of Chapter 13.\\
+Link: \href{https://arxiv.org/abs/2301.12597}{arXiv:2301.12597}
+\end{paperbox}
+
+\begin{paperbox}[title={Liu, Li, Wu, Lee (2023). Visual Instruction Tuning (LLaVA)}]
+\textbf{Problem}: instruction tuning makes LLMs follow instructions (Chapter 15), but there was little training data of the form ``image + instruction''.\\
+\textbf{Key idea}: use text-only GPT-4 to \textbf{synthesize} multimodal instruction data: write the captions and bounding-box coordinates of COCO images as text, give them to GPT-4, and have it generate three kinds of Q\&A: conversations, detailed descriptions and complex reasoning.\\
+\textbf{How it works}: a CLIP ViT-L/14 vision encoder + one linear projection layer + the Vicuna language model (Eq.~\eqref{eq:adv-22-llava}). Stage 1 freezes both ends and trains only the projector on image--caption pairs; stage 2 fine-tunes the projector and the LLM on about 158K synthetic instruction examples.\\
+\textbf{Known for}: it showed image-based chat in the style of multimodal GPT-4; the paper reports a then state-of-the-art result on ScienceQA when combined with GPT-4. The follow-up LLaVA-1.5 replaced the linear projection with a two-layer MLP and added academic VQA data, and became the base recipe for many open vision--language models.\\
+\textbf{Limitations and critique}: evaluation with GPT-4 as a judge may be biased; the model readily ``describes things that are not there'' (object hallucination); the quality of synthetic data is limited by how much information a textual description of the image can carry.\\
+\textbf{What to focus on}: the prompt design for data generation (the authors give the templates), and what is frozen in each of the two training stages and why.\\
+Link: \href{https://arxiv.org/abs/2304.08485}{arXiv:2304.08485}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Derivation) Show that the symmetric InfoNCE loss equals $\log N$ when all $s_{ij}$ are equal; and use Eq.~\eqref{eq:adv-22-grad-s} to show that if, in some row, $s_{ii}$ is much larger than every other entry, that row's contribution to the gradient tends to 0.
+\end{exercise}
+\begin{solution}
+If $s_{ij}\equiv s$, every row's softmax is uniform, $p_{ii}=1/N$, so every term in both directions equals $-\log(1/N)=\log N$, and so does their average. If $s_{ii}-s_{ij}\to\infty$ for $j\ne i$, then $p_{ii}\to1$ and $p_{ij}\to0$, so by Eq.~\eqref{eq:adv-22-grad-s} every $\partial\mathcal L/\partial s_{ij}=(p_{ij}-\delta_{ij})/N\to0$. Examples that have already been ``learned'' stop producing gradient, and the training effort automatically concentrates on the examples that are not yet separated.
+\end{solution}
+
+\begin{exercise}
+(Calculation) In one row the cosine similarities are: positive $0.8$, three negatives $0.6,\ 0.2,\ 0.0$ ($N=4$). Compute the probability of the positive $p_{ii}$ and the loss of this row for $\tau=1$ and for $\tau=0.1$. What does the temperature do?
+\end{exercise}
+\begin{solution}
+$\tau=1$: $e^{0.8},e^{0.6},e^{0.2},e^{0}=2.2255,1.8221,1.2214,1$, sum $6.2690$, $p_{ii}=0.355$, loss $-\ln0.355=1.036$.\\
+$\tau=0.1$: the logits are $8,6,2,0$; $e^8=2980.96$, $e^6=403.43$, $e^2=7.39$, $e^0=1$, sum $3392.78$, $p_{ii}=0.879$, loss $0.129$.\\
+Cosine similarities live in $[-1,1]$, so their differences are small; a low temperature magnifies them so that the softmax becomes sharp enough. If the temperature is too high, the positive can never get a high probability; if it is too low, the gradient concentrates on a handful of hard negatives and training becomes unstable. That is why CLIP makes it learnable and caps it.
+\end{solution}
+
+\begin{exercise}
+(Calculation) Let $m=n=2048$ and $o=3000$. Compute the number of parameters (ignoring biases) of (a) full bilinear pooling, (b) low-rank bilinear pooling of rank $d=1000$ (Eq.~\eqref{eq:adv-22-lowrank}), and (c) concatenation followed by a linear layer. What can (b) do that (c) cannot?
+\end{exercise}
+\begin{solution}
+(a) $3000\times2048\times2048=12{,}582{,}912{,}000$. (b) $2048\times1000+2048\times1000+1000\times3000=7{,}096{,}000$. (c) $(2048+2048)\times3000=12{,}288{,}000$.\\
+(b) has even fewer parameters than (c), but the output of (c) is a sum of a linear function of $\bm x$ and a linear function of $\bm y$, so it cannot express \textbf{multiplicative interactions} such as ``the image contains red \textbf{and} the question asks about colour''. In (b), $(A^\top\bm x)\odot(B^\top\bm y)$ makes each output a combination of quadratic terms $x_a y_b$ (of limited rank), keeping the core expressive power of the bilinear model.
+\end{solution}
+
+\begin{exercise}
+(Calculation) A LLaVA-style model uses a ViT with patch size 14. (a) How many visual tokens are there at resolution 336? (b) If the text prompt has 100 tokens, by roughly what factor does the $(N_p+T)^2$ attention term differ from a BLIP-2-style model with only 32 query tokens?
+\end{exercise}
+\begin{solution}
+(a) $(336/14)^2=24^2=576$. (b) $(576+100)^2=676^2=456{,}976$; $(32+100)^2=132^2=17{,}424$; the ratio is about $26.2$. For high-resolution images most of the cost often lies in the visual tokens, so compressing them is one of the main ways to speed up multimodal models.
+\end{solution}
+
+\begin{exercise}
+(Coding) Extend this section's code with: (a) text-to-image Recall@1; (b) a VSE++-style hardest-negative margin loss $\sum_i\max(0,\alpha-s_{ii}+\max_{j\ne i}s_{ij})$ on cosine similarities with $\alpha=0.2$, and compare it with InfoNCE.
+\end{exercise}
+\begin{solution}
+The key lines:
+\begin{lstlisting}
+# (a) text -> image: transpose the similarity matrix
+pred_t2i = (v @ u.t()).argmax(dim=1)
+
+# (b) hardest-negative hinge loss on cosine similarities
+def vsepp_loss(u, v, margin=0.2):
+    s = u @ v.t()
+    pos = s.diag()
+    neg = s - 1e9 * torch.eye(len(s))          # remove positives
+    l_i2t = (margin - pos + neg.max(dim=1).values).clamp(min=0)
+    l_t2i = (margin - pos + neg.max(dim=0).values).clamp(min=0)
+    return (l_i2t + l_t2i).mean()
+\end{lstlisting}
+We actually ran (b) with exactly the same settings (seed, learning rate, 60 epochs): test Recall@1 reached about 0.61 around epoch 20, then drifted down to 0.570 at epoch 60, with zero-shot accuracy 0.780; the InfoNCE version gave 0.592 and 0.776. So on this simple toy data the two are on par. The difference lies in how the gradient is distributed: the hardest-negative loss gets gradient from only \textbf{one} negative per example and stops updating entirely once the margin is met, while InfoNCE spreads gradient over all negatives in proportion to $p_{ij}$. With harder, noisier data this difference starts to matter (for example, the ``hardest negative'' may actually be a mislabelled positive).
+\end{solution}
+
+\begin{exercise}
+(Open question) CLIP aligns the word ``dog'' with photos of dogs. Has it solved the symbol grounding problem from the beginning of this chapter? Discuss in the light of Bender and Koller (2020) (see the advanced part of Chapter 23).
+\end{exercise}
+\begin{solution}
+One line of argument: CLIP does connect words to \textbf{perception} (pixel statistics), one more kind of grounding than a text-only model has; but it is not connected to \textbf{action} or to \textbf{communicative intent}, and it does not know causal and physical facts such as ``dogs can bite''. What it learns is ``how text on the web describes images on the web'', with the biases of that data (e.g.\ weaker descriptions of rare objects or non-Western scenes). A reasonable position is that grounding comes in degrees: CLIP provides ``perceptual grounding'', while robots, 3D scenes and interactive learning (the topics of the TA talks in this chapter) work on ``action grounding''.
+\end{solution}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item The lectures on self-supervision, vision and language on the Stanford CS231n and CS224n course websites (\url{https://cs231n.stanford.edu}, \url{https://web.stanford.edu/class/cs224n/}).
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing}, 3rd edition draft (\url{https://web.stanford.edu/~jurafsky/slp3/}), the chapters on embeddings.
+\end{itemize}

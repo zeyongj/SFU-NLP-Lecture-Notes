@@ -1,0 +1,377 @@
+\advsection{Forward--Backward, Optimality of Viterbi, and Baum--Welch}
+\label{sec:adv-07}
+
+This section assumes you are comfortable with linear algebra, multivariable calculus and probability (conditional probability, expectation, Lagrange multipliers), and that you have read the beginner part of this chapter: it gave the three parameter sets of an HMM, the Viterbi recursion, and the hand-worked ``the cat'' example. Below we derive those results rigorously, one by one, and then give runnable code, must-read papers and exercises.
+
+\paragraph{Notation} The hidden states are $\{1,\dots,K\}$, the observation sequence is $O=o_1\dots o_n$, and the state sequence is $S=s_1\dots s_n$. Initial probabilities $\pi_i=P(s_1=i)$, transition matrix $A_{ij}=P(s_t=j\mid s_{t-1}=i)$ (each row sums to 1), emission matrix $B_j(o)=P(o_t=o\mid s_t=j)$. All parameters together are called $\theta$.
+
+\subsection{Derivations}
+
+\subsubsection{Factorizing the joint probability}
+
+By the chain rule, any joint distribution can be written as
+\[
+P(S,O)=\prod_{t=1}^{n}P(s_t\mid s_{<t},o_{<t})\,P(o_t\mid s_{\le t},o_{<t}).
+\]
+The two HMM assumptions simplify every conditional: the Markov assumption gives $P(s_t\mid s_{<t},o_{<t})=P(s_t\mid s_{t-1})$, and the output independence assumption gives $P(o_t\mid s_{\le t},o_{<t})=P(o_t\mid s_t)$. Hence
+\begin{equation}
+P(S,O)=\pi_{s_1}B_{s_1}(o_1)\prod_{t=2}^{n}A_{s_{t-1}s_t}B_{s_t}(o_t).
+\label{eq:adv-07-joint}
+\end{equation}
+This is the formula from the beginner part. The key structure is that \eqref{eq:adv-07-joint} is \textbf{a product of factors, each involving only two adjacent states}. Every dynamic program below uses nothing more than this.
+
+\subsubsection{The forward algorithm}
+
+Define the \textbf{forward variable}
+\[
+\alpha_t(j)=P(o_1,\dots,o_t,\ s_t=j).
+\]
+Marginalize over $s_{t-1}$ (law of total probability) and then use the two assumptions:
+\begin{align}
+\alpha_t(j)&=\sum_{i=1}^{K}P(o_{1:t-1},s_{t-1}=i)\,P(s_t=j\mid s_{t-1}=i,o_{1:t-1})\,P(o_t\mid s_t=j,s_{t-1}=i,o_{1:t-1})\notag\\
+&=\Big[\sum_{i=1}^{K}\alpha_{t-1}(i)A_{ij}\Big]B_j(o_t),\qquad \alpha_1(j)=\pi_jB_j(o_1).
+\label{eq:adv-07-fwd}
+\end{align}
+Summing over $s_n$ at the end gives the total probability of the observations, $P(O)=\sum_j\alpha_n(j)$. As the beginner part said: replace the $\max$ in Viterbi by a $\sum$.
+
+\subsubsection{The backward algorithm and posteriors}
+
+Define the \textbf{backward variable} $\beta_t(i)=P(o_{t+1},\dots,o_n\mid s_t=i)$, with $\beta_n(i)=1$. Marginalizing over $s_{t+1}$:
+\begin{equation}
+\beta_t(i)=\sum_{j=1}^{K}A_{ij}\,B_j(o_{t+1})\,\beta_{t+1}(j).
+\label{eq:adv-07-bwd}
+\end{equation}
+This uses the facts that, given $s_{t+1}=j$, $o_{t+1}$ depends only on $j$, and $o_{t+2:n}$ depends on the past only through $s_{t+1}$.
+
+Because the past observations and the future observations are conditionally independent given $s_t$,
+\[
+P(O,s_t=i)=P(o_{1:t},s_t=i)\,P(o_{t+1:n}\mid s_t=i)=\alpha_t(i)\beta_t(i).
+\]
+This gives two important posterior quantities:
+\begin{align}
+\gamma_t(i)&=P(s_t=i\mid O)=\frac{\alpha_t(i)\beta_t(i)}{P(O)},\label{eq:adv-07-gamma}\\
+\xi_t(i,j)&=P(s_t=i,s_{t+1}=j\mid O)=\frac{\alpha_t(i)\,A_{ij}\,B_j(o_{t+1})\,\beta_{t+1}(j)}{P(O)}.\label{eq:adv-07-xi}
+\end{align}
+A very useful self-check: for \textbf{every} $t$, $\sum_i\alpha_t(i)\beta_t(i)=P(O)$ (the code below checks exactly this).
+
+\subsubsection{Why the Viterbi algorithm is optimal}
+
+Define
+\[
+\delta_t(j)=\max_{s_1,\dots,s_{t-1}}P(s_1,\dots,s_{t-1},s_t=j,\ o_1,\dots,o_t),
+\]
+the probability of the best partial path that covers the first $t$ words and gives word $t$ the tag $j$.
+
+\begin{keyidea}[title={Theorem (optimal substructure)}]
+For $t\ge2$,
+\begin{equation}
+\delta_t(j)=\Big[\max_{k}\ \delta_{t-1}(k)A_{kj}\Big]B_j(o_t),\qquad \delta_1(j)=\pi_jB_j(o_1),
+\label{eq:adv-07-viterbi}
+\end{equation}
+and $\max_S P(S,O)=\max_j\delta_n(j)$; the sequence recovered by following the back-pointers attains this maximum.
+\end{keyidea}
+
+\textbf{Proof.} By \eqref{eq:adv-07-joint}, the probability of a partial path of length $t$ splits as
+\[
+P(s_{1:t},o_{1:t})=\underbrace{P(s_{1:t-1},o_{1:t-1})}_{\text{depends only on }s_{1:t-1}}\cdot\underbrace{A_{s_{t-1}s_t}B_{s_t}(o_t)}_{\text{depends only on }s_{t-1},s_t}.
+\]
+Split the maximization over $s_{1:t-1}$ into ``first fix $s_{t-1}=k$ and maximize over $s_{1:t-2}$, then maximize over $k$''. Once $k$ and $s_t=j$ are fixed, the second factor $A_{kj}B_j(o_t)$ is a \textbf{nonnegative constant} that does not depend on $s_{1:t-2}$, and for a nonnegative constant $c$ we have $\max_x c\,f(x)=c\max_x f(x)$. So the inner maximum equals $\delta_{t-1}(k)A_{kj}B_j(o_t)$, and maximizing over $k$ gives \eqref{eq:adv-07-viterbi}. By induction on $t$, $\delta_n(j)$ is correct; maximizing over $j$ gives the global optimum. The back-pointers record, at each step, the $k$ that attains the maximum; chaining these choices yields a path that really attains $\max_j\delta_n(j)$. $\square$
+
+The proof uses only two facts: (1) the objective factorizes into a product of adjacent-state factors; (2) multiplication distributes over $\max$. Replacing $(\max,\times)$ by $(+,\times)$ gives the forward algorithm; working in log space with $(\max,+)$ gives the version in the code. This view, ``swap in a different addition and multiplication and you get a different algorithm'', is the \textbf{semiring} view; CKY (Chapter 19) can be unified with it in the same way.
+
+\paragraph{Why greedy fails} Greedy decoding keeps only one path at step $t$, which amounts to assuming that the $\max_k$ is always attained at the previous greedy choice. ``I can can a can'' from the beginner part breaks this assumption: later words change the best tag for earlier ones.
+
+\subsubsection{Maximum likelihood with labels: Lagrange multipliers}
+
+Given a tagged corpus, the part of the log-likelihood that contains the transition parameters is $\sum_{i,j}C(i,j)\log A_{ij}$, where $C(i,j)$ counts how often tag $i$ is followed by tag $j$, subject to $\sum_jA_{ij}=1$ for each row. The Lagrangian for row $i$ is
+\[
+\mathcal L=\sum_jC(i,j)\log A_{ij}-\lambda_i\Big(\sum_jA_{ij}-1\Big),\qquad
+\frac{\partial\mathcal L}{\partial A_{ij}}=\frac{C(i,j)}{A_{ij}}-\lambda_i=0.
+\]
+So $A_{ij}=C(i,j)/\lambda_i$; plugging into the constraint gives $\lambda_i=\sum_{j'}C(i,j')=C(i)$, hence
+\begin{equation}
+\hat A_{ij}=\frac{C(i,j)}{C(i)},\qquad \hat B_j(o)=\frac{C(j,o)}{C(j)},\qquad \hat\pi_i=\frac{C(s_1=i)}{\#\text{sentences}}.
+\label{eq:adv-07-mle}
+\end{equation}
+(The objective is concave and the constraints are linear, so this stationary point is the global maximum.)
+
+\subsubsection{Baum--Welch: the E-step and M-step of EM}
+
+Without labels, $S$ is a latent variable and we must maximize $\log P(O\mid\theta)=\log\sum_SP(S,O\mid\theta)$; there is a sum inside the log and no closed form. At the current parameters $\theta^{\text{old}}$, the EM algorithm builds
+\[
+Q(\theta,\theta^{\text{old}})=\sum_SP(S\mid O,\theta^{\text{old}})\log P(S,O\mid\theta).
+\]
+Substitute the log of \eqref{eq:adv-07-joint} and swap the order of summation; everything that depends on $S$ turns into posterior marginals:
+\begin{equation}
+Q=\sum_i\gamma_1(i)\log\pi_i+\sum_{t=1}^{n-1}\sum_{i,j}\xi_t(i,j)\log A_{ij}+\sum_{t=1}^{n}\sum_j\gamma_t(j)\log B_j(o_t).
+\label{eq:adv-07-Q}
+\end{equation}
+\textbf{E-step}: compute $\gamma$ and $\xi$ with forward--backward (Eqs.~\eqref{eq:adv-07-gamma} and \eqref{eq:adv-07-xi}). \textbf{M-step}: \eqref{eq:adv-07-Q} has exactly the same form as the labeled case, except that integer counts are replaced by ``expected counts'', so the same Lagrange derivation gives
+\begin{equation}
+\pi_i\leftarrow\gamma_1(i),\qquad
+A_{ij}\leftarrow\frac{\sum_{t=1}^{n-1}\xi_t(i,j)}{\sum_{t=1}^{n-1}\gamma_t(i)},\qquad
+B_j(o)\leftarrow\frac{\sum_{t:\,o_t=o}\gamma_t(j)}{\sum_{t=1}^{n}\gamma_t(j)}.
+\label{eq:adv-07-bw}
+\end{equation}
+With several sequences, sum numerators and denominators over all sequences separately.
+
+\paragraph{Why the likelihood never decreases} From $P(S,O\mid\theta)=P(O\mid\theta)P(S\mid O,\theta)$, take logs and the expectation under $P(S\mid O,\theta^{\text{old}})$:
+\[
+\log P(O\mid\theta)=Q(\theta,\theta^{\text{old}})+H(\theta,\theta^{\text{old}}),\qquad
+H(\theta,\theta^{\text{old}})=-\sum_SP(S\mid O,\theta^{\text{old}})\log P(S\mid O,\theta).
+\]
+By Gibbs' inequality (KL divergence is nonnegative), $H(\theta,\theta^{\text{old}})\ge H(\theta^{\text{old}},\theta^{\text{old}})$. So as long as the M-step makes $Q(\theta^{\text{new}},\theta^{\text{old}})\ge Q(\theta^{\text{old}},\theta^{\text{old}})$, we get $\log P(O\mid\theta^{\text{new}})\ge\log P(O\mid\theta^{\text{old}})$. Note that this only guarantees convergence to a \textbf{local} optimum (or a saddle point), and the result depends on the initialization; for POS tagging, the ``states'' learned by purely unsupervised EM often do not match linguistic parts of speech.
+
+\subsubsection{Computing in log space}
+
+Products of probabilities \textbf{underflow}. If each word's emission probability is about $0.01$, then $0.01^n$ is $10^{-40}$ at $n=20$, already below the smallest normal single-precision float (about $1.2\times10^{-38}$); the smallest normal double is about $2.2\times10^{-308}$, which only lasts until $n\approx154$. The fix is to work in logs throughout: Viterbi becomes $(\max,+)$ and needs nothing special; the sums in the forward algorithm use the \texttt{logsumexp} trick
+\begin{equation}
+\log\sum_ie^{a_i}=m+\log\sum_ie^{a_i-m},\qquad m=\max_ia_i,
+\label{eq:adv-07-lse}
+\end{equation}
+because after subtracting $m$ the largest term is $e^0=1$, so nothing overflows and the result cannot collapse to 0. The traditional alternative, from Rabiner's tutorial, is ``scaling'': normalize $\alpha_t$ at every step and accumulate the logs of the normalizers.
+
+\subsection{Complexity}
+
+Let $K$ be the number of states, $n$ the sequence length, $V$ the observation vocabulary size, and $\beta$ the beam width.
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Algorithm & Time & Memory \\
+\midrule
+Brute-force enumeration of all tag sequences & $O(nK^n)$ & $O(n)$ \\
+Greedy decoding & $O(nK)$ & $O(n)$ \\
+Viterbi & $O(nK^2)$ & $O(nK)$ (back-pointers) \\
+Forward (only $P(O)$) & $O(nK^2)$ & $O(K)$ \\
+Forward--backward (all $\gamma,\xi$) & $O(nK^2)$ & $O(nK)$ \\
+Baum--Welch, per iteration (corpus of total length $N$) & $O(NK^2)$ & $O(nK+K^2+KV)$ \\
+Beam search & $O(n\beta K)$ & $O(n\beta)$ \\
+Viterbi for a second-order (trigram) HMM & $O(nK^3)$ & $O(nK^2)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The $K^2$ comes from ``each current state looks at every possible predecessor''. With the Penn Treebank's $K=45$ and $n=20$, Viterbi needs about $45^2\times20=40500$ multiply-adds, while brute force has $45^{20}\approx10^{33}$ paths. If the transition matrix is sparse (many $A_{ij}=0$), the time drops to $O(n\cdot\text{nnz}(A))$.
+
+\subsection{PyTorch implementation}
+
+The program below implements Viterbi, forward and backward in log space on a small HMM with $K=3$ and $V=4$, and checks them against brute-force enumeration of all $3^6=729$ tag sequences; it then runs 6 iterations of Baum--Welch from random parameters. The code is saved as \texttt{adv-code/07/hmm\_dp.py}.
+
+\begin{lstlisting}
+# Viterbi, forward and backward for a small HMM, checked by brute force,
+# plus a few Baum-Welch (EM) iterations. All in log space.
+import itertools, math, torch
+torch.manual_seed(0); torch.set_default_dtype(torch.float64)
+K, V = 3, 4                        # 3 hidden states, 4 observation symbols
+pi = torch.tensor([0.5, 0.3, 0.2])
+A = torch.tensor([[0.6, 0.3, 0.1],  # A[i, j] = P(s_t = j | s_{t-1} = i)
+                  [0.2, 0.5, 0.3],
+                  [0.3, 0.2, 0.5]])
+B = torch.tensor([[0.5, 0.3, 0.1, 0.1],  # B[j, o] = P(o | s = j)
+                  [0.1, 0.2, 0.4, 0.3],
+                  [0.2, 0.2, 0.2, 0.4]])
+obs = [0, 2, 3, 1, 2, 0]           # observation sequence, n = 6
+
+def viterbi(lpi, lA, lB, obs):
+    n = len(obs)
+    M = lpi + lB[:, obs[0]]                    # M[j] = best log score ending in j
+    back = []
+    for t in range(1, n):
+        cand = M[:, None] + lA                 # cand[k, j] = M[k] + log A[k, j]
+        M, arg = cand.max(dim=0)               # best predecessor k for each j
+        M = M + lB[:, obs[t]]
+        back.append(arg)
+    best = [int(M.argmax())]
+    for arg in reversed(back):                 # follow back-pointers
+        best.append(int(arg[best[-1]]))
+    return M.max().item(), best[::-1]
+
+def forward(lpi, lA, lB, obs):
+    la = [lpi + lB[:, obs[0]]]                 # alpha_1(j) in log space
+    for t in range(1, len(obs)):
+        la.append(torch.logsumexp(la[-1][:, None] + lA, dim=0) + lB[:, obs[t]])
+    return torch.stack(la)                     # shape (n, K)
+
+def backward(lA, lB, obs):
+    lb = [torch.zeros(K)]                      # beta_n(i) = 1
+    for t in range(len(obs) - 1, 0, -1):
+        lb.append(torch.logsumexp(lA + lB[:, obs[t]] + lb[-1], dim=1))
+    return torch.stack(lb[::-1])
+
+def brute(pi, A, B, obs):
+    total, best, arg = 0.0, -1.0, None
+    for S in itertools.product(range(K), repeat=len(obs)):
+        p = pi[S[0]] * B[S[0], obs[0]]
+        for t in range(1, len(obs)):
+            p = p * A[S[t-1], S[t]] * B[S[t], obs[t]]
+        total += p.item()
+        if p.item() > best: best, arg = p.item(), list(S)
+    return total, best, arg
+
+lpi, lA, lB = pi.log(), A.log(), B.log()
+vs, vpath = viterbi(lpi, lA, lB, obs)
+la = forward(lpi, lA, lB, obs); lb = backward(lA, lB, obs)
+total, best, bpath = brute(pi, A, B, obs)
+print("brute force: P(O) = %.6e  best = %.6e  path = %s" % (total, best, bpath))
+print("forward    : P(O) = %.6e" % math.exp(torch.logsumexp(la[-1], 0)))
+print("backward   : P(O) = %.6e" % math.exp(torch.logsumexp(lpi + lB[:, obs[0]] + lb[0], 0)))
+print("viterbi    : best = %.6e  path = %s" % (math.exp(vs), vpath))
+print("alpha*beta check, every t:", torch.allclose(torch.logsumexp(la + lb, 1), torch.logsumexp(la[-1], 0).expand(len(obs))))
+
+# Baum-Welch: start from random parameters, fit to a few sequences
+data = [obs, [1, 1, 0, 2, 3, 3], [0, 0, 1, 2, 2, 3, 0]]
+P = lambda x: x / x.sum(-1, keepdim=True)
+lpi, lA, lB = P(torch.rand(K)).log(), P(torch.rand(K, K)).log(), P(torch.rand(K, V)).log()
+for it in range(6):
+    Npi, NA, NB, LL = torch.zeros(K), torch.zeros(K, K), torch.zeros(K, V), 0.0
+    for o in data:
+        la, lb = forward(lpi, lA, lB, o), backward(lA, lB, o)
+        lZ = torch.logsumexp(la[-1], 0); LL += lZ.item()
+        gamma = (la + lb - lZ).exp()                          # (n, K)
+        for t in range(1, len(o)):                            # xi_t(i, j)
+            NA += (la[t-1][:, None] + lA + lB[:, o[t]] + lb[t] - lZ).exp()
+        Npi += gamma[0]
+        for t, sym in enumerate(o): NB[:, sym] += gamma[t]
+    print("EM iter %d  log-likelihood %.4f" % (it, LL))
+    lpi, lA, lB = P(Npi).log(), P(NA).log(), P(NB).log()      # M-step
+\end{lstlisting}
+
+Note that \texttt{P(NA)} in the M-step normalizes by row, and the row sum $\sum_jE[C(i,j)]$ is exactly the denominator $\sum_{t<n}\gamma_t(i)$ in \eqref{eq:adv-07-bw}. Run on a CPU (about 2 seconds), the actual output is:
+
+\begin{lstlisting}
+brute force: P(O) = 2.293077e-04  best = 9.000000e-06  path = [0, 1, 1, 1, 1, 0]
+forward    : P(O) = 2.293077e-04
+backward   : P(O) = 2.293077e-04
+viterbi    : best = 9.000000e-06  path = [0, 1, 1, 1, 1, 0]
+alpha*beta check, every t: True
+EM iter 0  log-likelihood -27.6806
+EM iter 1  log-likelihood -25.8342
+EM iter 2  log-likelihood -25.5160
+EM iter 3  log-likelihood -25.0436
+EM iter 4  log-likelihood -24.4506
+EM iter 5  log-likelihood -23.8578
+\end{lstlisting}
+
+Forward, backward and brute force agree on $P(O)$; the Viterbi path matches the brute-force search (you can check by hand: $0.5\cdot0.5\times0.3\cdot0.4\times0.5\cdot0.3\times0.5\cdot0.2\times0.5\cdot0.4\times0.2\cdot0.5=9\times10^{-6}$). The EM log-likelihood goes up at every iteration, as the monotonicity proof promised. Note also that the best path carries only about $4\%$ of $P(O)$: the posterior is spread out, and reporting a single Viterbi path throws away a lot of information about uncertainty.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Rabiner (1989). A Tutorial on Hidden Markov Models and Selected Applications in Speech Recognition}]
+\textbf{Link}: \href{https://doi.org/10.1109/5.18626}{Proceedings of the IEEE, 77(2)}
+
+\textbf{Problem}: HMMs were already widely used in speech recognition, but the material was scattered across the probability and signal-processing literature, and there was no systematic introduction.
+
+\textbf{Key idea}: organize everything around ``the three basic problems for HMMs'': (1) given a model, compute the probability of an observation sequence (forward--backward); (2) given the observations, find the best state sequence (Viterbi); (3) adjust the parameters to maximize the probability of the observations (Baum--Welch).
+
+\textbf{How it works}: it gives the definitions and recursions for $\alpha,\beta,\gamma,\xi$, discusses scaling to avoid underflow, training with multiple observation sequences, continuous observations (Gaussian-mixture emissions) and left-to-right models, with isolated-word recognition as the running example.
+
+\textbf{Impact}: for decades one of the most cited introductions to HMMs; the notation in this section largely follows it.
+
+\textbf{Limitations and later critique}: it takes the generative view; later discriminative sequence models (MEMMs, CRFs, the structured perceptron) and neural acoustic models replaced pure HMMs on many tasks. It is formula-heavy; it is best read by re-deriving every recursion yourself.
+
+\textbf{What to focus on}: Section III on the three basic problems and Section V on implementation issues (scaling, initialization, insufficient data).
+\end{paperbox}
+
+\begin{paperbox}[title={Lafferty, McCallum \& Pereira (2001). Conditional Random Fields: Probabilistic Models for Segmenting and Labeling Sequence Data}]
+\textbf{Link}: \href{https://dl.acm.org/doi/10.5555/645530.655813}{ICML 2001 (ACM Digital Library)}
+
+\textbf{Problem}: an HMM must model the observations, which makes it hard to use rich, overlapping features (prefixes and suffixes, capitalization, information from the whole sentence). The MEMM is a discriminative model that normalizes locally at each step and can use such features, but it suffers from the \textbf{label bias} problem: a state with few successors can ``ignore'' the observation, because its outgoing probabilities must sum to 1 no matter what.
+
+\textbf{Key idea}: \textbf{normalize globally} over the whole tag sequence: $P(S\mid O)=\frac1{Z(O)}\exp\big(\sum_t\bm w^\top\bm f(s_{t-1},s_t,O,t)\big)$.
+
+\textbf{How it works}: the partition function $Z(O)$ and the feature expectations are computed with forward--backward (exactly isomorphic to this section), decoding uses Viterbi, and training maximizes the convex conditional log-likelihood.
+
+\textbf{Results}: the paper reports improvements over MEMMs on synthetic data and on POS tagging, especially for out-of-vocabulary words once spelling features are added. CRFs then became the standard method for NER, word segmentation, chunking and more, and were later combined with BiLSTMs (BiLSTM-CRF).
+
+\textbf{Limitations}: training is slower than for an HMM (every gradient needs a forward--backward pass); the linear-chain structure only captures dependencies between adjacent tags.
+
+\textbf{What to focus on}: the label bias example, and the difference between global and local normalization, which still comes up today in discussions of autoregressive language models.
+\end{paperbox}
+
+\begin{paperbox}[title={Collins (2002). Discriminative Training Methods for Hidden Markov Models: Theory and Experiments with Perceptron Algorithms}]
+\textbf{Link}: \href{https://aclanthology.org/W02-1001/}{EMNLP 2002 (ACL Anthology W02-1001)}
+
+\textbf{Problem}: can a sequence labeler be trained discriminatively without probabilistic modeling and without computing a partition function?
+
+\textbf{Key idea}: the \textbf{structured perceptron}. For each training sentence, use Viterbi to find the highest-scoring tag sequence $\hat S$ under the current weights; if $\hat S\ne S^*$, update $\bm w\leftarrow\bm w+\bm\Phi(O,S^*)-\bm\Phi(O,\hat S)$. At the end, use the average of the weights over all iterations (the averaged perceptron).
+
+\textbf{Theory}: the paper extends the classic perceptron convergence proof to the structured case: if the data are separable with margin $\delta$ and the norm of feature differences is at most $R$, the number of mistakes is at most $R^2/\delta^2$, independent of the (exponential) number of possible tag sequences.
+
+\textbf{Results}: the paper reports that the averaged perceptron beats a maximum-entropy model with the same features on POS tagging and noun-phrase chunking.
+
+\textbf{Limitations}: no probabilistic output; only weak guarantees for non-separable data; it relies on exact decoding (later methods such as ``early update'' handle approximate beam search).
+
+\textbf{What to focus on}: the algorithm only needs an $\argmax$ solver; this ``decoding is training'' idea was later used widely in parsing and machine translation.
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+Using the ``the cat'' parameters from the beginner part, compute by hand the forward variables $\alpha_1,\alpha_2$, $P(O)$, the posterior $P(S=\text{DT NN}\mid O)$, and $\gamma_1(\text{NN})$.
+\end{exercise}
+\begin{solution}
+$\alpha_1(\text{DT})=0.8\times0.5=0.4$, $\alpha_1(\text{NN})=0.2\times0.01=0.002$.
+$\alpha_2(\text{NN})=(0.4\times0.9+0.002\times0.3)\times0.2=0.3606\times0.2=0.07212$; $\alpha_2(\text{DT})=0$ (DT does not emit ``cat''). So $P(O)=0.07212$.
+The Viterbi path has joint probability $0.072$, so the posterior is $P(\text{DT NN}\mid O)=0.072/0.07212\approx0.9983$.
+The only other nonzero path, NN NN, has probability $0.002\times0.3\times0.2=0.00012$, so $\gamma_1(\text{NN})=0.00012/0.07212\approx0.00166$. The two add up to 1, as they should.
+\end{solution}
+
+\begin{exercise}
+Prove that $\sum_i\alpha_t(i)\beta_t(i)=P(O)$ for every $1\le t\le n$, and say which method of computing $P(O)$ the special cases $t=n$ and $t=1$ correspond to.
+\end{exercise}
+\begin{solution}
+$\alpha_t(i)\beta_t(i)=P(o_{1:t},s_t=i)P(o_{t+1:n}\mid s_t=i)$. By the HMM structure, $o_{t+1:n}$ and $o_{1:t}$ are conditionally independent given $s_t$, so $P(o_{t+1:n}\mid s_t=i)=P(o_{t+1:n}\mid s_t=i,o_{1:t})$ and the product equals $P(O,s_t=i)$. Summing over $i$ gives $P(O)$.
+At $t=n$, $\beta_n=1$, which is the forward algorithm $\sum_i\alpha_n(i)$; at $t=1$, $\alpha_1(i)=\pi_iB_i(o_1)$, which is the backward algorithm $\sum_i\pi_iB_i(o_1)\beta_1(i)$ (the second print line in the code).
+\end{solution}
+
+\begin{exercise}
+\textbf{Per-position posterior decoding} picks $\hat s_t=\argmax_i\gamma_t(i)$. Give an example where it outputs a tag sequence of probability 0, and explain what it and Viterbi each optimize.
+\end{exercise}
+\begin{solution}
+Suppose the posterior over length-2 tag sequences has only three nonzero entries: $P(1,2)=0.4$, $P(3,4)=0.3$, $P(3,5)=0.3$, and $A_{32}=0$ (an HMM with restricted transitions and deterministic emissions can realize this). Then $\gamma_1(3)=0.6>\gamma_1(1)=0.4$, so it picks 3; $\gamma_2(2)=0.4>0.3$, so it picks 2. The output is $(3,2)$, but $A_{32}=0$, so it has probability 0. Viterbi outputs $(1,2)$.
+Viterbi maximizes the probability that the \emph{whole sequence} is right (optimal under 0/1 loss); per-position posterior decoding maximizes the \emph{expected number of correct tags} (optimal under Hamming loss). If evaluation is per-word accuracy, posterior decoding is sometimes slightly better; if the output must be valid (e.g.\ in BIO, I-PER cannot follow O), Viterbi is safer.
+\end{solution}
+
+\begin{exercise}
+(Symmetry) Suppose Baum--Welch is initialized so that all states are identical: $\pi$ uniform, $A$ uniform, and every row of $B$ the same. Prove that all states stay identical no matter how many iterations are run. How should one initialize in practice?
+\end{exercise}
+\begin{solution}
+For any permutation $\sigma$ of the states, relabeling the parameters by $\sigma$ relabels the $\gamma,\xi$ computed in the E-step by $\sigma$ as well, and the M-step formulas \eqref{eq:adv-07-bw} treat all state labels alike, so the EM update commutes with permutations: $\mathrm{EM}(\sigma\theta)=\sigma\,\mathrm{EM}(\theta)$. The symmetric initialization satisfies $\sigma\theta=\theta$ for all $\sigma$, hence $\mathrm{EM}(\theta)=\mathrm{EM}(\sigma\theta)=\sigma\,\mathrm{EM}(\theta)$: the new parameters are again invariant under every permutation, i.e.\ all states are still identical. By induction this holds forever.
+In practice you must \textbf{break the symmetry}: random initialization (like \texttt{torch.rand} in the code), initialization from a small amount of labeled data or a tag dictionary, and several random seeds, keeping the run with the highest likelihood.
+\end{solution}
+
+\begin{exercise}
+(Coding) Write Viterbi and forward as one function \texttt{dp(lpi, lA, lB, obs, reduce)}, where \texttt{reduce} is the log-space ``semiring addition''. Check both results on the small HMM above.
+\end{exercise}
+\begin{solution}
+The key lines:
+\begin{lstlisting}
+def dp(lpi, lA, lB, obs, reduce):
+    m = lpi + lB[:, obs[0]]
+    for t in range(1, len(obs)):
+        m = reduce(m[:, None] + lA, 0) + lB[:, obs[t]]
+    return reduce(m, 0)
+
+vmax = lambda x, d: x.max(dim=d).values
+print(dp(lpi, lA, lB, obs, vmax).exp())             # best path prob, 9.0e-06
+print(dp(lpi, lA, lB, obs, torch.logsumexp).exp())  # P(O), 2.293077e-04
+\end{lstlisting}
+The two numbers should equal \texttt{best} and \texttt{P(O)} in the program's output. The back-pointers require recording the \texttt{argmax} separately; that is the only extra work Viterbi does compared with forward.
+\end{solution}
+
+\begin{exercise}
+(Open question) CRFs and HMMs both decode with Viterbi. Why can a CRF easily use overlapping features such as ``this word ends in -ing'' and ``the previous word is capitalized'', while an HMM cannot? From a neural-network point of view, what else does the CRF layer in a BiLSTM-CRF do?
+\end{exercise}
+\begin{solution}
+An HMM is generative: it must write a normalized probability $P(o_t\mid s_t)$ for the observation itself. If several overlapping features are all treated as ``generated observations'', they are strongly correlated, the independence assumption is badly violated, and probability is counted multiple times; modeling them correctly would require modeling their joint distribution, which is very hard. A CRF models $P(S\mid O)$ directly; the observations only appear as the condition and never have to be generated, so any feature of the whole $O$ can be added, and as long as the features depend on tags only through adjacent pairs, forward--backward and Viterbi still apply.
+In a BiLSTM-CRF, the BiLSTM already supplies rich contextual features (emission scores); the CRF layer adds a learnable transition matrix and global normalization, so it can explicitly learn constraints between tags such as ``I-PER cannot follow B-LOC'', and Viterbi guarantees that the output is globally consistent.
+\end{solution}
+
+\subsection{Further reading}
+
+\begin{itemize}
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing} (3rd edition draft), the chapters and appendix on sequence labeling and HMMs: \href{https://web.stanford.edu/~jurafsky/slp3/}{web.stanford.edu/\textasciitilde jurafsky/slp3}
+  \item Michael Collins's notes ``Tagging Problems, and Hidden Markov Models'' and ``The Forward-Backward Algorithm'' (Columbia University NLP course notes).
+  \item Sutton \& McCallum, \emph{An Introduction to Conditional Random Fields} (2012, Foundations and Trends in Machine Learning): a systematic treatment from HMMs to linear-chain CRFs.
+\end{itemize}

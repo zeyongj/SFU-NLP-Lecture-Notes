@@ -1,0 +1,305 @@
+\advsection{BPTT, Bounds on the Gradient Norm, and the LSTM Gradient Path}
+\label{sec:adv-08}
+
+This section assumes you are comfortable with matrix calculus, the chain rule, matrix norms and eigenvalues, and the backpropagation of Chapter 5; the beginner part already gave the RNN, LSTM and GRU equations and the ``multiply 0.9 by itself 50 times'' intuition. Below we turn that intuition into provable inequalities and write a character-level LSTM language model from scratch.
+
+\paragraph{Notation} Input $\bm x_t\in\R^m$, hidden state $\bm h_t\in\R^d$, vocabulary size $V$, sequence length $T$. All vectors are column vectors, $\odot$ is elementwise multiplication, $\operatorname{diag}(\bm v)$ is the matrix with $\bm v$ on its diagonal, and for matrices $\|\cdot\|$ is the spectral norm (largest singular value $\sigma_{\max}$).
+
+\subsection{Derivations}
+
+\subsubsection{Backpropagation through time (BPTT)}
+
+The forward pass of a plain RNN language model is
+\begin{equation}
+\bm a_t=W_h\bm h_{t-1}+W_x\bm x_t+\bm b,\quad \bm h_t=\tanh(\bm a_t),\quad \bm z_t=W_o\bm h_t,\quad \hat{\bm y}_t=\softmax(\bm z_t),
+\label{eq:adv-08-rnn}
+\end{equation}
+with total loss $J=\sum_{t=1}^{T}J_t$, $J_t=-\log\hat y_{t,y_t}$, where $y_t$ is the correct next character at step $t$.
+
+\paragraph{Step 1: output layer} The gradient of softmax plus cross-entropy with respect to the logits is the classic result (Chapter 5): $\partial J_t/\partial\bm z_t=\hat{\bm y}_t-\bm e_{y_t}$, where $\bm e_{y_t}$ is a one-hot vector.
+
+\paragraph{Step 2: total gradient of the hidden state} $\bm h_t$ affects $J$ along two paths: directly through $J_t$, and through $\bm a_{t+1}$ into all future losses. Define $\bm\delta_t=\partial J/\partial\bm a_t$; then
+\begin{equation}
+\frac{\partial J}{\partial\bm h_t}=W_o^\top(\hat{\bm y}_t-\bm e_{y_t})+W_h^\top\bm\delta_{t+1},\qquad
+\bm\delta_t=(1-\bm h_t\odot\bm h_t)\odot\frac{\partial J}{\partial\bm h_t},
+\label{eq:adv-08-delta}
+\end{equation}
+with $\bm\delta_{T+1}=\bm 0$. The second equation uses $\tanh'(a)=1-\tanh^2(a)$. The recursion runs \textbf{from $t=T$ backwards}, hence ``backward through time''.
+
+\paragraph{Step 3: gradients of shared parameters are sums} Imagine that every time step has its own copy $W_h^{(t)}$ of $W_h$, with all copies constrained to be equal. By the multivariable chain rule, $\partial J/\partial W_h=\sum_t\partial J/\partial W_h^{(t)}$. Each copy appears only in $\bm a_t$, so
+\begin{equation}
+\frac{\partial J}{\partial W_h}=\sum_{t=1}^{T}\bm\delta_t\bm h_{t-1}^\top,\quad
+\frac{\partial J}{\partial W_x}=\sum_{t=1}^{T}\bm\delta_t\bm x_t^\top,\quad
+\frac{\partial J}{\partial\bm b}=\sum_{t=1}^{T}\bm\delta_t,\quad
+\frac{\partial J}{\partial W_o}=\sum_{t=1}^{T}(\hat{\bm y}_t-\bm e_{y_t})\bm h_t^\top.
+\label{eq:adv-08-grads}
+\end{equation}
+\textbf{Truncated BPTT} cuts the sequence into segments of length $\tau$: in the forward pass the final state of one segment is passed on as the initial state of the next, while in the backward pass $\bm\delta$ is cut to 0 at segment boundaries. Memory then depends only on $\tau$, at the cost of never seeing gradient signals that span more than $\tau$ steps. (Exercise 5 checks \eqref{eq:adv-08-delta}--\eqref{eq:adv-08-grads} against autograd.)
+
+\subsubsection{Bounds on the gradient norm: vanishing and exploding}
+
+Unrolling the recursion \eqref{eq:adv-08-delta}, the gradient of the loss at step $t$ with respect to the hidden state at step $k$ contains a product of Jacobian matrices:
+\begin{equation}
+\frac{\partial\bm h_t}{\partial\bm h_k}=\prod_{j=k+1}^{t}\frac{\partial\bm h_j}{\partial\bm h_{j-1}},\qquad
+\frac{\partial\bm h_j}{\partial\bm h_{j-1}}=\operatorname{diag}\big(1-\bm h_j\odot\bm h_j\big)\,W_h .
+\label{eq:adv-08-jac}
+\end{equation}
+(The product is ordered with $j$ decreasing from left to right.) Using submultiplicativity of the spectral norm, $\|XY\|\le\|X\|\|Y\|$, and writing $\gamma=\sup_a|\tanh'(a)|=1$ (for a sigmoid activation, $\gamma=1/4$):
+\begin{equation}
+\Big\|\frac{\partial\bm h_t}{\partial\bm h_k}\Big\|\le\prod_{j=k+1}^{t}\big\|\operatorname{diag}(1-\bm h_j^2)\big\|\,\|W_h\|\le\big(\gamma\,\sigma_{\max}(W_h)\big)^{t-k}.
+\label{eq:adv-08-bound}
+\end{equation}
+\begin{keyidea}[title={Result (Pascanu, Mikolov \& Bengio, 2013)}]
+If $\sigma_{\max}(W_h)<1/\gamma$, then $\|\partial\bm h_t/\partial\bm h_k\|$ \textbf{decays exponentially} in the distance $t-k$: this is a \textbf{sufficient} condition for vanishing gradients. Conversely, $\sigma_{\max}(W_h)>1/\gamma$ is a \textbf{necessary} condition for exploding gradients (otherwise the upper bound already rules explosion out).
+\end{keyidea}
+
+\paragraph{Intuition from the linear case} Drop the nonlinearity: $\bm h_t=W_h\bm h_{t-1}$. If $W_h=Q\Lambda Q^{-1}$ is diagonalizable, then $\partial\bm h_t/\partial\bm h_k=W_h^{t-k}=Q\Lambda^{t-k}Q^{-1}$. The component along the $i$-th eigenvector is scaled by $\lambda_i^{t-k}$: directions with $|\lambda_i|<1$ vanish and directions with $|\lambda_i|>1$ explode. For symmetric matrices the spectral radius equals the spectral norm; in general the spectral radius is $\le$ the spectral norm, so the eigenvalue criterion is tighter than \eqref{eq:adv-08-bound} but harder to use.
+
+\paragraph{Why vanishing makes the model ``short-sighted''} The total gradient $\partial J_t/\partial W_h$ is a sum over $k\le t$, and the term for distance $t-k$ is squashed by $(\gamma\sigma_{\max})^{t-k}$. The contribution of long-range dependencies is then almost invisible in the sum, and parameter updates are driven by short-range dependencies.
+
+\subsubsection{Gradient clipping}
+
+An exploding gradient pushes the parameters far away in a single step. Pascanu et al.\ give a geometric explanation: the loss surface has steep ``cliffs'' where the gradient direction is roughly right but the step is far too long. Clipping by the \textbf{global norm} shortens the step without changing its direction:
+\begin{equation}
+\bm g\leftarrow\bm g\cdot\min\Big(1,\ \frac{\theta}{\|\bm g\|_2}\Big),
+\label{eq:adv-08-clip}
+\end{equation}
+where $\bm g$ is the gradient of all parameters concatenated into one long vector and $\theta$ is the threshold. Clipping does nothing for vanishing gradients: a signal that has been squashed to nearly 0 is still nearly 0 after rescaling.
+
+\subsubsection{The LSTM cell path}
+
+The LSTM cell update is $\bm c_t=\bm f_t\odot\bm c_{t-1}+\bm i_t\odot\bm g_t$ (the beginner part wrote $\bm g_t$ as $\tilde{\bm c}_t$). Looking only at the \textbf{direct} appearance of $\bm c_{t-1}$ in this equation (treating the gates as given),
+\begin{equation}
+\frac{\partial\bm c_t}{\partial\bm c_{t-1}}\Big|_{\text{direct}}=\operatorname{diag}(\bm f_t),\qquad
+\frac{\partial\bm c_t}{\partial\bm c_k}\Big|_{\text{direct}}=\operatorname{diag}\Big(\prod_{j=k+1}^{t}\bm f_j\Big).
+\label{eq:adv-08-cell}
+\end{equation}
+Compared with \eqref{eq:adv-08-jac} there are two fundamental differences: (1) there is no repeated multiplication by the same matrix $W_h$, only elementwise products of gate values, so different dimensions do not interfere; (2) the gate values are \textbf{chosen dynamically by the network from the input}, and when $\bm f_j\approx1$ the product is $\approx1$, so the gradient passes through many steps almost unchanged. Hochreiter and Schmidhuber's original LSTM had no forget gate at all, which amounts to $\bm f\equiv1$; they called this the ``constant error carousel''. The forget gate was added by Gers et al.\ in 2000: the path is then no longer exactly constant, but the model learns to clear its memory when needed.
+
+There are also indirect paths: the gates and $\bm g_t$ all depend on $\bm h_{t-1}=\bm o_{t-1}\odot\tanh(\bm c_{t-1})$, so the full $\partial\bm c_t/\partial\bm c_{t-1}$ also contains terms that go through $W$. Those terms can vanish, but as long as the direct path exists, they cannot drag the total gradient to 0. This is also why the forget-gate bias is often initialized to 1 (the code below does this): at the start of training $\sigma(1)\approx0.73$, so the path is ``half open''.
+
+\paragraph{The full one-step backward equations} Write $\overline{\bm h}_t=\partial J/\partial\bm h_t$ and $\overline{\bm c}_t=\partial J/\partial\bm c_t$ for the gradients arriving from upstream (the latter starts with the contribution $\overline{\bm c}_{t+1}\odot\bm f_{t+1}$ from step $t+1$). From $\bm h_t=\bm o_t\odot\tanh(\bm c_t)$ and the cell update:
+\begin{align}
+\overline{\bm o}_t&=\overline{\bm h}_t\odot\tanh(\bm c_t), &
+\overline{\bm c}_t&\mathrel{+}=\overline{\bm h}_t\odot\bm o_t\odot\big(1-\tanh^2(\bm c_t)\big),\notag\\
+\overline{\bm f}_t&=\overline{\bm c}_t\odot\bm c_{t-1}, &
+\overline{\bm i}_t&=\overline{\bm c}_t\odot\bm g_t,\qquad \overline{\bm g}_t=\overline{\bm c}_t\odot\bm i_t,\notag\\
+\overline{\bm c}_{t-1}&=\overline{\bm c}_t\odot\bm f_t\ (+\text{terms via }\bm h_{t-1}).
+\label{eq:adv-08-lstmbwd}
+\end{align}
+Multiplying by the derivatives of the activation functions gives the pre-activation gradients, e.g.\ $\overline{\bm a}^{f}_t=\overline{\bm f}_t\odot\bm f_t\odot(1-\bm f_t)$ and $\overline{\bm a}^{g}_t=\overline{\bm g}_t\odot(1-\bm g_t^2)$. Stacking the four into $\overline{\bm a}_t\in\R^{4d}$, we get $\partial J/\partial W\mathrel{+}=\overline{\bm a}_t[\bm x_t;\bm h_{t-1}]^\top$ and $\overline{\bm h}_{t-1}\mathrel{+}=W_{\cdot,h}^\top\overline{\bm a}_t$.
+
+\paragraph{The GRU analogue} For the GRU, $\bm h_t=(1-\bm z_t)\odot\bm h_{t-1}+\bm z_t\odot\tilde{\bm h}_t$, and the Jacobian of the direct path is $\operatorname{diag}(1-\bm z_t)$: when the update gate is near 0, both the state and its gradient pass through almost unchanged.
+
+\subsection{Complexity}
+
+Let $d$ be the hidden size, $m$ the input size, $V$ the vocabulary size, $T$ the sequence length, and $\tau$ the truncation length.
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+Model (per layer) & Time per step & Parameters & Seq.\ steps & Longest path \\
+\midrule
+Simple RNN & $O(d^2+dm)$ & $d^2+dm+d$ & $O(T)$ & $O(T)$ \\
+LSTM & $O(4(d^2+dm))$ & $4(d^2+dm+d)$ & $O(T)$ & $O(T)$ \\
+GRU & $O(3(d^2+dm))$ & $3(d^2+dm+d)$ & $O(T)$ & $O(T)$ \\
+Self-attention (Ch.~10) & whole layer $O(T^2d)$ & $O(d^2)$ & $O(1)$ & $O(1)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The forward pass over a whole sequence costs $O(T(d^2+dm)+TdV)$; the last term is the output layer, small for a character-level model but often the dominant cost for a word-level model ($V$ in the tens of thousands). \textbf{BPTT memory} is the main bottleneck: the backward pass needs the activations of every time step, and an LSTM stores $\bm i,\bm f,\bm o,\bm g,\bm c,\bm h$, about $6d$ numbers per step, so memory is $O(Td)$ (times batch size and number of layers); truncated BPTT reduces it to $O(\tau d)$. One can also use ``gradient checkpointing'': store the states of only some time steps and recompute the rest in the backward pass, trading time for memory. The fundamental limit of an RNN is the $O(T)$ sequential dependency: step $t$ of a layer must wait for step $t-1$ to finish, so the GPU's parallelism can only be used across the batch and the hidden dimensions.
+
+\subsection{PyTorch implementation}
+
+Below we implement an LSTM from scratch (without \texttt{nn.LSTM}): all four gates are computed with one matrix multiplication, the forget-gate bias is initialized to 1, and training uses Adam with global-norm clipping (threshold 1). The corpus is a short repeated English text built into the program. Each training example is a random 32-character window and gradients only flow within those 32 steps: this is truncated BPTT. The code is saved as \texttt{adv-code/08/char\_lstm.py}.
+
+\begin{lstlisting}
+# A character-level LSTM language model written from scratch (no nn.LSTM),
+# trained with truncated BPTT and gradient clipping on a tiny built-in text.
+import math, torch, torch.nn as nn
+torch.manual_seed(0); torch.set_num_threads(1)
+text = ("the cat sat on the mat. the dog sat on the log. "
+        "the cat saw the dog and the dog saw the cat. ") * 8
+chars = sorted(set(text)); stoi = {c: i for i, c in enumerate(chars)}
+data = torch.tensor([stoi[c] for c in text])
+V, E, H, T, Bsz = len(chars), 16, 64, 32, 16   # vocab, emb, hidden, seq len, batch
+
+class LSTMLM(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.emb = nn.Embedding(V, E)
+        self.W = nn.Linear(E + H, 4 * H)        # all four gates in one matmul
+        self.out = nn.Linear(H, V)
+        with torch.no_grad():
+            self.W.bias[H:2 * H].fill_(1.0)     # forget-gate bias = 1
+    def forward(self, x, state=None):           # x: (B, T) integer ids
+        Bn = x.shape[0]
+        h, c = state if state is not None else (torch.zeros(Bn, H), torch.zeros(Bn, H))
+        logits = []
+        for t in range(x.shape[1]):
+            z = self.W(torch.cat([self.emb(x[:, t]), h], dim=1))
+            i, f, o, g = z.chunk(4, dim=1)
+            i, f, o, g = torch.sigmoid(i), torch.sigmoid(f), torch.sigmoid(o), torch.tanh(g)
+            c = f * c + i * g                   # additive cell update
+            h = o * torch.tanh(c)
+            logits.append(self.out(h))
+        return torch.stack(logits, 1), (h, c)
+
+model = LSTMLM()
+opt = torch.optim.Adam(model.parameters(), lr=1e-2)
+lossf = nn.CrossEntropyLoss()
+print("vocab %d  params %d  uniform loss %.3f" % (V, sum(p.numel() for p in model.parameters()), math.log(V)))
+for step in range(301):
+    ix = torch.randint(0, len(data) - T - 1, (Bsz,))
+    x = torch.stack([data[i:i + T] for i in ix]); y = torch.stack([data[i + 1:i + T + 1] for i in ix])
+    logits, _ = model(x)
+    loss = lossf(logits.reshape(-1, V), y.reshape(-1))
+    opt.zero_grad(); loss.backward()
+    gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)   # clip to norm 1
+    opt.step()
+    if step % 50 == 0:
+        print("step %3d  loss %.3f  grad-norm before clip %.2f" % (step, loss.item(), gnorm.item()))
+
+@torch.no_grad()
+def sample(prefix, n=60, temp=0.5):
+    x = torch.tensor([[stoi[c] for c in prefix]])
+    logits, st = model(x); out = prefix
+    for _ in range(n):
+        p = torch.softmax(logits[0, -1] / temp, dim=0)
+        nxt = torch.multinomial(p, 1).item(); out += chars[nxt]
+        logits, st = model(torch.tensor([[nxt]]), st)
+    return out
+print("sample:", repr(sample("the ")))
+\end{lstlisting}
+
+On a single CPU thread it runs in about 7 seconds; the actual output is:
+
+\begin{lstlisting}
+vocab 15  params 21951  uniform loss 2.708
+step   0  loss 2.666  grad-norm before clip 0.32
+step  50  loss 0.227  grad-norm before clip 0.13
+step 100  loss 0.156  grad-norm before clip 0.18
+step 150  loss 0.105  grad-norm before clip 0.08
+step 200  loss 0.102  grad-norm before clip 0.07
+step 250  loss 0.085  grad-norm before clip 0.07
+step 300  loss 0.089  grad-norm before clip 0.05
+sample: 'the mat. the dog sat on the log. the cat saw the dog and the dog'
+\end{lstlisting}
+
+How to read it: (1) the initial loss 2.666 is close to the uniform-distribution value $\log 15\approx2.708$, so the initialization is sensible; (2) after 300 steps the loss is about 0.09 nats per character, and the model has almost memorized the repeated text; (3) the task is easy and the pre-clipping gradient norm stays below the threshold 1 throughout, so clipping never actually fires here; it is only a safety net, and it matters more for long sequences and word-level models; (4) sampling uses temperature 0.5 (the advanced part of Chapter 9 derives what temperature does), and the generated sentences all come from the training text. This only demonstrates that the model \emph{can learn}; the corpus is far too small to say anything about generalization.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Hochreiter \& Schmidhuber (1997). Long Short-Term Memory}]
+\textbf{Link}: \href{https://doi.org/10.1162/neco.1997.9.8.1735}{Neural Computation 9(8)}
+
+\textbf{Problem}: recurrent networks trained by gradient methods cannot learn dependencies across long time lags, because the error signal decays or explodes exponentially as it flows backward (already analyzed in Hochreiter's 1991 diploma thesis).
+
+\textbf{Key idea}: let the error flow through a unit whose self-connection has fixed weight 1 and an identity activation, the ``constant error carousel''; then use multiplicative \textbf{gates} (an input gate and an output gate) to control when to write and when to read, shielding it from irrelevant inputs and outputs.
+
+\textbf{How it works}: a memory block contains cells, an input gate and an output gate; the original version has no forget gate and uses a truncated gradient that lets errors flow over long distances only inside the cells.
+
+\textbf{Results}: on a series of artificial long-time-lag tasks, compared with the recurrent-network algorithms of the time, the paper reports that LSTM solves problems with time lags of more than 1000 steps where the competitors fail.
+
+\textbf{Limitations and follow-ups}: without a forget gate the cell state can grow without bound, so Gers et al.\ (2000) added the forget gate; the version common today (full-gradient BPTT, forget gate, no peephole connections) took shape gradually afterwards. Greff et al.\ (2017), ``LSTM: A Search Space Odyssey'', compared many variants and found the forget gate and the output activation function to be the most critical parts.
+
+\textbf{What to focus on}: the analysis of error flow in the first half (the same thing as \eqref{eq:adv-08-bound} in this section), and the construction of the constant error carousel and the gates.
+\end{paperbox}
+
+\begin{paperbox}[title={Pascanu, Mikolov \& Bengio (2013). On the Difficulty of Training Recurrent Neural Networks}]
+\textbf{Link}: \href{https://arxiv.org/abs/1211.5063}{arXiv:1211.5063} (ICML 2013)
+
+\textbf{Problem}: explain systematically the vanishing and exploding gradients in RNN training, and offer practical remedies.
+
+\textbf{Key idea}: three angles: \textbf{analytical} (the product of Jacobians and its relation to the largest singular value, i.e.\ the sufficient and necessary conditions of \eqref{eq:adv-08-bound}), \textbf{dynamical systems} (the state can change abruptly when parameters cross a bifurcation), and \textbf{geometric} (steep walls in the loss surface).
+
+\textbf{How it works}: for explosion, clip by the gradient norm; for vanishing, add a regularizer that encourages the error to keep its norm as it flows backward, i.e.\ to keep $\|\frac{\partial\bm h_{t}}{\partial\bm h_{t-1}}{}^\top\bm v\|$ close to $\|\bm v\|$.
+
+\textbf{Results}: the paper reports that clipping plus the regularizer can train plain RNNs on pathological synthetic tasks (such as Hochreiter's long-time-lag tasks) and gives improvements on character-level and polyphonic-music modeling. Gradient clipping has since become a default setting for training almost all recurrent networks, and Transformers too.
+
+\textbf{Limitations}: both conditions rest on upper bounds, and real networks are often far from them; the regularizer is used much less than switching to gated architectures (LSTM / GRU).
+
+\textbf{What to focus on}: the derivation in the analytical part, and the figure of the ``cliff'' and the clipped update direction.
+\end{paperbox}
+
+\begin{paperbox}[title={Cho et al. (2014). Learning Phrase Representations using RNN Encoder--Decoder for Statistical Machine Translation}]
+\textbf{Link}: \href{https://arxiv.org/abs/1406.1078}{arXiv:1406.1078} (EMNLP 2014)
+
+\textbf{Problem}: learn continuous representations of phrases with a neural network and use them to improve a statistical machine translation system.
+
+\textbf{Key idea}: two contributions. First, the \textbf{RNN encoder--decoder}: one RNN compresses a source phrase into a fixed vector, another RNN generates the target phrase from it (contemporaneous with Sutskever et al.; see Chapter 9). Second, a new gated hidden unit, what is now called the \textbf{GRU}: a reset gate and an update gate, with no separate cell state.
+
+\textbf{How it works}: the model does not translate whole sentences directly; it scores every phrase pair in the phrase table, and this score is added as an extra feature to the log-linear model of a phrase-based SMT system.
+
+\textbf{Results}: the paper reports that adding this score improves BLEU on English--French translation, and that the learned phrase representations form semantically and syntactically interpretable clusters.
+
+\textbf{Limitations}: the single fixed vector is a bottleneck and long sentences suffer; this was addressed by attention, proposed right afterwards by the same group (Chapter 9). Whether GRU or LSTM is better is unsettled; the empirical comparison by Chung et al.\ (2014) found both clearly better than a plain RNN and close to each other.
+
+\textbf{What to focus on}: the definition of the gated hidden unit and its intuition (the reset gate lets the unit ``drop'' the parts of the past irrelevant to the future; the update gate controls how much of the old state to keep).
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+Consider the scalar linear RNN $h_t=w\,h_{t-1}+x_t$ with loss $J=h_T$. Find $\partial J/\partial h_0$. What is it for $T=50$ with $w=0.9$ and with $w=1.1$?
+\end{exercise}
+\begin{solution}
+$h_T=w^Th_0+\sum_{t=1}^{T}w^{T-t}x_t$, so $\partial J/\partial h_0=w^T$. $0.9^{50}=e^{50\ln0.9}=e^{-5.268}\approx0.00515$; $1.1^{50}=e^{50\ln1.1}=e^{4.766}\approx117.4$. This is where the beginner part's ``multiply 0.9 by itself 50 times'' comes from.
+\end{solution}
+
+\begin{exercise}
+A tanh RNN has $\sigma_{\max}(W_h)=0.8$. Use \eqref{eq:adv-08-bound} to bound $\|\partial\bm h_{t}/\partial\bm h_{t-20}\|$. What does the bound become with a sigmoid activation and the same $W_h$? Why do sigmoid RNNs vanish more easily?
+\end{exercise}
+\begin{solution}
+tanh: $\gamma=1$, bound $0.8^{20}=e^{20\ln0.8}=e^{-4.463}\approx0.0115$. Sigmoid: $\gamma=1/4$, bound $(0.2)^{20}\approx1.05\times10^{-14}$. The sigmoid's derivative is at most $1/4$, so even when $W_h$ has gain 1, every step shrinks the signal to at most a quarter; to avoid vanishing one would need $\sigma_{\max}(W_h)>4$, which in turn easily saturates the forward pass.
+\end{solution}
+
+\begin{exercise}
+Considering only the direct LSTM cell path \eqref{eq:adv-08-cell}, how much gradient is left after 100 steps if the forget gate is constantly $0.98$? And if it is constantly $0.9$? Compare with Exercise 2 and explain why LSTMs ``help but do not guarantee''.
+\end{exercise}
+\begin{solution}
+$0.98^{100}=e^{100\ln0.98}=e^{-2.020}\approx0.133$; $0.9^{100}=e^{-10.54}\approx2.7\times10^{-5}$. As long as the network learns to set $f\approx1$ on the dimensions that need long-term memory, the gradient travels far; but if the forget gate values are on the small side, the decay is just as exponential. So the LSTM hands the question ``can this be remembered?'' to learnable gates, rather than ruling out vanishing by construction.
+\end{solution}
+
+\begin{exercise}
+Verify the parameter count 21951 in the code's output. How many parameters does PyTorch's built-in \texttt{nn.LSTM(16, 64)} have? Why is it different?
+\end{exercise}
+\begin{solution}
+Embedding: $15\times16=240$; gates: $(16+64)\times256+256=20480+256=20736$; output layer: $64\times15+15=975$. Total $240+20736+975=21951$.
+\texttt{nn.LSTM} has two bias vectors, \texttt{bias\_ih} and \texttt{bias\_hh}, so its gate part is $4\times64\times16+4\times64\times64+2\times256=4096+16384+512=20992$, which is 256 more than ours (mathematically, two added biases are equivalent to one).
+\end{solution}
+
+\begin{exercise}
+(Coding) Hand-write the BPTT of \eqref{eq:adv-08-delta}--\eqref{eq:adv-08-grads} for a small tanh RNN and compare with autograd.
+\end{exercise}
+\begin{solution}
+The key lines (\texttt{hs[t]} stores the forward $\bm h_t$, \texttt{hs[0]} is the zero vector; we actually ran this, and all three gradients match autograd, with \texttt{allclose} returning \texttt{True} for each):
+\begin{lstlisting}
+dh_next = torch.zeros(H)                      # W_h^T delta_{t+1}
+for t in range(T, 0, -1):
+    dy = torch.softmax(Wo @ hs[t], 0); dy[ys[t-1]] -= 1   # yhat - y
+    dWo += torch.outer(dy, hs[t])
+    dh = Wo.T @ dy + dh_next
+    delta = (1 - hs[t] ** 2) * dh              # dJ/da_t
+    dWh += torch.outer(delta, hs[t-1]); dWx += torch.outer(delta, xs[t-1])
+    dh_next = Wh.T @ delta
+\end{lstlisting}
+Use double precision (\texttt{torch.float64}) for the comparison, otherwise \texttt{allclose} may fail because of rounding error.
+\end{solution}
+
+\begin{exercise}
+(Open question) Why is gradient clipping usually done on the \textbf{global norm of all parameters concatenated}, rather than by truncating each element to $[-\theta,\theta]$? What happens if the clipping threshold is too small?
+\end{exercise}
+\begin{solution}
+Global-norm clipping only changes the step length and keeps the gradient direction, so it is still a descent direction (when the gradient is accurate enough); elementwise truncation changes the direction, flattening large components while leaving small ones alone, which can move away from the true descent direction and distort the relative scale across parameters. If the threshold is too small, almost every step is clipped, which effectively turns the update into a ``fixed step length'' normalized-gradient method: training slows down and interacts unpredictably with the learning-rate schedule. In practice one first looks at the distribution of unclipped gradient norms and sets the threshold a little above the typical value (that is why the code prints \texttt{grad-norm before clip}).
+\end{solution}
+
+\subsection{Further reading}
+
+\begin{itemize}
+  \item Goodfellow, Bengio \& Courville, \emph{Deep Learning}, Chapter 10 (sequence modeling): \href{https://www.deeplearningbook.org/}{deeplearningbook.org}
+  \item Christopher Olah, ``Understanding LSTM Networks'' (2015 blog post), the classic illustrated explanation of LSTM gating.
+  \item Chung, Gulcehre, Cho \& Bengio (2014), ``Empirical Evaluation of Gated Recurrent Neural Networks on Sequence Modeling'', \href{https://arxiv.org/abs/1412.3555}{arXiv:1412.3555}.
+  \item Stanford CS224N lectures and notes on RNNs / LSTMs: \href{https://web.stanford.edu/class/cs224n/}{web.stanford.edu/class/cs224n}
+\end{itemize}

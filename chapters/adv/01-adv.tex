@@ -1,0 +1,325 @@
+\advsection{矩阵微积分、softmax 交叉熵与数值稳定}
+\label{sec:adv-01}
+
+本节假设你已经学过线性代数、多元微积分和基础概率；如果对求导、softmax、交叉熵这些词还陌生，请先回到本章前面的入门部分。下面我们把入门部分“只给结论”的几件事完整推导出来：雅可比矩阵与链式法则、softmax 的雅可比、著名的“$\bm p-\bm y$”梯度、KL 散度与最大似然的关系，以及计算机里怎样安全地算 $\log\sum e^{z_i}$。
+
+\subsection{完整推导}
+
+\paragraph{记号与雅可比矩阵。}
+设 $\bm f:\R^n\to\R^m$。它的\textbf{雅可比矩阵}（Jacobian）$J_{\bm f}(\bm x)\in\R^{m\times n}$ 的第 $(i,j)$ 个元素是 $\partial f_i/\partial x_j$。本节采用“分子布局”（numerator layout）：输出的维度做行，输入的维度做列。对标量函数 $L:\R^n\to\R$，雅可比是 $1\times n$ 的行向量，它的转置就是梯度 $\nabla L\in\R^n$。
+
+多元链式法则说：若 $\bm h=\bm f\circ\bm g$，则
+\begin{equation}
+J_{\bm h}(\bm x)=J_{\bm f}\big(\bm g(\bm x)\big)\,J_{\bm g}(\bm x).
+\label{eq:adv-01-chain}
+\end{equation}
+也就是“雅可比矩阵按顺序相乘”。若最终输出 $L$ 是标量，从左往右乘时每一步都是“行向量乘矩阵”，这叫\textbf{向量--雅可比积}（vector--Jacobian product, VJP），正是反向传播在做的事：我们从不需要把整个雅可比矩阵存下来。
+
+\paragraph{第一步：log-sum-exp 的梯度。}
+定义 $\mathrm{LSE}(\bm z)=\log\sum_{j=1}^{K}e^{z_j}$。对 $z_k$ 求偏导：
+\[
+\frac{\partial\,\mathrm{LSE}}{\partial z_k}=\frac{1}{\sum_j e^{z_j}}\cdot e^{z_k}=p_k ,
+\qquad\text{其中 } \bm p=\softmax(\bm z).
+\]
+所以 $\nabla\mathrm{LSE}(\bm z)=\bm p$：softmax 正好是 log-sum-exp 的梯度。
+
+\paragraph{第二步：softmax 的雅可比。}
+$p_i=e^{z_i}/S$，其中 $S=\sum_j e^{z_j}$。用商的求导法则：
+\[
+\frac{\partial p_i}{\partial z_j}=\frac{\delta_{ij}e^{z_i}S-e^{z_i}e^{z_j}}{S^2}=p_i\delta_{ij}-p_ip_j ,
+\]
+其中 $\delta_{ij}$ 在 $i=j$ 时为 1，否则为 0。写成矩阵形式：
+\begin{equation}
+J_{\softmax}(\bm z)=\operatorname{diag}(\bm p)-\bm p\bm p^\top .
+\label{eq:adv-01-softmax-jac}
+\end{equation}
+三个性质值得记住：(i) 它是对称矩阵；(ii) 每一行之和为 $p_i-p_i\sum_jp_j=0$，所以 $J\mathbf 1=\bm 0$，矩阵奇异：把所有 logits 同时加一个常数，softmax 不变；(iii) 它是半正定的：对任意 $\bm v$，
+\[
+\bm v^\top J\bm v=\sum_i p_iv_i^2-\Big(\sum_ip_iv_i\Big)^2=\operatorname{Var}_{i\sim\bm p}[v_i]\ge 0 .
+\]
+由于 $J$ 也是 $\mathrm{LSE}$ 的黑塞矩阵（Hessian），(iii) 说明 LSE 是凸函数。
+
+\paragraph{第三步：交叉熵对 logits 的梯度。}
+设真实标签的分布为 $\bm y$（独热向量，或更一般地任何 $\sum_iy_i=1$ 的分布）。交叉熵损失
+\[
+L(\bm z)=-\sum_i y_i\log p_i=-\sum_iy_i\big(z_i-\mathrm{LSE}(\bm z)\big)=-\bm y^\top\bm z+\mathrm{LSE}(\bm z),
+\]
+这里用了 $\log p_i=z_i-\mathrm{LSE}(\bm z)$ 和 $\sum_iy_i=1$。对 $\bm z$ 求梯度，利用第一步：
+\begin{equation}
+\nabla_{\bm z}L=\bm p-\bm y .
+\label{eq:adv-01-p-minus-y}
+\end{equation}
+这就是著名的“预测减真实”。它的直觉很好：模型给正确类别的概率不足时，梯度把该 logit 往上推；给错误类别的概率越多，就往下推得越狠。你也可以走“笨路”验证：$\partial L/\partial z_j=-\sum_i(y_i/p_i)\,\partial p_i/\partial z_j=-\sum_i(y_i/p_i)(p_i\delta_{ij}-p_ip_j)=-y_j+p_j\sum_iy_i=p_j-y_j$，结果相同。又因为 $L$ 等于线性函数加上凸函数 LSE，所以交叉熵对 logits 是凸的；而 logits 是参数 $W$ 的线性函数，因此 softmax 回归（多类逻辑回归）的损失对 $W$ 也是凸的。
+
+\paragraph{第四步：穿过一个线性层。}
+设 $\bm z=W\bm x+\bm b$，$W\in\R^{K\times d}$。令 $\bm g=\bm p-\bm y$。由 $z_k=\sum_jW_{kj}x_j+b_k$ 得
+\begin{equation}
+\frac{\partial L}{\partial W}=\bm g\,\bm x^\top,\qquad
+\frac{\partial L}{\partial\bm b}=\bm g,\qquad
+\frac{\partial L}{\partial\bm x}=W^\top\bm g .
+\label{eq:adv-01-linear}
+\end{equation}
+对一个大小为 $B$ 的小批量取平均损失时，把样本排成矩阵 $X\in\R^{B\times d}$，$G=(P-Y)/B$，则 $\partial L/\partial W=G^\top X$，$\partial L/\partial\bm b=G^\top\mathbf 1$，$\partial L/\partial X=GW$。下面的代码就是逐字照这三条写的。
+
+\paragraph{第五步：KL 散度、交叉熵与最大似然。}
+两个分布的 \textbf{KL 散度}（Kullback--Leibler divergence）定义为
+\[
+D_{\mathrm{KL}}(p\,\|\,q)=\sum_xp(x)\log\frac{p(x)}{q(x)}
+=\underbrace{-\sum_xp(x)\log q(x)}_{H(p,q)}-\underbrace{\Big(-\sum_xp(x)\log p(x)\Big)}_{H(p)} .
+\]
+即
+\begin{equation}
+H(p,q)=H(p)+D_{\mathrm{KL}}(p\,\|\,q).
+\label{eq:adv-01-ce-kl}
+\end{equation}
+\textbf{KL 非负}（吉布斯不等式）：$-\log$ 是凸函数，由 Jensen 不等式
+\[
+D_{\mathrm{KL}}(p\|q)=\mathbb E_p\Big[-\log\frac{q(x)}{p(x)}\Big]\ge-\log\mathbb E_p\Big[\frac{q(x)}{p(x)}\Big]=-\log\sum_{x:p(x)>0}q(x)\ge-\log1=0,
+\]
+等号当且仅当 $p=q$。于是 \eqref{eq:adv-01-ce-kl} 说明交叉熵的最小值是熵本身，这正是入门部分的结论。
+
+再看最大似然。给定训练样本 $x_1,\dots,x_N$，令 $\hat p$ 为它们的经验分布（每个样本权重 $1/N$）。平均负对数似然
+\[
+-\frac1N\sum_{n=1}^N\log q_\theta(x_n)=H(\hat p,q_\theta)=H(\hat p)+D_{\mathrm{KL}}(\hat p\,\|\,q_\theta).
+\]
+$H(\hat p)$ 与 $\theta$ 无关，所以
+\begin{equation}
+\hat\theta_{\mathrm{MLE}}=\argmin_\theta H(\hat p,q_\theta)=\argmin_\theta D_{\mathrm{KL}}(\hat p\,\|\,q_\theta).
+\label{eq:adv-01-mle-kl}
+\end{equation}
+\textbf{最大似然 = 最小化交叉熵 = 最小化从数据到模型的 KL}，三者是同一件事。注意 KL 不对称：$D_{\mathrm{KL}}(\hat p\|q)$ 在 $\hat p>0$ 而 $q\approx0$ 的地方惩罚极重，所以最大似然倾向于让模型“覆盖”所有见过的数据（mode-covering）；反方向的 $D_{\mathrm{KL}}(q\|p)$ 则倾向于集中在某一个峰上（mode-seeking），在变分推断和一些后训练方法中会遇到。
+
+\paragraph{第六步：数值稳定的 log-sum-exp。}
+对任意常数 $m$，
+\[
+\mathrm{LSE}(\bm z)=\log\Big(e^m\sum_je^{z_j-m}\Big)=m+\log\sum_je^{z_j-m}.
+\]
+取 $m=\max_jz_j$，则每个 $e^{z_j-m}\le1$，不会上溢；而且最大的那一项恰好是 $e^0=1$，求和至少为 1，取对数不会出现 $\log 0$。同时得到一个有用的界：
+\begin{equation}
+\max_jz_j\le\mathrm{LSE}(\bm z)\le\max_jz_j+\log K .
+\label{eq:adv-01-lse-bound}
+\end{equation}
+所以 LSE 是 max 的一个“光滑版本”。实践中永远用 \texttt{log\_softmax} 和 \texttt{cross\_entropy} 这类融合实现，而不是先算 softmax 再取对数：后者在某个 $p_i$ 下溢为 0 时会得到 $-\infty$。
+
+\subsection{复杂度分析}
+
+设类别数（词表大小）为 $K$，输入维度为 $d$，批量大小为 $B$。
+
+\begin{itemize}
+  \item softmax 与交叉熵的前向：$O(K)$ 时间（每个样本）。
+  \item softmax 的雅可比 \eqref{eq:adv-01-softmax-jac} 如果显式存下来要 $O(K^2)$ 内存；但反向传播只需要 VJP：$\bm v^\top J=\bm p\odot\bm v-(\bm v^\top\bm p)\bm p$，只要 $O(K)$。和交叉熵合并后更简单，直接是 $\bm p-\bm y$。在 $K=50{,}000$ 的词表上，$K^2=2.5\times10^9$，显式雅可比是不可接受的。
+  \item 线性层 \eqref{eq:adv-01-linear}：前向 $O(BKd)$，反向求 $\partial L/\partial W$ 和 $\partial L/\partial X$ 各 $O(BKd)$，所以反向大约是前向的两倍。
+\end{itemize}
+
+更一般地，求标量函数 $L:\R^n\to\R$ 的梯度有三种方法：
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+方法 & 求完整梯度的代价 & 备注\\
+\midrule
+有限差分 & $n+1$ 次（中心差分 $2n$ 次）函数求值 & 有截断与舍入误差，只用来检查\\
+前向模式自动微分 & 约 $n$ 次前向传播 & 适合输入少、输出多\\
+反向模式自动微分 & 约 1 次前向 + 1 次反向（常数倍） & 需存中间激活，内存 $O(\text{计算图大小})$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+神经网络的参数有上亿个，输出是一个标量损失，所以反向模式（反向传播）是唯一现实的选择。它的代价是内存：要把前向的中间结果存到反向时使用；“激活检查点”（activation checkpointing）用重新计算换内存。
+
+\subsection{PyTorch 实现：手推梯度 vs.\ 自动求导}
+
+下面的程序 (1) 按 \eqref{eq:adv-01-linear} 手写 softmax 回归的梯度，并与 PyTorch 的自动求导（\texttt{torch.autograd}）对比；(2) 用 \texttt{gradcheck}（中心差分）检查整个函数；(3) 验证 softmax 雅可比公式；(4) 演示朴素 LSE 的上溢；(5) 数值验证 $D_{\mathrm{KL}}=H(p,q)-H(p)$。
+
+\begin{lstlisting}
+# Softmax + cross-entropy: manual gradient vs. torch.autograd, plus
+# numerically stable log-sum-exp and the identity KL = CE - H.
+import torch
+
+torch.manual_seed(0)
+torch.set_default_dtype(torch.float64)
+
+def logsumexp_naive(z):
+    return torch.log(torch.exp(z).sum(dim=-1))
+
+def logsumexp_stable(z):
+    m = z.max(dim=-1, keepdim=True).values        # shift by the max
+    return m.squeeze(-1) + torch.log(torch.exp(z - m).sum(dim=-1))
+
+def log_softmax(z):
+    return z - logsumexp_stable(z).unsqueeze(-1)
+
+def ce_loss(W, b, X, y):
+    # mean negative log-likelihood of a softmax-regression model
+    z = X @ W.T + b                               # (B, C) logits
+    return -log_softmax(z)[torch.arange(len(y)), y].mean()
+
+def manual_grads(W, b, X, y):
+    B, C = X.shape[0], W.shape[0]
+    p = torch.exp(log_softmax(X @ W.T + b))       # probabilities
+    Y = torch.nn.functional.one_hot(y, C).to(p.dtype)
+    G = (p - Y) / B                               # dL/dz = (p - y) / B
+    return G.T @ X, G.sum(dim=0), G @ W           # dL/dW, dL/db, dL/dX
+
+B, D, C = 8, 5, 4
+X = torch.randn(B, D, requires_grad=True)
+W = torch.randn(C, D, requires_grad=True)
+b = torch.randn(C, requires_grad=True)
+y = torch.randint(0, C, (B,))
+
+loss = ce_loss(W, b, X, y)
+loss.backward()
+gW, gb, gX = manual_grads(W.detach(), b.detach(), X.detach(), y)
+print("loss            = %.6f" % loss.item())
+print("max |dW diff|   = %.2e" % (gW - W.grad).abs().max().item())
+print("max |db diff|   = %.2e" % (gb - b.grad).abs().max().item())
+print("max |dX diff|   = %.2e" % (gX - X.grad).abs().max().item())
+
+# finite-difference check of the whole function (central differences)
+ok = torch.autograd.gradcheck(lambda W_, b_: ce_loss(W_, b_, X.detach(), y),
+                              (W.detach().clone().requires_grad_(),
+                               b.detach().clone().requires_grad_()))
+print("gradcheck passed:", ok)
+
+# softmax Jacobian: diag(p) - p p^T, checked against autograd
+z = torch.tensor([2.0, 1.0, 0.0])
+p = torch.softmax(z, dim=0)
+J_manual = torch.diag(p) - torch.outer(p, p)
+J_auto = torch.autograd.functional.jacobian(lambda t: torch.softmax(t, 0), z)
+print("softmax(2,1,0)  =", [round(v, 4) for v in p.tolist()])
+print("max |J diff|    = %.2e" % (J_manual - J_auto).abs().max().item())
+print("row sums of J   =", [round(v, 12) + 0.0 for v in J_manual.sum(1).tolist()])
+
+# log-sum-exp: naive overflows, stable does not (float32 to make it visible)
+big = torch.tensor([1000.0, 1000.0], dtype=torch.float32)
+print("naive LSE       =", logsumexp_naive(big).item())
+print("stable LSE      = %.6f (1000 + ln 2 = %.6f)"
+      % (logsumexp_stable(big).item(), 1000 + torch.log(torch.tensor(2.0)).item()))
+
+# KL(p||q) = H(p,q) - H(p) >= 0, in bits
+pp = torch.tensor([0.5, 0.5]); qq = torch.tensor([0.25, 0.75])
+H = -(pp * torch.log2(pp)).sum(); CE = -(pp * torch.log2(qq)).sum()
+KL = (pp * torch.log2(pp / qq)).sum()
+print("H=%.5f CE=%.5f KL=%.5f CE-H=%.5f" % (H, CE, KL, CE - H))
+\end{lstlisting}
+
+在 CPU 上（PyTorch 2.16，双精度）实际运行的输出为：
+\begin{lstlisting}[language={},numbers=none]
+loss            = 2.109036
+max |dW diff|   = 1.11e-16
+max |db diff|   = 5.55e-17
+max |dX diff|   = 5.55e-17
+gradcheck passed: True
+softmax(2,1,0)  = [0.6652, 0.2447, 0.09]
+max |J diff|    = 2.78e-17
+row sums of J   = [0.0, 0.0, 0.0]
+naive LSE       = inf
+stable LSE      = 1000.693176 (1000 + ln 2 = 1000.693147)
+H=1.00000 CE=1.20752 KL=0.20752 CE-H=0.20752
+\end{lstlisting}
+手推梯度与自动求导的差别在 $10^{-16}$ 量级，也就是双精度浮点数的舍入误差：公式完全正确。朴素 LSE 在 \texttt{float32} 下因 $e^{1000}$ 上溢而得到 \texttt{inf}，减去最大值的版本给出 $1000+\ln2$（末几位的差异来自 \texttt{float32} 在 1000 附近只有约 $6\times10^{-5}$ 的分辨率）。最后一行验证了 \eqref{eq:adv-01-ce-kl}。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Rumelhart, Hinton \& Williams (1986). Learning representations by back-propagating errors}]
+\textbf{问题}：多层网络中间的“隐藏单元”没有现成的目标值，怎样训练它们？\par
+\textbf{核心思想}：把误差对输出的导数用链式法则一层层往回传，得到误差对每个权重的导数，然后做梯度下降。\par
+\textbf{怎么做}：前向计算各层激活；反向时每层把“误差信号”乘上本层的局部导数传给下一层，再与输入相乘得到权重梯度，正是本节公式 \eqref{eq:adv-01-linear} 的多层版本。\par
+\textbf{为什么有名}：这篇短文让反向传播在神经网络界广为人知，并展示了隐藏单元能自己学出有意义的内部表示（例如在家族关系任务上）。反向模式求导的数学思想更早就已出现，本文的贡献在于用它学习表示并清楚地展示了效果。\par
+\textbf{局限}：当时的网络很浅；深层网络的梯度消失、训练不稳定等问题要等到后来的初始化、ReLU、残差连接等技术才缓解。\par
+\textbf{阅读重点}：误差信号怎样逐层定义；隐藏单元学到了什么。全文只有几页，非常适合精读。\par
+链接：\href{https://doi.org/10.1038/323533a0}{Nature 323 (1986), doi:10.1038/323533a0}
+\end{paperbox}
+
+\begin{paperbox}[title={Baydin, Pearlmutter, Radul \& Siskind (2018). Automatic differentiation in machine learning: a survey}]
+\textbf{问题}：机器学习里求导有手推、符号微分、数值差分和自动微分（AD）几种方法，它们到底有什么区别？\par
+\textbf{核心思想}：AD 既不是符号微分也不是数值差分，而是把程序分解成基本运算，在每个运算上精确地应用链式法则。\par
+\textbf{怎么做}：系统讲解前向模式（对偶数）和反向模式（伴随/反向传播），以及它们与雅可比--向量积、向量--雅可比积的对应。\par
+\textbf{为什么有名}：它是理解 PyTorch、JAX 等框架内部机制的标准综述，把“反向传播只是反向模式 AD 的一个特例”讲得很清楚。\par
+\textbf{局限}：作为综述，不涉及最新框架的具体实现细节。\par
+\textbf{阅读重点}：前向模式与反向模式的代价对比（本节的复杂度表）；为什么有限差分只能用于检查。\par
+链接：\href{https://arxiv.org/abs/1502.05767}{arXiv:1502.05767}（发表于 JMLR 2018）
+\end{paperbox}
+
+\begin{paperbox}[title={Shannon (1948). A Mathematical Theory of Communication}]
+\textbf{问题}：怎样定量地衡量“信息”，以及在有噪声的信道上能以多快的速度可靠地传输信息？\par
+\textbf{核心思想}：把信源看成随机过程，用熵 $H=-\sum p\log p$ 衡量它的不确定性；熵给出了无损压缩的极限。\par
+\textbf{怎么做}：从几条合理的公理推出熵的形式；证明信源编码定理与信道编码定理。文中还用字母和单词的 n 阶近似随机生成“英文”，这其实就是最早的 n-gram 语言模型示例。\par
+\textbf{为什么有名}：开创了信息论；本书中的熵、交叉熵、困惑度都源于此。\par
+\textbf{局限}：只关心符号的统计，不关心意义，Shannon 本人在文中明确说明了这一点。\par
+\textbf{阅读重点}：熵的公理化推导；n 阶近似生成英文的那一节（与第 3 章直接相关）。\par
+链接：\href{https://doi.org/10.1002/j.1538-7305.1948.tb01338.x}{Bell System Technical Journal 27 (1948)}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+设 $\bm z=(\ln2,\,0,\,0)$，正确类别为第 1 类。(a) 求 $\bm p$ 和损失 $L$（自然对数）。(b) 写出 softmax 的雅可比矩阵。(c) 求 $\nabla_{\bm z}L$，并验证它等于 $J^\top(-\bm y\oslash\bm p)$（$\oslash$ 为逐位相除）。
+\end{exercise}
+\begin{solution}
+(a) $e^{\ln2}=2$，总和 $4$，$\bm p=(0.5,0.25,0.25)$，$L=-\ln0.5=\ln2\approx0.693$。\\
+(b) 对角线 $p_i-p_i^2$：$0.25,\ 0.1875,\ 0.1875$；非对角 $-p_ip_j$：$(1,2),(1,3)$ 处为 $-0.125$，$(2,3)$ 处为 $-0.0625$。
+\[
+J=\begin{pmatrix}0.25&-0.125&-0.125\\-0.125&0.1875&-0.0625\\-0.125&-0.0625&0.1875\end{pmatrix}.
+\]
+每行之和为 0。\\
+(c) $\bm p-\bm y=(-0.5,0.25,0.25)$。另一方面 $\partial L/\partial\bm p=-\bm y\oslash\bm p=(-2,0,0)$，$J^\top(-2,0,0)^\top$ 就是 $J$ 第一列乘 $-2$：$(-0.5,0.25,0.25)$，两者一致。
+\end{solution}
+
+\begin{exercise}
+(a) 证明 $\softmax(\bm z+c\mathbf 1)=\softmax(\bm z)$。(b) 证明界 \eqref{eq:adv-01-lse-bound}，并说明上界何时取等号。(c) 引入温度 $\tau>0$，$\tau\,\mathrm{LSE}(\bm z/\tau)$ 在 $\tau\to0^+$ 时趋于什么？
+\end{exercise}
+\begin{solution}
+(a) 分子分母同乘 $e^c$，约掉。\\
+(b) 设 $m=\max_jz_j$。$\sum_je^{z_j}\ge e^m$，取对数得下界；$\sum_je^{z_j}\le Ke^m$，取对数得上界 $m+\log K$，当且仅当所有 $z_j$ 都等于 $m$ 时取等号。\\
+(c) 对 $\bm z/\tau$ 用 (b)：$m/\tau\le\mathrm{LSE}(\bm z/\tau)\le m/\tau+\log K$，乘以 $\tau$ 得 $m\le\tau\,\mathrm{LSE}(\bm z/\tau)\le m+\tau\log K$。令 $\tau\to0^+$，夹逼得极限为 $\max_jz_j$。这就是“LSE 是光滑的 max”的精确含义；同时 $\softmax(\bm z/\tau)$ 趋于 argmax 的独热向量（若最大值唯一）。
+\end{solution}
+
+\begin{exercise}
+以比特为单位，计算 $p=(\tfrac12,\tfrac12)$、$q=(\tfrac14,\tfrac34)$ 时的 $D_{\mathrm{KL}}(p\|q)$ 与 $D_{\mathrm{KL}}(q\|p)$，说明 KL 不对称。
+\end{exercise}
+\begin{solution}
+$D_{\mathrm{KL}}(p\|q)=\tfrac12\log_2\tfrac{0.5}{0.25}+\tfrac12\log_2\tfrac{0.5}{0.75}=0.5+0.5\times(-0.58496)\approx0.2075$ 比特（与代码最后一行一致）。\\
+$D_{\mathrm{KL}}(q\|p)=\tfrac14\log_2\tfrac{0.25}{0.5}+\tfrac34\log_2\tfrac{0.75}{0.5}=-0.25+0.75\times0.58496\approx0.1887$ 比特。两者不相等，所以 KL 不是距离（不对称，也不满足三角不等式）。
+\end{solution}
+
+\begin{exercise}
+\textbf{标签平滑}（label smoothing）把独热目标换成 $\bm y^{\varepsilon}=(1-\varepsilon)\bm y+\tfrac{\varepsilon}{K}\mathbf 1$。(a) 求新损失对 logits 的梯度。(b) 说明为什么用独热目标时，最优 logits 会趋于无穷，而用 $\bm y^\varepsilon$ 时最优 logits 是有限的。
+\end{exercise}
+\begin{solution}
+(a) 推导 \eqref{eq:adv-01-p-minus-y} 只用到 $\sum_iy_i=1$，$\bm y^\varepsilon$ 也满足，所以梯度为 $\bm p-\bm y^\varepsilon$。\\
+(b) 梯度为零当且仅当 $\bm p=\bm y^\varepsilon$。独热目标要求 $\bm p$ 在错误类别上恰为 0，而 softmax 的输出永远严格大于 0，只能让正确 logit 与其他 logit 的差趋于 $+\infty$。用 $\bm y^\varepsilon$ 时，所有分量都为正，取 $z_i=\log y^\varepsilon_i$（加任意常数）即达到最优，是有限值；正确类与错误类的 logit 差为 $\log\frac{(1-\varepsilon)+\varepsilon/K}{\varepsilon/K}$。
+\end{solution}
+
+\begin{exercise}
+二分类时常用 sigmoid 加二元交叉熵：$L=-[y\log\sigma(z)+(1-y)\log(1-\sigma(z))]$，$y\in\{0,1\}$。(a) 证明 $dL/dz=\sigma(z)-y$。(b) 说明它是 $K=2$ 的 softmax 交叉熵的特例。
+\end{exercise}
+\begin{solution}
+(a) $\sigma'(z)=\sigma(z)(1-\sigma(z))$。于是 $\frac{d}{dz}\log\sigma(z)=1-\sigma(z)$，$\frac{d}{dz}\log(1-\sigma(z))=-\sigma(z)$。所以 $dL/dz=-[y(1-\sigma)-(1-y)\sigma]=\sigma(z)-y$。\\
+(b) 取两个 logits $(z,0)$，则 $\softmax=(\frac{e^z}{e^z+1},\frac{1}{e^z+1})=(\sigma(z),1-\sigma(z))$，交叉熵即上式。由 \eqref{eq:adv-01-p-minus-y}，对第一个 logit 的梯度就是 $\sigma(z)-y$。
+\end{solution}
+
+\begin{exercise}
+（编程）不调用 \texttt{torch.log\_softmax}，写一个对任意形状张量沿最后一维计算 log-softmax 的函数，要求输入 \texttt{[1000., 0., -1000.]} 时没有 \texttt{nan} 或 \texttt{inf}，并与 PyTorch 的结果比较。再说明为什么“先 softmax 再 log”会出问题。
+\end{exercise}
+\begin{solution}
+关键几行：
+\begin{lstlisting}
+def my_log_softmax(z):
+    m = z.max(dim=-1, keepdim=True).values
+    return z - m - torch.log(torch.exp(z - m).sum(dim=-1, keepdim=True))
+
+z = torch.tensor([1000., 0., -1000.])
+print(my_log_softmax(z))              # about [0, -1000, -2000]
+print(torch.log_softmax(z, dim=-1))   # same values
+print(torch.log(torch.softmax(z, -1)))  # [0, -inf, -inf]
+\end{lstlisting}
+减去最大值后指数最多为 $e^0=1$，求和在 $[1,3]$ 之间，取对数安全，结果约为 $(0,-1000,-2000)$。“先 softmax 再 log”时，$e^{-1000}$ 和 $e^{-2000}$ 在浮点数中下溢为 0，取对数得到 $-\infty$，若再参与损失与梯度计算会产生 \texttt{inf} 或 \texttt{nan}。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Goodfellow, Bengio \& Courville,《Deep Learning》第 4 章（数值计算）与第 6.5 节（反向传播）：\href{https://www.deeplearningbook.org/}{deeplearningbook.org}。
+  \item Stanford CS224N 的矩阵微积分与反向传播讲义（课程主页：\href{https://web.stanford.edu/class/cs224n/}{web.stanford.edu/class/cs224n}）。
+  \item Cover \& Thomas,《Elements of Information Theory》第 2 章：熵、相对熵与互信息。
+\end{itemize}

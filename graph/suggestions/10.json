@@ -1,0 +1,6 @@
+{"nodes": [["causalmask", "因果掩码", "Causal mask", "tfm"],
+           ["kvcache", "KV 缓存", "KV cache", "tfm"]],
+ "edges": [["causalmask", "selfattn", "用于", "used for"],
+           ["causalmask", "gpt", "组件", "component"],
+           ["kvcache", "gpt", "加速", "speeds up"],
+           ["gqa", "kvcache", "降复杂度", "cuts cost"]]}

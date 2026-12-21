@@ -1,0 +1,284 @@
+\advsection{Statistics of Evaluation, Metrics and Data Pitfalls}
+\label{sec:adv-12}
+
+This section assumes basic probability and statistics (expectation, variance, independence, the normal approximation, and what a $p$-value in a hypothesis test means); for the benchmarks themselves, read the beginner part of this chapter first. The questions here are: how much should we trust a score? Is the gap between two systems real or luck? Has the score been ``contaminated'' by problems in the data?
+
+\subsection{Derivations}
+
+\paragraph{1. The standard error of accuracy.}
+A test set has $n$ items; write $X_i=1$ if the system answers item $i$ correctly and $0$ otherwise. Treat the test items as independent draws from some population, so the $X_i$ are i.i.d.\ Bernoulli with parameter $p$ (the system's true accuracy on the population). The accuracy $\hat p=\frac1n\sum_iX_i$ satisfies
+\begin{equation}
+\mathbb E[\hat p]=p,\qquad
+\operatorname{Var}(\hat p)=\frac{1}{n^2}\sum_{i=1}^n\operatorname{Var}(X_i)=\frac{p(1-p)}{n},\qquad
+\text{SE}(\hat p)=\sqrt{\frac{\hat p(1-\hat p)}{n}} .
+\label{eq:adv-12-se}
+\end{equation}
+By the central limit theorem, $\hat p$ is approximately normal for large $n$, and a 95\% confidence interval is about $\hat p\pm1.96\,\text{SE}$. Example: with $n=1000$ and $\hat p=0.8$, $\text{SE}\approx0.0126$ and the interval is about $\pm2.5$ percentage points. In other words, on a 1000-item test set a 1-point gap between two systems usually means nothing.
+
+\paragraph{2. Why paired comparison is more sensitive.}
+Two systems A and B are evaluated on the \textbf{same} items, with outcomes $a_i,b_i\in\{0,1\}$; let $d_i=a_i-b_i\in\{-1,0,1\}$. The variance of the accuracy difference $\bar d=\hat p_A-\hat p_B$ is
+\begin{equation}
+\operatorname{Var}(\bar d)=\frac{1}{n}\Big(\sigma_A^2+\sigma_B^2-2\operatorname{Cov}(a_i,b_i)\Big).
+\label{eq:adv-12-paired}
+\end{equation}
+Treating the two sets of results as independent samples drops the covariance term. In practice two systems tend to get the same ``easy'' items right and the same ``hard'' items wrong, so the covariance is positive and the paired variance is much smaller. In the code below the unpaired standard error is 0.0284 and the paired one 0.0122, less than half.
+
+\paragraph{3. Bootstrap confidence intervals.}
+We want to know how a statistic $T$ (such as $\bar d$) would vary ``with a different test set'', but we have only one test set. The bootstrap replaces the unknown population distribution with the empirical distribution $\hat F_n$ (probability $1/n$ on each of the $n$ items). Concretely:
+\begin{enumerate}
+  \item Draw $n$ items \textbf{with replacement} from the $n$ items to get a ``bootstrap test set''; for a paired comparison, draw A's and B's results on the same item together.
+  \item Compute $T^{*}_b$ on this test set.
+  \item Repeat $B$ times (say $B=10000$) and take the 2.5\% and 97.5\% quantiles of $T^*_1,\dots,T^*_B$ as the 95\% confidence interval (the percentile method).
+\end{enumerate}
+The probability that an item is \textbf{never drawn} in one bootstrap sample is $(1-1/n)^n\to e^{-1}\approx0.368$, so each bootstrap sample contains only about 63\% of the distinct items; this ``perturbation'' mimics the variation of drawing a new test set. Note the assumption: items are independent. If several items come from the same article, resample whole articles instead (the cluster bootstrap, see Exercise 5).
+
+\paragraph{4. The paired permutation test and McNemar's test.}
+Null hypothesis $H_0$: the two systems do not differ, i.e.\ for each item, swapping A's and B's outcomes gives data that is equally likely. This is equivalent to flipping the sign of each $d_i$ with probability 1/2. The test:
+\begin{equation}
+T_{\text{obs}}=\bar d,\quad
+T^{(b)}=\frac1n\sum_i s_i^{(b)}d_i,\ s_i^{(b)}\in\{-1,+1\}\text{ equally likely},\quad
+p=\frac{1+\#\{b:|T^{(b)}|\ge|T_{\text{obs}}|\}}{1+B}.
+\label{eq:adv-12-perm}
+\end{equation}
+Adding 1 to numerator and denominator keeps the $p$-value from being 0 and keeps the test valid with a finite number of samples. Note that items with $d_i=0$ (both systems right or both wrong) are unchanged by flipping and contribute nothing; what matters are the items on which the systems \textbf{disagree}. Let there be $m$ disagreeing items, of which A is right and B wrong on $x$. Under $H_0$, $x\sim\text{Binomial}(m,1/2)$, which is the exact McNemar (sign) test; for larger $m$ the normal approximation gives
+\begin{equation}
+\chi^2=\frac{(x-y)^2}{x+y}\ \ \sim\ \chi^2_1\quad(\text{approximately, under }H_0),\qquad y=m-x .
+\label{eq:adv-12-mcnemar}
+\end{equation}
+
+\paragraph{5. The Matthews correlation coefficient (MCC).}
+CoLA in GLUE uses MCC. For a binary confusion matrix (TP, TN, FP, FN),
+\begin{equation}
+\text{MCC}=\frac{\text{TP}\cdot\text{TN}-\text{FP}\cdot\text{FN}}{\sqrt{(\text{TP}+\text{FP})(\text{TP}+\text{FN})(\text{TN}+\text{FP})(\text{TN}+\text{FN})}} .
+\label{eq:adv-12-mcc}
+\end{equation}
+It is exactly the Pearson correlation between predicted and true labels (both coded 0/1; Exercise 4 gives the proof), with values in $[-1,1]$: 1 means perfect, 0 means no better than guessing, $-1$ means exactly opposite. With imbalanced classes it is more reliable than accuracy: a classifier that always predicts the majority class can have high accuracy but MCC 0 (by convention MCC is 0 when the denominator is zero).
+
+\paragraph{6. $n$-gram detection of data contamination.}
+Cut a text into its set of length-$k$ word sequences $G_k(\cdot)$. For a test item $t$ and a training corpus $\mathcal D$, define the overlap ratio
+\begin{equation}
+\text{overlap}(t)=\frac{|G_k(t)\cap G_k(\mathcal D)|}{|G_k(t)|}.
+\label{eq:adv-12-overlap}
+\end{equation}
+If the ratio exceeds a threshold (the strictest is ``any single match counts''), the item is flagged as possibly contaminated. Choosing $k$ is a trade-off: if $k$ is too small, common phrases (such as ``in the United States of'') are everywhere and false alarms abound; if $k$ is too large, a light paraphrase escapes detection. The GPT-2 paper used 8-grams and the GPT-3 paper 13-grams. The fundamental limitation is that it only finds \textbf{literal} overlap: translated, paraphrased or renumbered items are all missed.
+
+\paragraph{7. Annotation artifacts.}
+When crowdworkers write NLI hypotheses, they develop habits: they like negation words when writing ``contradiction'' and more generic words when writing ``entailment''. Pointwise mutual information measures the association between a word $w$ and a label $y$:
+\begin{equation}
+\text{PMI}(w,y)=\log\frac{p(w,y)}{p(w)\,p(y)} .
+\label{eq:adv-12-pmi}
+\end{equation}
+Words with high PMI are clues that ``give the answer away''. A more direct diagnostic is a \textbf{hypothesis-only} baseline: if a classifier that never sees the premise is far above one third (chance level for three classes), the dataset contains shortcuts that need no inference.
+
+\subsection{Complexity}
+
+Symbols: $n$ is the number of test items, $B$ the number of resamples, $m$ the number of disagreeing items, $T$ the number of words in the training corpus, $U$ the number of distinct $k$-grams in it, and $t$ the length of one test item.
+
+\begin{center}
+\begin{tabular}{>{\raggedright\arraybackslash}p{6.0cm}>{\raggedright\arraybackslash}p{5.0cm}>{\raggedright\arraybackslash}p{3.6cm}}
+\toprule
+Method & Time & Memory\\
+\midrule
+Standard error \eqref{eq:adv-12-se} & $O(n)$ & $O(1)$\\
+Bootstrap confidence interval & $O(Bn)$ & $O(n)$ (one resample at a time)\\
+Paired permutation test & $O(Bn)$, or $O(Bm)$ using only the $m$ items & $O(n)$\\
+Exact McNemar test & $O(m)$ & $O(1)$\\
+MCC & $O(n)$ & $O(1)$\\
+$n$-gram contamination: build index & $O(Tk)$ (hash every $k$-gram) & $O(U)$ hashes\\
+$n$-gram contamination: query one item & $O(tk)$ & --\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+For corpora of trillions of tokens, $U$ is too large to fit in memory; in practice one uses a Bloom filter (fixed memory, a few false positives, no false negatives) or a suffix array (built in $O(T\log T)$, supporting exact-match queries of any length).
+
+\subsection{Implementation: bootstrap, permutation test and contamination check}
+
+The core algorithms of this chapter need no neural network, only NumPy. The program builds right/wrong records for two systems on 500 items (a shared ``item easiness'' makes the two systems' errors correlated), then computes: accuracies and the standard error, a 95\% bootstrap confidence interval for the difference, the $p$-value of a paired permutation test, a comparison of paired and unpaired standard errors, and finally an 8-gram contamination check on three test items.
+
+\begin{lstlisting}
+import numpy as np
+
+rng = np.random.default_rng(0)
+n = 500
+# Toy test set: per-example correctness (1/0) of two systems on the SAME items.
+# A shared "easiness" score makes the two systems' errors strongly correlated.
+easy = rng.random(n)
+a = (easy > 0.30).astype(int)                     # system A
+b = (easy > 0.34).astype(int)                     # system B, slightly worse
+flip = rng.random(n) < 0.05                       # plus a little independent noise
+b[flip] = 1 - b[flip]
+acc_a, acc_b = a.mean(), b.mean()
+se_a = np.sqrt(acc_a * (1 - acc_a) / n)
+print(f"acc A = {acc_a:.3f} (SE {se_a:.3f}),  acc B = {b.mean():.3f},  diff = {acc_a - acc_b:+.3f}")
+
+# 1) Percentile bootstrap CI for the accuracy difference (resample items, keep pairs).
+B = 10000
+idx = rng.integers(0, n, size=(B, n))
+diffs = a[idx].mean(1) - b[idx].mean(1)
+lo, hi = np.percentile(diffs, [2.5, 97.5])
+print(f"95% bootstrap CI of diff: [{lo:+.3f}, {hi:+.3f}]")
+
+# 2) Paired permutation (sign-flip) test: under H0 the labels A/B are exchangeable per item.
+d = a - b
+obs = d.mean()
+flips = rng.choice([-1, 1], size=(B, n))
+null = (flips * d).mean(1)
+p = (np.sum(np.abs(null) >= abs(obs)) + 1) / (B + 1)
+print(f"items where systems disagree: {int(np.sum(d != 0))}, paired permutation p = {p:.4f}")
+
+# 3) Naive UNPAIRED view for contrast: SE of difference if A and B were independent samples.
+se_unpaired = np.sqrt(acc_a * (1 - acc_a) / n + acc_b * (1 - acc_b) / n)
+se_paired = d.std(ddof=1) / np.sqrt(n)
+print(f"SE of diff: unpaired {se_unpaired:.4f} vs paired {se_paired:.4f}")
+
+# 4) n-gram overlap contamination check (word 8-grams, as in common practice; n=8 here).
+def ngrams(text, k=8):
+    w = text.lower().split()
+    return {tuple(w[i:i + k]) for i in range(len(w) - k + 1)}
+
+train_corpus = ("the quick brown fox jumps over the lazy dog near the river bank today . "
+                "in 1969 the first humans walked on the surface of the moon and returned safely . "
+                "photosynthesis converts light energy into chemical energy stored in glucose molecules .")
+test_items = [
+    "question : in 1969 the first humans walked on the surface of the moon , who were they ?",
+    "question : what process converts light energy into chemical energy in plants ?",
+    "question : why is the sky blue on a clear afternoon in summer ?",
+]
+train_grams = ngrams(train_corpus)
+for t in test_items:
+    g = ngrams(t)
+    hit = len(g & train_grams)
+    flag = "CONTAMINATED" if hit > 0 else "clean"
+    print(f"{hit:2d}/{len(g):2d} test 8-grams seen in training -> {flag}")
+\end{lstlisting}
+
+\paragraph{Observed output.} It finishes in under a second and prints:
+\begin{itemize}
+  \item A's accuracy is 0.742 (standard error 0.020), B's is 0.694, difference $+0.048$.
+  \item The 95\% bootstrap confidence interval of the difference is $[+0.024,+0.072]$, which excludes 0.
+  \item The systems disagree on 38 items, and the paired permutation test gives $p=0.0002$: only 1 of the 10000 random sign flips reached the observed difference, so $p=(1+1)/(10000+1)$. With $B=10000$ the smallest attainable $p$-value is $1/10001\approx0.0001$; resolving smaller $p$-values needs a larger $B$.
+  \item Standard error of the difference: 0.0284 unpaired, 0.0122 paired. Wrongly using the unpaired view, $0.048/0.0284\approx1.7$ standard errors is \textbf{not} significant at the 5\% level; paired, it is about 3.9 standard errors, a completely different conclusion.
+  \item Contamination check: 5 of the 12 8-grams of the first item occur in the training corpus, so it is flagged \texttt{CONTAMINATED}; the second item means the same as a sentence in the training corpus (photosynthesis) but uses a different word order, so 0 of its 6 8-grams overlap and it is labelled \texttt{clean}; the third has 0 of 7, \texttt{clean}. The second item illustrates exactly how literal $n$-gram methods miss paraphrases.
+\end{itemize}
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Wang, Singh, Michael, Hill, Levy \& Bowman (2019). GLUE: A Multi-Task Benchmark and Analysis Platform for Natural Language Understanding}]
+\textbf{Problem}: understanding models of the time were usually evaluated on only one or two datasets, making it hard to judge whether a representation was ``general''.
+
+\textbf{Key idea}: put nine existing English sentence-level understanding tasks on one platform and use a single overall score to measure general language understanding; add a hand-built diagnostic set broken down by linguistic phenomena (such as negation, quantifiers, coreference).
+
+\textbf{How it works}: the tasks cover single-sentence classification, similarity/paraphrase and inference, with data sizes from a few hundred to hundreds of thousands of examples; test labels are hidden and scored by online submission; baselines include multi-task BiLSTMs, ELMo and CoVe.
+
+\textbf{Known for}: GLUE became the main leaderboard of the BERT era. Its diagnostic set also pioneered evaluation ``by linguistic phenomenon''.
+
+\textbf{Limitations and later critique}: within about a year models exceeded the paper's human baseline, which led to SuperGLUE; some datasets contain annotation artifacts; a single average hides differences between tasks, and tasks with different metrics (accuracy, F1, MCC, correlation) are averaged directly.
+
+\textbf{What to focus on}: why each task uses its metric (why CoLA uses MCC, why MRPC reports both accuracy and F1); the taxonomy of the diagnostic set.
+
+Link: \href{https://arxiv.org/abs/1804.07461}{arXiv:1804.07461}
+\end{paperbox}
+
+\begin{paperbox}[title={Gururangan, Swayamdipta, Levy, Schwartz, Bowman \& Smith (2018). Annotation Artifacts in Natural Language Inference Data}]
+\textbf{Problem}: do the high scores of NLI models come from inference or from surface regularities in the data?
+
+\textbf{Key idea}: if the label can be roughly guessed from the hypothesis alone, the dataset construction has left ``artifacts''.
+
+\textbf{How it works}: train a text classifier that sees only the hypothesis on SNLI and MultiNLI; use PMI to list the words most associated with each label; split the test set into ``easy'' and ``hard'' parts depending on whether the hypothesis-only model gets an item right, and compare models on the two parts.
+
+\textbf{Known for}: the paper reports that the hypothesis-only classifier reaches about 67\% accuracy on SNLI and about 53\% on MultiNLI, far above the one-third chance level; negation words (such as ``nobody'', ``never'') are strongly associated with ``contradiction'' and generic words with ``entailment''; strong models of the time dropped markedly on the ``hard'' subset.
+
+\textbf{Limitations and later critique}: removing one artifact does not guarantee there are no others; later work such as adversarial data collection (e.g.\ ANLI), contrast sets and HANS kept studying the problem from different angles. It also encouraged ``adversarial filtering'' data construction of the SWAG kind.
+
+\textbf{What to focus on}: the PMI word lists; the ``easy / hard'' split, a check every new dataset should run.
+
+Link: \href{https://aclanthology.org/N18-2017/}{ACL Anthology N18-2017}
+\end{paperbox}
+
+\begin{paperbox}[title={Hendrycks, Burns, Basart, Zou, Mazeika, Song \& Steinhardt (2021). Measuring Massive Multitask Language Understanding (MMLU)}]
+\textbf{Problem}: GLUE and SuperGLUE saturated quickly, and they mainly test language understanding rather than the broad knowledge large language models pick up in pretraining.
+
+\textbf{Key idea}: collect four-option multiple-choice questions covering 57 subjects from elementary to professional level, and evaluate in zero-shot and few-shot settings to measure a model's breadth of knowledge and problem solving.
+
+\textbf{How it works}: questions come from publicly available practice questions and exams; each subject provides a few example questions for few-shot prompts; accuracy is reported per subject and per broad area (humanities, social sciences, STEM, other); the paper also checks calibration (whether confidence matches accuracy).
+
+\textbf{Known for}: the paper reports that the largest GPT-3 of the time averaged about 44\% accuracy, clearly above the 25\% chance level but far from expert level, and especially weak on subjects such as law, morality and physics calculations, with poorly calibrated confidence. MMLU then became one of the most commonly reported metrics when large language models are released.
+
+\textbf{Limitations and later critique}: later work found that some answers are wrong or ambiguous; scores are sensitive to prompt format and option order; questions may appear in web training data (contamination); once frontier models neared saturation, harder versions appeared (such as MMLU-Pro).
+
+\textbf{What to focus on}: the few-shot prompt format; the plot of scores by subject; the calibration analysis.
+
+Link: \href{https://arxiv.org/abs/2009.03300}{arXiv:2009.03300}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+A system has about 80\% accuracy on a benchmark. How many test items are needed for the half-width of the 95\% confidence interval to be at most 1 percentage point?
+\end{exercise}
+\begin{solution}
+We need $1.96\sqrt{0.8\times0.2/n}\le0.01$, i.e.\ $n\ge1.96^2\times0.16/0.0001=3.8416\times1600=6146.56$, so at least 6147 items. Many popular test sets have only a few hundred to a few thousand items, so gaps of under 1 point on a leaderboard are usually unreliable.
+\end{solution}
+
+\begin{exercise}
+In the implementation's output, of the 38 disagreeing items, A is right and B wrong on 31, and B right and A wrong on 7. Compute the McNemar statistic \eqref{eq:adv-12-mcnemar} and compare with the permutation test.
+\end{exercise}
+\begin{solution}
+$\chi^2=(31-7)^2/(31+7)=576/38\approx15.16$. The critical values of the $\chi^2$ distribution with 1 degree of freedom at $p=0.05$ and $p=0.001$ are about 3.84 and 10.83, so $p<0.001$. The exact binomial test: $2\times P(X\ge31)$ with $X\sim\text{Binomial}(38,1/2)$ comes to about $1.2\times10^{-4}$. The permutation test gave $p=0.0002$ (limited by the resolution of $B=10000$, and of the same order as the exact value); the two methods agree that the difference is significant.
+\end{solution}
+
+\begin{exercise}
+Of 100 examples, 90 are positive and 10 negative. A classifier gets TP=85, FN=5, FP=8, TN=2. Compute its accuracy and MCC, and compare with the ``always predict positive'' baseline.
+\end{exercise}
+\begin{solution}
+Accuracy $(85+2)/100=0.87$. MCC numerator $85\times2-8\times5=170-40=130$; denominator $\sqrt{(85+8)(85+5)(2+8)(2+5)}=\sqrt{93\times90\times10\times7}=\sqrt{585900}\approx765.4$; $\text{MCC}\approx0.170$. The ``always positive'' baseline has TP=90, FN=0, FP=10, TN=0 and accuracy 0.90, which is even higher; but its denominator contains $(\text{TN}+\text{FN})=0$, so by convention MCC=0. Accuracy says the baseline is better; MCC says the classifier is only slightly better than guessing, which is closer to the truth.
+\end{solution}
+
+\begin{exercise}
+Prove that formula \eqref{eq:adv-12-mcc} equals the Pearson correlation between the true labels $y$ and the predictions $\hat y$ (both 0/1).
+\end{exercise}
+\begin{solution}
+Let $n=\text{TP}+\text{TN}+\text{FP}+\text{FN}$. Then $\bar y=(\text{TP}+\text{FN})/n$, $\bar{\hat y}=(\text{TP}+\text{FP})/n$, and $\frac1n\sum y_i\hat y_i=\text{TP}/n$. The covariance satisfies
+$n^2\operatorname{Cov}=n\cdot\text{TP}-(\text{TP}+\text{FP})(\text{TP}+\text{FN})$. Expanding, $n\cdot\text{TP}=\text{TP}^2+\text{TP}\cdot\text{TN}+\text{TP}\cdot\text{FP}+\text{TP}\cdot\text{FN}$; subtracting $\text{TP}^2+\text{TP}\cdot\text{FN}+\text{FP}\cdot\text{TP}+\text{FP}\cdot\text{FN}$ leaves $\text{TP}\cdot\text{TN}-\text{FP}\cdot\text{FN}$. For 0/1 variables $\operatorname{Var}(y)=\bar y(1-\bar y)$, so $n^2\operatorname{Var}(y)=(\text{TP}+\text{FN})(\text{TN}+\text{FP})$, and likewise $n^2\operatorname{Var}(\hat y)=(\text{TP}+\text{FP})(\text{TN}+\text{FN})$. The correlation is $\operatorname{Cov}/\sqrt{\operatorname{Var}(y)\operatorname{Var}(\hat y)}$; the factors $n^2$ cancel, giving exactly \eqref{eq:adv-12-mcc}.
+\end{solution}
+
+\begin{exercise}
+(Coding) In a reading-comprehension test set each article comes with several questions, and questions from the same article are not independent. Write the key code of a ``cluster bootstrap'': resample articles, then compute the accuracy difference of two systems.
+\end{exercise}
+\begin{solution}
+Let \texttt{doc} hold the article id of each item (0 to \texttt{D-1}):
+\begin{lstlisting}
+docs = np.unique(doc)
+items_of = {k: np.where(doc == k)[0] for k in docs}
+diffs = []
+for _ in range(B):
+    pick = rng.choice(docs, size=len(docs), replace=True)    # resample documents
+    idx = np.concatenate([items_of[k] for k in pick])        # keep all their items
+    diffs.append(a[idx].mean() - b[idx].mean())
+lo, hi = np.percentile(diffs, [2.5, 97.5])
+\end{lstlisting}
+If question difficulty is correlated within an article, the cluster bootstrap gives a wider interval than resampling individual items, and that is the honest uncertainty.
+\end{solution}
+
+\begin{exercise}
+(Open question) You are writing the evaluation report for a new Chinese reading-comprehension dataset. List at least four checks you would run and say what problem each one guards against.
+\end{exercise}
+\begin{solution}
+A reference answer (not unique):
+\begin{enumerate}
+  \item \textbf{A question-only (or options-only) baseline}: guards against annotation artifacts, like the hypothesis-only check in NLI.
+  \item \textbf{$n$-gram overlap checks against public web pages and common pretraining corpora}, reporting scores on a ``clean subset'': guards against data contamination; also state the limits of literal overlap.
+  \item \textbf{Confidence intervals and paired significance tests} (with an article-level cluster bootstrap where needed): guards against mistaking random variation for progress.
+  \item \textbf{Stability under shuffled option order and changed prompt format}: guards against models exploiting position preferences or being oversensitive to format.
+  \item \textbf{Manual review of a sample of items to estimate the label error rate and human performance}: guards against wrong labels creating a ceiling and misleading conclusions.
+  \item \textbf{Reporting by question type and difficulty}, not just one overall score: guards against an average hiding systematic weaknesses.
+\end{enumerate}
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Dror, Baumer, Shlomov \& Reichart (2018). The Hitchhiker's Guide to Testing Statistical Significance in Natural Language Processing: \href{https://aclanthology.org/P18-1128/}{ACL Anthology P18-1128}
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing}, 3rd edition draft, sections on evaluation and statistical significance testing: \url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item Poliak et al.\ (2018). Hypothesis Only Baselines in Natural Language Inference: \href{https://aclanthology.org/S18-2023/}{ACL Anthology S18-2023}
+\end{itemize}

@@ -1,0 +1,273 @@
+\advsection{Significance Testing, Sources of Variance and Ablation Design}
+\label{sec:adv-18}
+
+This section assumes the binomial distribution, the normal approximation, and expectations and variances; for the intuition, first read the beginner part of this chapter (``Statistical Significance'' and ``Ablation Studies''). The beginner part gave the McNemar formula and the advice to ``run several random seeds''; here we derive them properly and answer three more practical questions: how large must a gap be before we believe it? How many seeds should we run? And how should ablation results be interpreted?
+
+\subsection{Derivations}
+
+\paragraph{The hypothesis-testing framework.} Systems A and B are evaluated on the same $n$ test items. The \textbf{null hypothesis} $H_0$: their true performance is the same. Choose a statistic $S$ (say, the difference in accuracy); the $p$-value is ``the probability, if $H_0$ were true, of observing an $S$ at least this extreme''. If $p<\alpha$ (commonly 0.05), reject $H_0$. There are two kinds of errors: the probability of a type I error (rejecting a true $H_0$) is controlled at $\alpha$; the probability of a type II error (missing a real difference) is written $\beta$, and $1-\beta$ is the \textbf{power}. A $p$-value is \textbf{not} ``the probability that $H_0$ is true'', and it does not measure the size of the gap.
+
+In NLP the design is almost always \textbf{paired}: both systems see the same items. Pairing cancels a huge source of variation, item difficulty, leaving only ``who got which item right''.
+
+\paragraph{Deriving McNemar's test.} Put each item into one of four cells by (is A right, is B right): both right, both wrong, $n_{10}$ (A right, B wrong) and $n_{01}$ (A wrong, B right). The two ``agreement'' cells carry no information about which system is better, so only the $m=n_{01}+n_{10}$ discordant items matter. Under $H_0$, a discordant item is equally likely to be ``A wrong, B right'' or ``A right, B wrong'', so conditional on $m$,
+\begin{equation}
+n_{01}\sim\mathrm{Binomial}\big(m,\tfrac12\big).
+\label{eq:adv-18-binom}
+\end{equation}
+The two-sided $p$-value of the \textbf{exact test} is
+\begin{equation}
+p=\min\Big(1,\ 2\sum_{i=0}^{\min(n_{01},n_{10})}\binom{m}{i}2^{-m}\Big).
+\label{eq:adv-18-exact}
+\end{equation}
+\textbf{Approximate test}: the binomial has mean $m/2$ and variance $m/4$; standardizing,
+\[
+z=\frac{n_{01}-m/2}{\sqrt{m/4}}=\frac{2n_{01}-m}{\sqrt m}=\frac{n_{01}-n_{10}}{\sqrt{n_{01}+n_{10}}},
+\]
+which is approximately standard normal for large $m$, so $z^2$ approximately follows the chi-square distribution with one degree of freedom, $\chi^2_1$. \textbf{Continuity correction}: $n_{01}$ is an integer, and when a continuous normal approximates a discrete binomial the boundary should move half a unit toward the centre; since $n_{01}-n_{10}=2n_{01}-m$, half a unit in $n_{01}$ is one unit in the difference, so
+\begin{equation}
+\chi^2=\frac{(|n_{01}-n_{10}|-1)^2}{n_{01}+n_{10}},\qquad p=P(\chi^2_1>\chi^2)=\mathrm{erfc}\big(\sqrt{\chi^2/2}\big).
+\label{eq:adv-18-mcnemar}
+\end{equation}
+The last step holds because $\chi^2_1$ is the square of a standard normal: $P(Z^2>s)=P(|Z|>\sqrt s)=\mathrm{erfc}(\sqrt{s/2})$. The beginner part's example, $n_{01}=30$ and $n_{10}=15$, gives $\chi^2\approx4.36$ and $p\approx0.037$.
+
+\paragraph{The paired permutation test, and its relation to McNemar.} The idea of a permutation test: if $H_0$ holds, the labels A and B are \textbf{exchangeable} on each item. Write $d_i=\mathbb 1[\text{B right}]-\mathbb 1[\text{A right}]\in\{-1,0,1\}$. Under $H_0$, randomly flipping the sign of each $d_i$ (equivalent to swapping A's and B's outputs) does not change the distribution, so comparing $\bar d$ with the $\bar d$ under all $2^n$ sign flips gives an exact $p$-value; in practice we draw $R$ random flips and take
+\begin{equation}
+p=\frac{1+\#\{r:\ |\bar d^{(r)}|\ge|\bar d|\}}{R+1},
+\label{eq:adv-18-perm}
+\end{equation}
+where adding 1 to numerator and denominator keeps it a valid (not optimistic) $p$-value. For binary correctness, items with $d_i=0$ are unchanged by flipping and only the $m$ discordant items take part; their flipped sum is $2\cdot\mathrm{Bin}(m,\frac12)-m$, which is exactly \eqref{eq:adv-18-binom}. So \textbf{for accuracy, the paired permutation test is the exact McNemar test} (Exercise~2). The value of the permutation test is that it works for any statistic (F1, BLEU, etc.): just ``swap A's and B's outputs'' and recompute the metric.
+
+\paragraph{The paired bootstrap.} The bootstrap treats the test set as a sample from the population: draw $n$ items with replacement from the $n$ to get a new test set, recompute the difference $\delta^{*}$ on it, and repeat $B$ times; the distribution of $\delta^*$ approximates ``how the difference would fluctuate on another test set from the same distribution''. The 2.5\% and 97.5\% quantiles give a 95\% confidence interval (the percentile method). Note that each resample draws \textbf{whole items}, and A and B are scored on the same items, so the design is still paired.
+
+Be careful when using it as a test: the distribution of $\delta^*$ is centred on the \textbf{observed} value $\delta$, not on 0. The principled approach shifts the distribution to the null: $p=P(\delta^*-\delta\ge\delta)=P(\delta^*\ge2\delta)$ (as in Berg-Kirkpatrick et al., 2012). When the distribution is roughly symmetric this nearly equals the common shortcut $P(\delta^*\le0)$; both are \textbf{one-sided} $p$-values and must be doubled to compare with a two-sided test.
+
+For a metric that decomposes over items, like accuracy, the standard error can also be computed directly: $\mathrm{Var}(d_i)=\frac{n_{01}+n_{10}}{n}-\delta^2$, so
+\begin{equation}
+\mathrm{SE}(\hat\delta)=\sqrt{\frac{1}{n}\Big(\frac{n_{01}+n_{10}}{n}-\hat\delta^2\Big)},\qquad \text{95\% CI}\approx\hat\delta\pm1.96\,\mathrm{SE}.
+\label{eq:adv-18-se}
+\end{equation}
+What determines the precision is the fraction of discordant items: the more two systems ``rise and fall together'', the easier it is to detect a small gap.
+
+\paragraph{Seed variance and power.} The tests above only account for uncertainty from \textbf{sampling the test set}, but neural networks also have \textbf{training randomness}: initialization, data order and dropout all depend on the seed. Let $\sigma$ be the standard deviation of a configuration's score across seeds, and run $k$ seeds per system; the standard error of the difference of means is $\sigma\sqrt{2/k}$. To detect a true gap $\delta$ at significance level $\alpha$ with power $1-\beta$, we need $\delta/(\sigma\sqrt{2/k})\ge z_{1-\alpha/2}+z_{1-\beta}$, i.e.
+\begin{equation}
+k\ \ge\ \frac{2\sigma^2\,(z_{1-\alpha/2}+z_{1-\beta})^2}{\delta^2}.
+\label{eq:adv-18-power}
+\end{equation}
+With $\alpha=0.05$ and power 0.8 the $z$ values are 1.96 and 0.84, and $(1.96+0.84)^2\approx7.84$. If $\sigma=1$ point and $\delta=0.5$ points, then $k\ge2\times7.84\times4\approx62.8$: \textbf{63 seeds per system}. This number explains why papers claiming ``our method is 0.5 points better'' so often fail to replicate. To compare seed means, use Welch's $t$-test: $t=(\bar x_B-\bar x_A)/\sqrt{s_A^2/k_A+s_B^2/k_B}$.
+
+\paragraph{Effect sizes.} A $p$-value depends on sample size: with enough data, a trivial gap becomes ``significant''. So always report an \textbf{effect size} as well: the raw difference with its confidence interval, or the standardized Cohen's $d=(\mu_B-\mu_A)/\sigma_{\text{pooled}}$. A sound conclusion reads ``B is 2.7 points above A, 95\% CI $[-1.0,6.4]$'', not just ``$p=0.16$''.
+
+\paragraph{Multiple comparisons.} Running an $\alpha=0.05$ test on each of $m$ datasets or metrics, even if every $H_0$ is true, gives probability $1-(1-\alpha)^m$ (for independent tests) of at least one ``significant'' result. The Bonferroni correction sets each test's threshold to $\alpha/m$: by the union bound, $P(\text{at least one false positive})\le\sum_{j=1}^m\alpha/m=\alpha$, with no independence assumption. Holm's method is more powerful: sort the $p$-values in increasing order and compare the $j$-th with $\alpha/(m-j+1)$, stopping at the first non-significant one.
+
+\paragraph{Ablation design and interactions.} Removing one component at a time (one-factor-at-a-time) implicitly assumes that component contributions \textbf{add up}. Suppose the baseline scores 70, adding component A gives 72, adding component B gives 73, and adding both gives 73. A's contribution is 2 without B and 0 with B: there is an \textbf{interaction} $73-72-73+70=-2$ (A and B may be doing the same job). An ablation that ``removes one'' from the full model says A contributes 0; one that ``adds one'' to the baseline says 2; each tells half the story. A full $2^K$ factorial design runs every combination and can estimate interactions; for a fair ``credit assignment'' one can use Shapley values: A's contribution is its marginal contribution averaged over all orders in which components are added. In this example A's Shapley value is $(2+0)/2=1$ and B's is $(3+1)/2=2$, which sum exactly to the total gain $73-70=3$. When $K$ is large, $2^K$ is too expensive; one can test only the main pairwise interactions or use a fractional factorial design.
+
+\subsection{Complexity}
+
+Let $n$ be the number of test items, $B$ the number of bootstrap resamples, $R$ the number of permutations, $k$ the number of seeds, $K$ the number of components, $T_{\text{train}}$ the cost of one training run and $T_{\text{eval}}$ the cost of one evaluation.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{0.27\linewidth}X}
+\toprule
+Method & Time & Notes \\
+\midrule
+McNemar (approximate or exact) & $O(n)$ & only the four cell counts; the exact sum has at most $m+1$ terms \\
+Paired permutation test & $O(Rn)$ & for decomposable metrics only discordant items are needed, $O(Rm)$ \\
+Paired bootstrap & $O(Bn)$ time; $O(Bn)$ memory when vectorized & non-decomposable metrics (F1, BLEU) are recomputed in full each time; chunking brings memory down to $O(n)$ \\
+Multiple seeds & $k\cdot(T_{\text{train}}+T_{\text{eval}})$ & usually the most expensive part of the whole budget \\
+Full factorial ablation & $2^K\cdot k\cdot(T_{\text{train}}+T_{\text{eval}})$ & one-at-a-time: $(K+1)\cdot k$ training runs \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The statistical tests themselves take almost no time ($B=10^4$ and $n=10^3$ is just $10^7$ additions); what is expensive is the number of \textbf{training runs}. So estimate the number of seeds with \eqref{eq:adv-18-power} first, then decide the scale of the experiments.
+
+\subsection{Implementation: A Testing Toolbox and a Simulation}
+
+The program below implements McNemar's test (approximate and exact), the paired bootstrap and the paired permutation test, and demonstrates them on simulated data. Simulation setup: 1000 test items share a common difficulty, and B is truly slightly stronger than A; we also simulate a 1-point standard deviation from seeds. Only numpy and the standard library are used.
+
+\begin{lstlisting}
+# Significance-testing utilities for comparing two NLP systems on one test set.
+import math, numpy as np
+
+def mcnemar(a_ok, b_ok, exact=False):
+    """a_ok, b_ok: boolean arrays (is each prediction correct). Returns (stat, p)."""
+    n01 = int(np.sum(~a_ok & b_ok))          # A wrong, B right
+    n10 = int(np.sum(a_ok & ~b_ok))          # A right, B wrong
+    n = n01 + n10
+    if exact:                                # two-sided binomial test, Bin(n, 1/2)
+        k = min(n01, n10)
+        p = 2 * sum(math.comb(n, i) for i in range(k + 1)) / 2 ** n
+        return (n01, n10), min(1.0, p)
+    stat = (abs(n01 - n10) - 1) ** 2 / n     # chi-square, 1 dof, continuity-corrected
+    return stat, math.erfc(math.sqrt(stat / 2))   # P(chi2_1 > stat)
+
+def paired_bootstrap(a_ok, b_ok, B=10000, rng=None):
+    """Resample test items with replacement; return 95% CI of acc(B)-acc(A) and
+    the one-sided p-value estimate P(delta* <= 0)."""
+    rng = rng or np.random.default_rng(0)
+    d = b_ok.astype(float) - a_ok.astype(float)          # per-item difference
+    idx = rng.integers(0, len(d), size=(B, len(d)))
+    deltas = d[idx].mean(1)
+    lo, hi = np.percentile(deltas, [2.5, 97.5])
+    return d.mean(), (lo, hi), float(np.mean(deltas <= 0))
+
+def permutation_test(a_ok, b_ok, R=10000, rng=None):
+    """Paired (sign-flip) permutation test: randomly swap A and B per item."""
+    rng = rng or np.random.default_rng(1)
+    d = b_ok.astype(float) - a_ok.astype(float)
+    obs = abs(d.mean())
+    signs = rng.choice([-1.0, 1.0], size=(R, len(d)))
+    null = np.abs((signs * d).mean(1))
+    return (1 + np.sum(null >= obs)) / (R + 1)          # add-one keeps p > 0
+
+# ---- Simulated test set: 1000 items, B is truly 2 points better than A.
+rng = np.random.default_rng(42)
+n = 1000
+difficulty = rng.normal(size=n)                          # shared item difficulty
+a_ok = rng.random(n) < 1 / (1 + np.exp(difficulty - 1.0))
+b_ok = rng.random(n) < 1 / (1 + np.exp(difficulty - 1.12))
+print("acc A = %.3f, acc B = %.3f" % (a_ok.mean(), b_ok.mean()))
+stat, p = mcnemar(a_ok, b_ok)
+print("McNemar chi2 = %.3f, p = %.4f" % (stat, p))
+(n01, n10), p_ex = mcnemar(a_ok, b_ok, exact=True)
+print("exact McNemar: n01=%d n10=%d p = %.4f" % (n01, n10, p_ex))
+delta, (lo, hi), p_boot = paired_bootstrap(a_ok, b_ok)
+print("bootstrap: delta = %.3f, 95%% CI = [%.3f, %.3f], p ~ %.4f" % (delta, lo, hi, p_boot))
+print("permutation p = %.4f" % permutation_test(a_ok, b_ok))
+
+# ---- The worked example from the beginner part: n01=30, n10=15.
+s = (abs(30 - 15) - 1) ** 2 / 45
+print("example: chi2 = %.2f, p = %.4f" % (s, math.erfc(math.sqrt(s / 2))))
+
+# ---- Seeds: each training run adds run-to-run noise (std 1.0 points).
+for k in [1, 3, 10]:
+    runsA = 80.0 + rng.normal(0, 1.0, k)                 # true mean 80.0
+    runsB = 80.5 + rng.normal(0, 1.0, k)                 # true mean 80.5
+    sd = lambda x: x.std(ddof=1) if len(x) > 1 else float("nan")
+    print("%2d seeds: A = %.2f +- %.2f, B = %.2f +- %.2f" % (k, runsA.mean(), sd(runsA),
+                                                           runsB.mean(), sd(runsB)))
+\end{lstlisting}
+
+It runs in under a second; the actual output was:
+\begin{lstlisting}[numbers=none]
+acc A = 0.690, acc B = 0.717
+McNemar chi2 = 1.959, p = 0.1616
+exact McNemar: n01=186 n10=159 p = 0.1615
+bootstrap: delta = 0.027, 95% CI = [-0.010, 0.064], p ~ 0.0799
+permutation p = 0.1602
+example: chi2 = 4.36, p = 0.0369
+ 1 seeds: A = 79.32 +- nan, B = 82.53 +- nan
+ 3 seeds: A = 80.31 +- 0.62, B = 80.33 +- 0.37
+10 seeds: A = 80.13 +- 1.08, B = 81.21 +- 0.99
+\end{lstlisting}
+
+How to read it:
+\begin{itemize}
+  \item In this sample B is 2.7 percentage points above A, which looks sizeable, yet all three tests agree on $p\approx0.16$ (not significant). The approximate McNemar (0.1616), exact McNemar (0.1615) and permutation test (0.1602) are nearly identical: as derived, they test the same thing.
+  \item The bootstrap's one-sided $p\approx0.08$ doubles to about 0.16, consistent with the above; its 95\% confidence interval $[-0.010,0.064]$ contains 0. By hand with \eqref{eq:adv-18-se}: $m=345$, $\mathrm{SE}=\sqrt{(0.345-0.027^2)/1000}\approx0.0186$, interval $0.027\pm0.036=[-0.009,0.063]$, matching the bootstrap.
+  \item Seeds: the true gap is only 0.5 points, yet a single seed shows B ahead by 3.2; with 3 seeds the two are almost equal; with 10 seeds the gap is 1.1 points but the standard deviations are about 1 point. By \eqref{eq:adv-18-power}, reliably detecting this 0.5 points needs about 63 seeds per side.
+\end{itemize}
+
+\subsection{Paper Readings}
+
+\begin{paperbox}[title={Dror, Baumer, Shlomov, Reichart (2018). The Hitchhiker's Guide to Testing Statistical Significance in Natural Language Processing}]
+\textbf{Problem}: how many of the improvements reported in NLP papers are real? Are researchers using the right tests?\par
+\textbf{Key idea}: the authors surveyed the experimental sections of recent ACL and TACL papers and found that many papers do no significance testing, or test without saying which test they used. The paper assembles a practical guide for NLP researchers: choose a test according to the properties of the evaluation metric and whether its distributional assumptions can be met.\par
+\textbf{How it works}: it distinguishes parametric tests (such as the paired $t$-test, which needs approximate normality, often guaranteed by the central limit theorem for mean-type metrics) from non-parametric tests (sign test, permutation test, bootstrap, etc., suited to complex metrics like F1 and BLEU), and discusses the assumptions and use cases of each.\par
+\textbf{Known for}: a decision procedure for choosing a test by task and metric, and concrete recommendations for the community's reporting practice.\par
+\textbf{Limitations}: it focuses mainly on uncertainty from \textbf{test-set sampling}; training randomness (seeds) and multiple comparisons across datasets get limited treatment here and are discussed more in the authors' other work and later literature.\par
+\textbf{What to focus on}: the table contrasting parametric and non-parametric tests; the flowchart for choosing a test; the statistics from the literature survey.\par
+Link: \href{https://aclanthology.org/P18-1128/}{ACL Anthology P18-1128}
+\end{paperbox}
+
+\begin{paperbox}[title={Ribeiro, Wu, Guestrin, Singh (2020). Beyond Accuracy: Behavioral Testing of NLP Models with CheckList}]
+\textbf{Problem}: held-out accuracy both overestimates models (the test set shares the training distribution and its shortcuts) and does not say \textbf{where} a model fails.\par
+\textbf{Key idea}: borrow behavioral testing from software engineering and write test cases systematically over a matrix of ``linguistic capabilities'' (vocabulary, negation, named entities, temporal reasoning, coreference, logic, etc.) by ``test types''.\par
+\textbf{How it works}: three test types: Minimum Functionality Tests (MFT, like unit tests, e.g.\ ``I don't hate it'' should not be negative); Invariance tests (INV, a perturbation should not change the prediction, e.g.\ swapping a person's name); and Directional Expectation tests (DIR, a perturbation should move the prediction in a known direction, e.g.\ appending a negative sentence). An accompanying tool generates cases in bulk with templates and masked-language-model suggestions.\par
+\textbf{Known for}: the paper reports many failures in both commercial sentiment-analysis APIs and strong research models of the time (e.g.\ based on BERT and RoBERTa); in a user study, practitioners using CheckList found substantially more bugs in the same time. The paper won the ACL 2020 best paper award.\par
+\textbf{Limitations}: test cases are written by people, so coverage depends on their imagination; a high failure rate does not necessarily mean a high error rate on the real distribution; template sentences are not very natural.\par
+\textbf{What to focus on}: the capability-by-test-type matrix; the failure-rate table for the sentiment case study; think about writing 10 MFT/INV/DIR tests for your own project.\par
+Link: \href{https://aclanthology.org/2020.acl-main.442/}{ACL Anthology 2020.acl-main.442}
+\end{paperbox}
+
+\begin{paperbox}[title={Chen, Bolton, Manning (2016). A Thorough Examination of the CNN/Daily Mail Reading Comprehension Task}]
+\textbf{Problem}: CNN/Daily Mail is a large, automatically built cloze-style reading-comprehension dataset (with anonymized entities). How much ``understanding'' do high scores show, and how much headroom is left?\par
+\textbf{Key idea}: build two strong systems first, then \textbf{look at the data by hand}.\par
+\textbf{How it works}: an entity-centric classifier with hand-crafted features, and an end-to-end attention-based neural network (a simplified improvement of the Attentive Reader, using bilinear attention). Then 100 examples are inspected by hand and categorized by the kind of reasoning needed to answer (exact match, paraphrasing, partial clue, multiple sentences, etc.), with separate labels for items that \textbf{cannot be answered} because of coreference errors or ambiguity.\par
+\textbf{Known for}: the paper reports that its neural system clearly surpasses the previous best results, and that the simple feature classifier is already quite competitive; the manual analysis shows that a substantial share of items is unanswerable while the models already do well on the answerable ones, so there is limited room left on this dataset, and the task requires less reasoning than had been thought.\par
+\textbf{Limitations}: the manual analysis covers only 100 examples, so the estimated proportions carry sizeable error; the conclusions concern this particular dataset.\par
+\textbf{What to focus on}: the feature ablation table (which features matter most); the categorization table of the 100 examples; think about how ``error analysis + an estimate of the dataset's ceiling'' changes how we read a high score. This is the model example for the error-analysis section of the beginner part.\par
+Link: \href{https://aclanthology.org/P16-1223/}{ACL Anthology P16-1223}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(McNemar by hand) Two systems on 1000 items have $n_{01}=40$, $n_{10}=25$. (a) Compute $\chi^2$ and $p$ with \eqref{eq:adv-18-mcnemar}. (b) What if there is no continuity correction? (c) What do you conclude?
+\end{exercise}
+\begin{solution}
+(a) $\chi^2=(15-1)^2/65=196/65\approx3.02$, $p=\mathrm{erfc}(\sqrt{1.508})\approx0.082$. (The exact binomial test gives $p\approx0.082$.)\\
+(b) $225/65\approx3.46$, $p\approx0.063$.\\
+(c) Both are above 0.05, so we cannot reject the null hypothesis. B gets 15 more items right (1.5 percentage points), but there are only 65 discordant items, which is not enough evidence. Note that ``not significant'' does not mean ``equally good''; this data is just insufficient to decide.
+\end{solution}
+
+\begin{exercise}
+(The permutation test is exact McNemar) Prove that for binary correctness the exact null distribution of the paired sign-flip permutation test is equivalent to \eqref{eq:adv-18-binom}.
+\end{exercise}
+\begin{solution}
+Terms with $d_i=0$ in $\sum_id_i$ are unchanged by flipping; among the discordant items there are originally $n_{01}$ values $+1$ and $n_{10}$ values $-1$. After random flipping, each discordant item is $+1$ with probability 1/2, independently, so the number of $+1$'s is $X\sim\mathrm{Bin}(m,\frac12)$ and the sum is $X-(m-X)=2X-m$. The observed sum is $n_{01}-n_{10}=2n_{01}-m$. ``The flipped $|$sum$|$ is at least the observed one'' is equivalent to $|2X-m|\ge|2n_{01}-m|$, which is exactly the two-sided rejection region of exact McNemar.
+\end{solution}
+
+\begin{exercise}
+(How many seeds) On some task, the standard deviation across seeds for a fixed configuration is about 0.8 points. You want to detect a true improvement of 1.0 point with 80\% power at $\alpha=0.05$. How many seeds does each system need at least? If you can only afford 3, what is roughly the smallest gap you can reliably detect?
+\end{exercise}
+\begin{solution}
+By \eqref{eq:adv-18-power}: $k\ge2\times0.64\times7.84/1.0^2\approx10.04$, so 11. Conversely, with $k=3$, $\delta\ge(1.96+0.84)\times0.8\times\sqrt{2/3}\approx2.8\times0.653\approx1.83$ points. (This uses the normal approximation; with very few seeds the $t$ distribution's quantiles should be used, and the required gap is even larger.)
+\end{solution}
+
+\begin{exercise}
+(Multiple comparisons) You compare two systems on 10 datasets, each at $\alpha=0.05$. (a) If the systems are in fact identical and the tests independent, what is the probability of at least one ``significant'' result? (b) What is the Bonferroni-corrected threshold?
+\end{exercise}
+\begin{solution}
+(a) $1-0.95^{10}\approx0.401$, i.e.\ about a 40\% chance of ``discovering'' a spurious significant improvement.\\
+(b) $0.05/10=0.005$. By the union bound, the probability of at least one false positive is then at most 0.05, with no independence assumption.
+\end{solution}
+
+\begin{exercise}
+(Ablations and Shapley values) The baseline scores 60; adding only component A gives 64; adding only B gives 63; adding both gives 69. (a) Find the interaction. (b) Find the Shapley values of A and B and check their sum. (c) What does a ``remove one'' ablation from the full model report for each, and why do they not sum to the total gain?
+\end{exercise}
+\begin{solution}
+(a) $69-64-63+60=2$: the two are complementary.\\
+(b) A: its marginal is $64-60=4$ when added before B and $69-63=6$ when added after, average 5; B: $(63-60)$ and $(69-64)$, i.e.\ 3 and 5, average 4. $5+4=9=69-60$.\\
+(c) Removing A: $69-63=6$; removing B: $69-64=5$; the sum is 11. In general the two ``remove one'' numbers sum to $2f(AB)-f(A)-f(B)=[f(AB)-f(\varnothing)]+\text{interaction}$, i.e.\ the total gain 9 plus the interaction 2. With interactions, ``remove one'' ablations credit the interaction to each component (double counting), while ``add one'' ablations miss it.
+\end{solution}
+
+\begin{exercise}
+(Coding: paired bootstrap for a non-decomposable metric) Macro-averaged F1 cannot be written as an average of per-item scores. Write a paired bootstrap function that accepts any metric function and returns the 95\% confidence interval of B minus A.
+\end{exercise}
+\begin{solution}
+The key is to resample \textbf{item indices} each time and recompute the full metric for both systems on the resampled set:
+\begin{lstlisting}
+def macro_f1(y, p, K):
+    f = []
+    for k in range(K):
+        tp = np.sum((p == k) & (y == k)); fp = np.sum((p == k) & (y != k))
+        fn = np.sum((p != k) & (y == k))
+        f.append(2 * tp / max(2 * tp + fp + fn, 1))
+    return float(np.mean(f))
+
+def paired_bootstrap_metric(y, pa, pb, metric, B=1000, seed=0):
+    rng = np.random.default_rng(seed)
+    n, deltas = len(y), []
+    for _ in range(B):
+        idx = rng.integers(0, n, n)              # resample whole items
+        deltas.append(metric(y[idx], pb[idx]) - metric(y[idx], pa[idx]))
+    return np.percentile(deltas, [2.5, 97.5])
+\end{lstlisting}
+Call it with a function such as \texttt{lambda a, b: macro\_f1(a, b, 3)}. We tried it on simulated data with 500 items and 3 classes: the two systems' macro-F1 were about 0.805 and 0.812, and the 95\% interval of the difference was about $[-0.042,0.060]$, which contains 0. The time complexity is $O(Bn)$.
+\end{solution}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item Efron \& Tibshirani, \emph{An Introduction to the Bootstrap} (1993), the classic textbook on the bootstrap.
+  \item The open-source CheckList implementation: \href{https://github.com/marcotcr/checklist}{github.com/marcotcr/checklist}
+\end{itemize}

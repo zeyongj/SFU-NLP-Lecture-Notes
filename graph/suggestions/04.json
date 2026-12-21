@@ -1,0 +1,2 @@
+{"nodes": [["map", "MAP 与共轭先验", "MAP & conjugate priors", "math"]],
+ "edges": [["mle", "map", "加先验", "+ prior"], ["map", "smooth", "解释", "explains"], ["map", "reg", "解释", "explains"]]}

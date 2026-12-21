@@ -1,0 +1,354 @@
+\advsection{束搜索、注意力作为软对齐、BLEU 与采样的数学}
+\label{sec:adv-09}
+
+本节假设你熟悉概率（条件概率、期望、方差）、多元微积分和 softmax 的雅可比矩阵（第 5 章），并已读过本章入门部分：编码器--解码器、教师强制、束搜索、温度与 top-$p$、BLEU 和注意力的四步流程。下面把每一件事都写成精确的定义和推导，再在一个手工构造的小模型上验证。
+
+\paragraph{记号} 源句 $\bm x=x_1\dots x_n$，目标句 $\bm y=y_1\dots y_T$，$y_T=\texttt{</s>}$ 为句尾符。编码器隐藏状态 $\bm h_1,\dots,\bm h_n$，解码器状态 $\bm s_t$，词表大小 $V$，束宽 $k$。
+
+\subsection{完整推导}
+
+\subsubsection{训练目标与教师强制}
+
+由链式法则，$P(\bm y\mid\bm x)=\prod_{t=1}^{T}P(y_t\mid y_{<t},\bm x)$，所以一条训练样本的负对数似然是
+\begin{equation}
+\mathcal L(\theta)=-\sum_{t=1}^{T}\log P_\theta(y_t\mid y_{<t},\bm x).
+\label{eq:adv-09-nll}
+\end{equation}
+式中每一项的条件都是\textbf{真实}前缀 $y_{<t}$。教师强制并不是一个额外的技巧，而是直接计算式 \eqref{eq:adv-09-nll} 的方式：最大似然本来就要求在真实前缀上求值。代价是训练时模型只见过真实前缀的分布，测试时却要在自己生成的前缀上继续，两种前缀分布不一致，这就是\textbf{曝光偏差}。
+
+\subsubsection{搜索问题与束搜索}
+
+解码的理想目标是 $\hat{\bm y}=\argmax_{\bm y}\log P(\bm y\mid\bm x)$，候选数为 $O(V^{T})$。由于模型对每个前缀都给出一个完整的条件分布，没有像 HMM 那样的“只依赖上一个状态”的结构，所以\textbf{没有}多项式时间的精确动态规划：解码器状态 $\bm s_t$ 依赖整个前缀。
+
+\begin{keyidea}[title={束搜索（每步保留 $k$ 个前缀）}]
+\begin{enumerate}
+  \item 初始束 $\mathcal B_0=\{(\langle s\rangle,\ 0)\}$，完成列表 $\mathcal F=\varnothing$。
+  \item 对 $t=1,2,\dots,T_{\max}$：把每个 $(\bm y_{<t},\ell)\in\mathcal B_{t-1}$ 扩展为 $V$ 个候选 $(\bm y_{<t}w,\ \ell+\log P(w\mid\bm y_{<t},\bm x))$，在全部 $|\mathcal B_{t-1}|\cdot V$ 个候选中按 $\ell$ 取前 $k$ 个；其中以 \texttt{</s>} 结尾的移入 $\mathcal F$，其余组成 $\mathcal B_t$。若 $\mathcal B_t$ 为空则停止。
+  \item 返回 $\mathcal F$ 中按最终打分 $\text{score}(\bm y)$ 最高的一个。
+\end{enumerate}
+\end{keyidea}
+（这是“完成的假设也占名额”的版本，与后面的代码一致；常见实现的另一种做法是让未完成的束始终保持 $k$ 个，直到收集够 $k$ 个完成的句子。）$k=1$ 就是贪心。束搜索是\textbf{近似}算法：一个前缀在第 $t$ 步排不进前 $k$，就永远消失，即使它后面的词概率都很高。
+
+\paragraph{长度偏置} 对任何前缀 $\bm y$ 和任何延长 $\bm y'=\bm y w$，都有 $\log P(\bm y')=\log P(\bm y)+\log P(w\mid\bm y)\le\log P(\bm y)$，因为每个对数概率都 $\le0$。所以未归一化的对数概率是长度的单调减函数：一个在第 1 步就以概率 $q$ 输出 \texttt{</s>} 的空句子，打分是 $\log q$，任何更长的句子都必须让每一步的概率乘起来超过 $q$ 才能胜过它。Stahlberg 和 Byrne（2019）用精确搜索发现，在他们研究的 NMT 模型上，很多句子的全局最优解（模型的众数）就是空串，束搜索之所以能给出正常译文，部分原因恰恰是它搜不到这个众数。
+
+\paragraph{长度归一化} 常用的最终打分是
+\begin{equation}
+\text{score}(\bm y)=\frac{\log P(\bm y\mid\bm x)}{|\bm y|^{\alpha}},\qquad 0\le\alpha\le1,
+\label{eq:adv-09-lennorm}
+\end{equation}
+$\alpha=0$ 不归一化，$\alpha=1$ 是入门部分的“平均每词对数概率”。GNMT（Wu 等，2016）用的是平滑版本，把 $|\bm y|^\alpha$ 换成 $\big((5+|\bm y|)/6\big)^\alpha$。注意 $\alpha=1$ 会反过来\textbf{偏爱长句}：只要再加一个概率较高的词能拉高平均值，更长的句子就会胜出（下面的代码正好出现这种情况）。
+
+\subsubsection{注意力作为软对齐}
+
+Bahdanau 等人的\term{加性注意力}{additive attention}在生成第 $t$ 个词时计算
+\begin{equation}
+e_{t,i}=\bm v^\top\tanh(W\bm s_{t-1}+U\bm h_i),\qquad \alpha_{t,i}=\frac{\exp(e_{t,i})}{\sum_{i'}\exp(e_{t,i'})},\qquad \bm c_t=\sum_{i=1}^{n}\alpha_{t,i}\bm h_i .
+\label{eq:adv-09-attn}
+\end{equation}
+
+\paragraph{从隐变量对齐推出来} 设第 $t$ 个目标词对齐到某一个源位置 $z_t\in\{1,\dots,n\}$，且 $P(z_t=i)=\alpha_{t,i}$。“硬”对齐模型是
+\[
+P(y_t\mid\cdot)=\sum_{i=1}^{n}\alpha_{t,i}\,P(y_t\mid\bm s_t,\bm h_i)=\mathbb E_{z_t}\big[P(y_t\mid\bm s_t,\bm h_{z_t})\big],
+\]
+需要对 $n$ 个位置各算一次输出分布。软注意力把期望\textbf{移到函数里面}：$P(y_t\mid\bm s_t,\mathbb E[\bm h_{z_t}])=P(y_t\mid\bm s_t,\bm c_t)$。这一般不等于前者（期望与非线性函数不可交换），但它是确定性的、处处可微、只需算一次输出层，可以端到端用反向传播训练，不需要 EM 或强化学习。$\bm\alpha_t$ 因而可以读作一个“软的”对齐分布，这正是热力图能显示词对齐的原因。
+
+\paragraph{上下文向量对打分的梯度} softmax 的雅可比是 $\partial\alpha_i/\partial e_j=\alpha_i(\delta_{ij}-\alpha_j)$，所以
+\begin{equation}
+\frac{\partial\bm c_t}{\partial e_{t,j}}=\sum_i\alpha_{t,i}(\delta_{ij}-\alpha_{t,j})\bm h_i=\alpha_{t,j}\big(\bm h_j-\bm c_t\big).
+\label{eq:adv-09-attngrad}
+\end{equation}
+解读：提高位置 $j$ 的分数，会把上下文向量朝 $\bm h_j$ 的方向拉，拉动的力度与 $\alpha_{t,j}$ 成正比。由此可见两个现象：几乎没被注意的位置（$\alpha_{t,j}\approx0$）得到的梯度很小，很难“翻身”；注意力已经集中在 $j$（$\bm c_t\approx\bm h_j$）时梯度也趋于 0，即 softmax 饱和。
+
+\subsubsection{BLEU 的精确定义}
+
+设候选译文 $c$，参考译文集合 $\{r^{(1)},\dots,r^{(R)}\}$。记 $\#_c(g)$ 为 n-gram $g$ 在 $c$ 中出现的次数。
+\begin{align}
+\text{截断计数：}\quad&\#^{\text{clip}}(g)=\min\Big(\#_c(g),\ \max_{m}\#_{r^{(m)}}(g)\Big),\notag\\
+\text{修正精确率：}\quad&p_n=\frac{\sum_{g\in\text{n-grams}(c)}\#^{\text{clip}}(g)}{\sum_{g\in\text{n-grams}(c)}\#_c(g)},\notag\\
+\text{简短惩罚：}\quad&\text{BP}=\begin{cases}1,&|c|>r\\ e^{1-r/|c|},&|c|\le r\end{cases},\quad r=\text{与 }|c|\text{ 最接近的参考长度},\notag\\
+&\text{BLEU}=\text{BP}\cdot\exp\Big(\sum_{n=1}^{N}w_n\log p_n\Big),\qquad w_n=\tfrac1N,\ N=4.
+\label{eq:adv-09-bleu}
+\end{align}
+等价地，$\log\text{BLEU}=\min(0,\,1-r/|c|)+\frac1N\sum_n\log p_n$。三个要点：(1) 截断防止重复刷分，例如候选“the”×7、参考里“the”出现 2 次，则 $p_1=2/7$；(2) 精确率只看候选，召回率由简短惩罚间接补偿；(3) Papineni 等人定义的是\textbf{语料级} BLEU：先把所有句子的截断计数、总计数和长度分别加总，再代入公式，而不是对每句的 BLEU 取平均。句子级 BLEU 只要某个 $p_n=0$ 就整体为 0，所以需要平滑（Chen \& Cherry，2014 比较了多种平滑方法）。报告结果时建议用 sacreBLEU（Post，2018），它固定了分词和参数，使不同论文的分数可以比较。
+
+\begin{example}
+参考：“the cat is sitting on the red mat”（8 词）；候选：“the cat is on the red mat”（7 词）。
+\begin{itemize}
+  \item 一元：候选 7 个词都在参考中，“the”出现 2 次也不超过参考的 2 次，$p_1=7/7$。
+  \item 二元：候选有 the cat, cat is, is on, on the, the red, red mat；除 is on 外都在参考中，$p_2=5/6$。
+  \item 三元：the cat is, cat is on, is on the, on the red, the red mat；命中 the cat is、on the red、the red mat，$p_3=3/5$。
+  \item 四元：the cat is on, cat is on the, is on the red, on the red mat；只命中 on the red mat，$p_4=1/4$。
+\end{itemize}
+几何平均 $=(1\cdot\frac56\cdot\frac35\cdot\frac14)^{1/4}=0.125^{1/4}=2^{-3/4}\approx0.59460$；$\text{BP}=e^{1-8/7}=e^{-1/7}\approx0.86688$。$\text{BLEU}\approx0.59460\times0.86688\approx0.51545$。下面的代码算出了同一个数。
+\end{example}
+
+\subsubsection{温度、top-$k$ 与 top-$p$ 的数学}
+
+\paragraph{温度} 设 logits 为 $\bm z$，$p_\tau(w)=\exp(z_w/\tau)/\sum_{w'}\exp(z_{w'}/\tau)$。因为 $\exp(z_w/\tau)=(\exp z_w)^{1/\tau}$，
+\begin{equation}
+p_\tau(w)=\frac{p(w)^{1/\tau}}{\sum_{w'}p(w')^{1/\tau}},
+\label{eq:adv-09-temp}
+\end{equation}
+即温度是对原分布做幂次再归一化。极限：$\tau\to0^+$ 时质量集中到最大 logit 上（贪心），$\tau\to\infty$ 时趋于均匀分布。更进一步，熵 $H(p_\tau)$ 是 $\tau$ 的\textbf{单调不减}函数：
+\begin{equation}
+\frac{dH(p_\tau)}{d\tau}=\frac{\operatorname{Var}_{p_\tau}[z]}{\tau^{3}}\ \ge 0,
+\label{eq:adv-09-entropy}
+\end{equation}
+其中 $\operatorname{Var}_{p_\tau}[z]$ 是把 logit $z_w$ 当作随机变量、在 $p_\tau$ 下的方差（证明见习题 5）。所以“调高温度 = 更随机”是一个定理而不只是经验。
+
+\paragraph{Top-$k$ 与 top-$p$} 把词按概率降序排为 $p_{(1)}\ge p_{(2)}\ge\dots$。Top-$k$ 保留前 $k$ 个。Top-$p$（核采样）保留最小的前缀集合
+\begin{equation}
+V^{(p)}=\{w_{(1)},\dots,w_{(m)}\},\qquad m=\min\Big\{m':\ \sum_{i=1}^{m'}p_{(i)}\ge p\Big\},
+\label{eq:adv-09-topp}
+\end{equation}
+然后在 $V^{(p)}$ 上重新归一化：$\tilde p(w)=p(w)/\sum_{w'\in V^{(p)}}p(w')$。实现时的判据是“\textbf{加入这个词之前}的累计质量仍 $<p$ 就保留它”，这样能保证 $m$ 恰为满足条件的最小值，且至少保留一个词。Holtzman 等人的论点是：固定的 $k$ 在分布很尖时（只有一两个合理的词）会放进太多噪声，在分布很平时（很多词都合理）又会砍掉太多合理选项；固定的累计质量 $p$ 能自动适应这两种情况。
+
+\subsection{复杂度分析}
+
+记 $C_{\text{step}}$ 为解码器走一步的代价（对 RNN 解码器约为 $O(d^2+dV)$，含输出层），$T$ 为输出长度，$n$ 为源句长度。
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+方法 & 时间 & 内存（不含参数） \\
+\midrule
+穷举搜索 & $O(V^{T}\cdot T\,C_{\text{step}})$ & — \\
+贪心 & $O(T\,C_{\text{step}})$ & $O(d)$ \\
+束搜索（束宽 $k$） & $O(T\,k\,C_{\text{step}}+T\,kV)$ & $O(kd+kT)$ \\
+采样（含温度） & $O(T\,C_{\text{step}})$ & $O(d)$ \\
+top-$p$ 采样 & $O(T(C_{\text{step}}+V\log V))$ & $O(V)$ \\
+注意力（每个解码步） & $O(nd)$，整句 $O(Tnd)$ & $O(nd)$ \\
+句子级 BLEU & $O(N(|c|+\sum_m|r^{(m)}|))$ & 同左（哈希计数） \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+束搜索中 $T\,kV$ 一项来自每步在 $kV$ 个候选里选出前 $k$ 个（用部分选择是线性时间）；$k$ 条假设可以拼成一个批次并行计算，所以在 GPU 上实际耗时远小于 $k$ 倍。top-$p$ 需要按概率排序（$O(V\log V)$），实现中也常先截取 top-$k$ 再做 top-$p$ 来减少排序量。注意力让每一步都要看全部 $n$ 个源位置（并且要在内存中保存全部 $n$ 个编码器状态），这是用 $O(n)$ 的额外计算换掉了固定向量的瓶颈。
+
+\subsection{PyTorch 实现}
+
+我们手工构造一个“二元”下一词模型（下一个词只依赖上一个词，表格见代码中的 \texttt{NEXT}），在上面实现贪心、带长度归一化的束搜索，并用穷举所有完整句子来核对；然后实现 top-$p$ 过滤与温度，最后实现句子级 BLEU 并与手算对照。代码保存在 \texttt{adv-code/09/decode\_bleu.py}。
+
+\begin{lstlisting}
+# Beam search (with length normalization), top-p sampling and sentence BLEU
+# on a tiny hand-made next-token model. Beam results are checked by brute force.
+import math, random, collections, torch
+random.seed(0); torch.manual_seed(0)
+EOS = "</s>"
+NEXT = {"<s>": {"the": 0.40, "a": 0.35, EOS: 0.25},   # P(next | last token)
+        "the": {"cat": 0.40, "dog": 0.30, EOS: 0.30},
+        "a":   {"cat": 0.90, EOS: 0.10},
+        "cat": {EOS: 0.60, "sat": 0.40},
+        "dog": {EOS: 0.60, "sat": 0.40},
+        "sat": {EOS: 1.00}}
+
+def beam_search(k=3, alpha=0.0, max_len=6):
+    beams, done = [(0.0, ["<s>"])], []
+    for _ in range(max_len):
+        cand = [(lp + math.log(p), seq + [w]) for lp, seq in beams
+                for w, p in NEXT[seq[-1]].items()]
+        cand.sort(key=lambda c: -c[0])
+        beams = []
+        for lp, seq in cand[:k]:                      # keep the k best prefixes
+            (done if seq[-1] == EOS else beams).append((lp, seq))
+        if not beams: break
+    norm = lambda c: c[0] / (len(c[1]) - 1) ** alpha  # length = tokens after <s>
+    return max(done, key=norm)
+
+def all_complete(seq=("<s>",), lp=0.0):               # exhaustive enumeration
+    if seq[-1] == EOS: yield lp, list(seq); return
+    for w, p in NEXT[seq[-1]].items():
+        yield from all_complete(seq + (w,), lp + math.log(p))
+
+def greedy():
+    seq, lp = ["<s>"], 0.0
+    while seq[-1] != EOS:
+        w, p = max(NEXT[seq[-1]].items(), key=lambda kv: kv[1])
+        seq.append(w); lp += math.log(p)
+    return lp, seq
+
+show = lambda name, c: print("%-22s %-28s logP=%.3f  P=%.3f" % (name, " ".join(c[1][1:]), c[0], math.exp(c[0])))
+show("greedy", greedy())
+show("beam k=3, alpha=0", beam_search(alpha=0.0))
+show("beam k=3, alpha=1", beam_search(alpha=1.0))
+allc = list(all_complete())
+show("exhaustive, raw", max(allc, key=lambda c: c[0]))
+show("exhaustive, per-token", max(allc, key=lambda c: c[0] / (len(c[1]) - 1)))
+
+def top_p_filter(probs, p):                            # nucleus: smallest set with mass >= p
+    sp, idx = torch.sort(probs, descending=True)
+    keep = torch.cumsum(sp, 0) - sp < p                 # keep while mass BEFORE it < p
+    out = torch.zeros_like(probs); out[idx[keep]] = sp[keep]
+    return out / out.sum()
+words = list(NEXT["<s>"]); probs = torch.tensor(list(NEXT["<s>"].values()))
+q = top_p_filter(probs, 0.7)
+draws = collections.Counter(words[i] for i in torch.multinomial(q, 10000, replacement=True).tolist())
+print("top-p=0.7 dist:", dict(zip(words, [round(x, 4) for x in q.tolist()])), " 10000 draws:", dict(draws))
+for tau in (0.5, 1.0, 2.0):
+    print("tau=%.1f softmax([2,1,0]/tau) =" % tau, [round(x, 3) for x in torch.softmax(torch.tensor([2., 1., 0.]) / tau, 0).tolist()])
+
+def ngrams(toks, n): return collections.Counter(tuple(toks[i:i + n]) for i in range(len(toks) - n + 1))
+def bleu(cand, refs, N=4):
+    c, rs = cand.split(), [r.split() for r in refs]
+    logp = 0.0
+    for n in range(1, N + 1):
+        cn = ngrams(c, n)
+        maxref = collections.Counter()
+        for r in rs:
+            for g, v in ngrams(r, n).items(): maxref[g] = max(maxref[g], v)
+        clipped = sum(min(v, maxref[g]) for g, v in cn.items())
+        if clipped == 0: return 0.0
+        logp += math.log(clipped / sum(cn.values())) / N
+    r = min((abs(len(x) - len(c)), len(x)) for x in rs)[1]   # closest ref length
+    bp = 1.0 if len(c) > r else math.exp(1 - r / len(c))
+    return bp * math.exp(logp)
+ref = "the cat is sitting on the red mat"
+print("BLEU-4 =", round(bleu("the cat is on the red mat", [ref]), 5),
+      " by hand:", round(math.exp(-1 / 7) * 0.125 ** 0.25, 5))
+print("BLEU-2 (chapter example) =", round(bleu("wo xihuan Python", ["wo xihuan yong Python biancheng"], N=2), 4))
+print("clipped unigram precision of 'the the the the the the the':",
+      min(7, ngrams(ref.split(), 1)[("the",)]), "/ 7")
+\end{lstlisting}
+
+运行约 2 秒，实际输出为：
+
+\begin{lstlisting}
+greedy                 the cat </s>                 logP=-2.343  P=0.096
+beam k=3, alpha=0      </s>                         logP=-1.386  P=0.250
+beam k=3, alpha=1      a cat sat </s>               logP=-2.071  P=0.126
+exhaustive, raw        </s>                         logP=-1.386  P=0.250
+exhaustive, per-token  a cat sat </s>               logP=-2.071  P=0.126
+top-p=0.7 dist: {'the': 0.5333, 'a': 0.4667, '</s>': 0.0}  10000 draws: {'a': 4728, 'the': 5272}
+tau=0.5 softmax([2,1,0]/tau) = [0.867, 0.117, 0.016]
+tau=1.0 softmax([2,1,0]/tau) = [0.665, 0.245, 0.09]
+tau=2.0 softmax([2,1,0]/tau) = [0.506, 0.307, 0.186]
+BLEU-4 = 0.51545  by hand: 0.51545
+BLEU-2 (chapter example) = 0.363
+clipped unigram precision of 'the the the the the the the': 2 / 7
+\end{lstlisting}
+
+这个小例子把本节的几个论点都演示了一遍：
+\begin{itemize}
+  \item \textbf{贪心不是最优}：贪心第一步选了概率最大的 “the”，得到 $P=0.096$；而 “a cat \texttt{</s>}” 的概率是 $0.35\times0.9\times0.6=0.189$。
+  \item \textbf{空句问题}：不做长度归一化时，束搜索和穷举都选出了空句（直接输出 \texttt{</s>}，$P=0.25$），这正是上面证明的长度偏置。
+  \item \textbf{归一化反而偏长}：$\alpha=1$ 时选出 “a cat sat \texttt{</s>}”，每词平均对数概率 $-2.071/4=-0.518$，略高于 “a cat \texttt{</s>}” 的 $-1.666/3=-0.555$，虽然后者的总概率更大。
+  \item \textbf{束搜索与穷举一致}：在这个小模型上，$k=3$ 的束搜索在两种打分下都找到了穷举的最优解。
+  \item top-$p=0.7$ 时，“the”（0.40）之前累计 0，“a”（0.35）之前累计 0.40，都 $<0.7$，保留；\texttt{</s>} 之前累计 0.75，去掉。重新归一化为 $0.40/0.75\approx0.533$ 和 $0.35/0.75\approx0.467$，一万次抽样的频率（5272 与 4728）与之相符。温度的三行与入门部分的手算一致。
+  \item BLEU 函数与上面的手算一致，也复现了入门部分 BLEU-2 $\approx0.36$ 的例子（用拼音代替中文以保持代码为 ASCII）。
+\end{itemize}
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Sutskever, Vinyals \& Le (2014). Sequence to Sequence Learning with Neural Networks}]
+\textbf{链接}：\href{https://arxiv.org/abs/1409.3215}{arXiv:1409.3215}（NeurIPS 2014）
+
+\textbf{问题}：深度网络需要输入输出维度固定，如何把它用于长度可变的序列到序列映射，例如整句翻译？
+
+\textbf{核心思想}：一个多层 LSTM 把源句读成一个固定向量，另一个多层 LSTM 以此为条件逐词生成目标句，整体以式 \eqref{eq:adv-09-nll} 端到端训练，解码用小束宽的束搜索。
+
+\textbf{怎么做}：使用 4 层的深 LSTM；一个简单但关键的技巧是\textbf{把源句倒序}输入，使源句开头的词和目标句开头的词在时间上靠近，引入许多短距离依赖，优化更容易。
+
+\textbf{结果}：论文报告在 WMT'14 英法翻译上，5 个模型的集成加束搜索得到约 34.8 的 BLEU，超过了作为对照的短语统计系统（约 33.3）；用它对统计系统的候选重排还能进一步提高。论文还报告模型在长句上没有明显退化，并用 PCA 展示了句向量对语序敏感、对主被动变化相对不敏感。
+
+\textbf{局限}：单一向量的瓶颈；词表固定，未登录词只能输出 UNK；倒序输入只是绕开问题，没有解决长距离依赖。
+
+\textbf{阅读重点}：倒序技巧的动机，以及“只要模型够大、数据够多，通用的序列学习器就能胜过专门设计的系统”这一观点在当时的意义。
+\end{paperbox}
+
+\begin{paperbox}[title={Bahdanau, Cho \& Bengio (2015). Neural Machine Translation by Jointly Learning to Align and Translate}]
+\textbf{链接}：\href{https://arxiv.org/abs/1409.0473}{arXiv:1409.0473}（ICLR 2015）
+
+\textbf{问题}：编码器--解码器把整句压成一个固定长度向量，作者认为这是长句翻译质量下降的主要原因。
+
+\textbf{核心思想}：让解码器在每一步“软搜索”源句中与当前词相关的部分，即式 \eqref{eq:adv-09-attn} 的加性注意力；编码器用双向 RNN，使每个 $\bm h_i$ 同时包含左右上下文。
+
+\textbf{怎么做}：对齐模型（一个小前馈网络）和翻译模型\textbf{联合}训练，对齐不是隐变量也不需要单独的对齐工具，而是可微计算的一部分。作者称之为 RNNsearch，并与无注意力的 RNNencdec 对比。
+
+\textbf{结果}：论文报告 RNNsearch 在英法翻译上明显优于 RNNencdec，尤其是长句，翻译质量随句长下降得少得多；注意力权重的可视化给出了与语言学直觉相符的对齐，包括形容词与名词语序调换时的交叉对齐。
+
+\textbf{局限}：每一步都要对全部源位置打分，计算量随源句长度线性增长；加性打分较慢，后来 Luong 等人（2015）提出了乘性等更简单的变体。注意力权重能否当作“解释”，后来也有争论。
+
+\textbf{阅读重点}：附录中对齐模型的精确公式，以及“软对齐”与传统统计翻译中对齐模型的对比。
+\end{paperbox}
+
+\begin{paperbox}[title={Holtzman, Buys, Du, Forbes \& Choi (2020). The Curious Case of Neural Text Degeneration}]
+\textbf{链接}：\href{https://arxiv.org/abs/1904.09751}{arXiv:1904.09751}（ICLR 2020）
+
+\textbf{问题}：用大型语言模型做开放式生成时，以最大化概率为目标的解码（贪心、束搜索）会产生平淡、重复、甚至陷入循环的文本；而纯采样又会因为长尾里大量低概率词而跑题。
+
+\textbf{核心思想}：人类写的文本并不是高概率文本，它在模型下的逐词概率更低、波动更大；因此不应追求最大概率，而应从分布的“可靠部分”采样。提出核采样（top-$p$），即式 \eqref{eq:adv-09-topp}。
+
+\textbf{怎么做}：用 GPT-2 比较贪心、束搜索、纯采样、温度采样、top-$k$ 和 top-$p$，从困惑度、词频分布、自身多样性（Self-BLEU）、重复率以及结合人工判断的指标等多个角度评测。
+
+\textbf{结果}：论文报告核采样生成的文本在多样性和质量的平衡上最接近人类文本，而束搜索和贪心生成的文本重复问题很严重。核采样此后成为对话和开放式生成的默认解码方式之一。
+
+\textbf{局限}：$p$ 仍需手调；对有标准答案的任务（翻译、代码、数学），束搜索或低温采样往往更合适；后来还出现了 typical sampling、min-$p$ 等变体。
+
+\textbf{阅读重点}：比较人类文本与束搜索文本逐词概率的那张图，以及“概率最高的文本不一定是最好的文本”这一观点，它与上面的空句问题是同一枚硬币的两面。
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+参考译文 “the cat is on the mat”，候选 “the cat sat on the mat”。计算 $p_1,\dots,p_4$、BP 和 BLEU-4。若对 $n\ge2$ 采用一种简单的加一平滑（我们在此自行定义：$p_n=(m_n+1)/(l_n+1)$，其中 $m_n,l_n$ 为截断命中数和候选 n-gram 总数），结果是多少？
+\end{exercise}
+\begin{solution}
+一元：the×2、cat、sat、on、mat，参考中 the 出现 2 次，只有 sat 不命中，$p_1=5/6$。二元：the cat, cat sat, sat on, on the, the mat，命中 the cat、on the、the mat，$p_2=3/5$。三元：the cat sat, cat sat on, sat on the, on the mat，只命中 on the mat，$p_3=1/4$。四元：the cat sat on, cat sat on the, sat on the mat，无命中，$p_4=0/3$。所以 BLEU-4 $=0$（代码中的函数也返回 0.0）。
+加一平滑：$p_2=4/6$，$p_3=2/5$，$p_4=1/4$，$p_1$ 不变 $=5/6$。乘积 $\frac56\cdot\frac46\cdot\frac25\cdot\frac14=\frac{40}{720}=\frac1{18}\approx0.0556$，四次方根 $\approx0.4855$。长度相等，$\text{BP}=e^{1-6/6}=1$，平滑后 BLEU $\approx0.486$。这说明句子级 BLEU 对平滑方式很敏感，报告时必须写清楚。
+\end{solution}
+
+\begin{exercise}
+语料由两句组成：上面例子中的（候选 “the cat is on the red mat”，参考 “the cat is sitting on the red mat”）与习题 1 的一对。分别计算语料级 BLEU-4 与两句的句子级 BLEU-4（不平滑）的平均。
+\end{exercise}
+\begin{solution}
+把两句的计数相加：一元命中 $7+5=12$、总数 $7+6=13$；二元 $5+3=8$ / $6+5=11$；三元 $3+1=4$ / $5+4=9$；四元 $1+0=1$ / $4+3=7$。候选总长 $13$，参考总长 $14$。
+几何平均 $=\big(\frac{12}{13}\cdot\frac8{11}\cdot\frac49\cdot\frac17\big)^{1/4}=(384/9009)^{1/4}\approx0.04262^{1/4}\approx0.4544$；$\text{BP}=e^{1-14/13}\approx0.9260$；语料级 BLEU $\approx0.4207$。
+句子级：$0.5155$ 与 $0$，平均 $\approx0.2577$。两者差别很大：语料级允许一句的四元命中“补贴”另一句。我们用一段小程序核对过这两个数。
+\end{solution}
+
+\begin{exercise}
+在代码的 \texttt{NEXT} 模型上手动执行束宽 $k=2$ 的束搜索（完成的假设也占名额），写出每一步保留的前缀，并分别给出 $\alpha=0$ 与 $\alpha=1$ 时的输出。
+\end{exercise}
+\begin{solution}
+第 1 步候选：the (0.40)、a (0.35)、\texttt{</s>} (0.25)，保留 the、a；空句被剪掉。
+第 2 步候选：the cat (0.16)、the dog (0.12)、the \texttt{</s>} (0.12)、a cat (0.315)、a \texttt{</s>} (0.035)，保留 a cat、the cat。
+第 3 步候选：a cat \texttt{</s>} (0.189)、a cat sat (0.126)、the cat \texttt{</s>} (0.096)、the cat sat (0.064)，保留 a cat \texttt{</s>}（完成）和 a cat sat。
+第 4 步：a cat sat \texttt{</s>} (0.126) 完成，束为空，停止。
+完成列表：a cat \texttt{</s>}（$\log P=-1.666$，长 3）、a cat sat \texttt{</s>}（$-2.071$，长 4）。$\alpha=0$ 输出 “a cat \texttt{</s>}”；$\alpha=1$ 时平均分 $-0.555$ 对 $-0.518$，输出 “a cat sat \texttt{</s>}”。有趣的是 $k=2$ 时因为空句在第 1 步就被剪掉，$\alpha=0$ 反而得到了比 $k=3$（输出空句）更合理的结果：搜索误差有时在掩盖模型误差。（我们用代码中的 \texttt{beam\_search(k=2, ...)} 核对过。）
+\end{solution}
+
+\begin{exercise}
+某一步的下一词分布为 $(0.5,0.2,0.15,0.1,0.05)$。(a) $p=0.8$ 与 $p=0.9$ 时核内各有哪些词、重新归一化后的概率是多少？(b) 对这个分布施加温度 $\tau=0.5$（式 \eqref{eq:adv-09-temp}），结果是什么？
+\end{exercise}
+\begin{solution}
+(a) 累计：0.5、0.7、0.85、0.95、1.0。$p=0.8$ 时取前 3 个（0.85 首次 $\ge0.8$），归一化为 $0.5/0.85\approx0.588$、$0.2/0.85\approx0.235$、$0.15/0.85\approx0.176$。$p=0.9$ 时取前 4 个，归一化为 $0.526,0.211,0.158,0.105$。
+(b) $1/\tau=2$，平方得 $0.25,0.04,0.0225,0.01,0.0025$，和为 $0.325$，归一化为 $0.769,0.123,0.069,0.031,0.008$。分布明显变尖。
+\end{solution}
+
+\begin{exercise}
+证明式 \eqref{eq:adv-09-entropy}：$dH(p_\tau)/d\tau=\operatorname{Var}_{p_\tau}[z]/\tau^3$。
+\end{exercise}
+\begin{solution}
+令 $\beta=1/\tau$，$p_\beta(w)=e^{\beta z_w}/Z(\beta)$，$Z(\beta)=\sum_we^{\beta z_w}$。则 $\log p_\beta(w)=\beta z_w-\log Z$，所以
+$H=-\sum_wp_\beta(w)\log p_\beta(w)=\log Z(\beta)-\beta\,\mathbb E_\beta[z]$。
+已知 $\frac{d}{d\beta}\log Z=\mathbb E_\beta[z]$，$\frac{d}{d\beta}\mathbb E_\beta[z]=\operatorname{Var}_\beta[z]$（对 $\sum_wz_we^{\beta z_w}/Z$ 求导即得）。于是
+$\frac{dH}{d\beta}=\mathbb E_\beta[z]-\mathbb E_\beta[z]-\beta\operatorname{Var}_\beta[z]=-\beta\operatorname{Var}_\beta[z]$。
+再由 $d\beta/d\tau=-1/\tau^2$：$\frac{dH}{d\tau}=-\beta\operatorname{Var}\cdot(-\frac1{\tau^2})=\frac{\operatorname{Var}_{p_\tau}[z]}{\tau^3}\ge0$。等号仅在所有 logit 相等（方差为 0）时成立。
+\end{solution}
+
+\begin{exercise}
+（开放题）在机器翻译中人们观察到，束宽增大到一定程度后 BLEU 反而下降（“束搜索的诅咒”）。结合本节的空句问题，解释这种现象；再评价入门部分 LeCun 关于自回归生成的 $(1-\varepsilon)^T$ 论证。
+\end{exercise}
+\begin{solution}
+要区分\textbf{搜索误差}（没找到模型的最优解）和\textbf{模型误差}（模型的最优解本身不好）。如果模型把过多概率给了短句甚至空句，那么搜索越精确，越容易找到这些“高概率但很差”的输出，BLEU 下降。小束宽的束搜索相当于一种隐式的正则化：它偏向每一步都“看起来合理”的局部决策。Meister、Cotterell 和 Vieira（2020）进一步论证，束搜索的这种偏好与“信息在句子中均匀分布”的语言学假说有关。补救方法包括长度归一化、覆盖惩罚，以及在训练中改善模型的校准。
+$(1-\varepsilon)^T$ 论证假设每一步犯错的概率独立且恒定，并且一旦出错就无法挽回。现实中错误高度相关（容易的位置几乎不会错），一个“错误”的词往往并不导致整体失败（同义改写），模型也可以在后续步骤中自我修正，因此这个指数界过于悲观。但它确实指出了曝光偏差的风险：训练中从未见过自己的错误前缀，模型就不知道如何从中恢复。计划采样、序列级训练以及后来的强化学习后训练（第 15、16 章）都可以看作对这一问题的回应。
+\end{solution}
+
+\subsection{延伸阅读}
+
+\begin{itemize}
+  \item Jurafsky \& Martin，\emph{Speech and Language Processing}（第 3 版草稿）中关于机器翻译与编码器--解码器的章节：\href{https://web.stanford.edu/~jurafsky/slp3/}{web.stanford.edu/\textasciitilde jurafsky/slp3}
+  \item Papineni, Roukos, Ward \& Zhu (2002)，“BLEU: a Method for Automatic Evaluation of Machine Translation”，\href{https://aclanthology.org/P02-1040/}{ACL Anthology P02-1040}。
+  \item Post (2018)，“A Call for Clarity in Reporting BLEU Scores”，\href{https://aclanthology.org/W18-6319/}{ACL Anthology W18-6319}（sacreBLEU）。
+  \item Luong, Pham \& Manning (2015)，“Effective Approaches to Attention-based Neural Machine Translation”，\href{https://aclanthology.org/D15-1166/}{ACL Anthology D15-1166}。
+\end{itemize}

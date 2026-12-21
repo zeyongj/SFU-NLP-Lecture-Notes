@@ -1,0 +1,354 @@
+\advsection{Beam Search, Attention as Soft Alignment, BLEU, and the Math of Sampling}
+\label{sec:adv-09}
+
+This section assumes you are comfortable with probability (conditional probability, expectation, variance), multivariable calculus and the Jacobian of softmax (Chapter 5), and that you have read the beginner part of this chapter: the encoder--decoder, teacher forcing, beam search, temperature and top-$p$, BLEU, and the four steps of attention. Below we turn each of these into a precise definition and derivation, and then check them on a small hand-built model.
+
+\paragraph{Notation} Source sentence $\bm x=x_1\dots x_n$, target sentence $\bm y=y_1\dots y_T$ with $y_T=\texttt{</s>}$ the end-of-sentence token. Encoder hidden states $\bm h_1,\dots,\bm h_n$, decoder state $\bm s_t$, vocabulary size $V$, beam width $k$.
+
+\subsection{Derivations}
+
+\subsubsection{The training objective and teacher forcing}
+
+By the chain rule, $P(\bm y\mid\bm x)=\prod_{t=1}^{T}P(y_t\mid y_{<t},\bm x)$, so the negative log-likelihood of one training example is
+\begin{equation}
+\mathcal L(\theta)=-\sum_{t=1}^{T}\log P_\theta(y_t\mid y_{<t},\bm x).
+\label{eq:adv-09-nll}
+\end{equation}
+Every term is conditioned on the \textbf{true} prefix $y_{<t}$. Teacher forcing is not an extra trick; it is simply how \eqref{eq:adv-09-nll} is computed, since maximum likelihood requires evaluating on the true prefixes. The price is that during training the model only sees the distribution of true prefixes, while at test time it must continue from prefixes it generated itself; the mismatch between the two prefix distributions is \textbf{exposure bias}.
+
+\subsubsection{The search problem and beam search}
+
+The ideal decoding target is $\hat{\bm y}=\argmax_{\bm y}\log P(\bm y\mid\bm x)$, over $O(V^{T})$ candidates. Since the model gives a full conditional distribution for every prefix, with no HMM-like ``depends only on the previous state'' structure (the decoder state $\bm s_t$ depends on the whole prefix), there is \textbf{no} exact polynomial-time dynamic program.
+
+\begin{keyidea}[title={Beam search (keep $k$ prefixes per step)}]
+\begin{enumerate}
+  \item Initial beam $\mathcal B_0=\{(\langle s\rangle,\ 0)\}$, finished list $\mathcal F=\varnothing$.
+  \item For $t=1,2,\dots,T_{\max}$: expand every $(\bm y_{<t},\ell)\in\mathcal B_{t-1}$ into $V$ candidates $(\bm y_{<t}w,\ \ell+\log P(w\mid\bm y_{<t},\bm x))$, and keep the top $k$ of all $|\mathcal B_{t-1}|\cdot V$ candidates by $\ell$; those ending in \texttt{</s>} move to $\mathcal F$, the rest form $\mathcal B_t$. Stop if $\mathcal B_t$ is empty.
+  \item Return the element of $\mathcal F$ with the highest final score $\text{score}(\bm y)$.
+\end{enumerate}
+\end{keyidea}
+(This is the ``finished hypotheses also take slots'' variant, matching the code below; another common implementation keeps $k$ unfinished hypotheses alive until it has collected $k$ finished sentences.) With $k=1$ it is greedy decoding. Beam search is an \textbf{approximate} algorithm: once a prefix fails to make the top $k$ at step $t$, it is gone forever, even if every later word would have had high probability.
+
+\paragraph{Length bias} For any prefix $\bm y$ and any extension $\bm y'=\bm y w$, we have $\log P(\bm y')=\log P(\bm y)+\log P(w\mid\bm y)\le\log P(\bm y)$, because every log-probability is $\le0$. So the unnormalized log-probability is a decreasing function of length: an empty sentence that outputs \texttt{</s>} with probability $q$ at step 1 scores $\log q$, and any longer sentence must multiply its per-step probabilities to more than $q$ to beat it. Using exact search, Stahlberg and Byrne (2019) found that for the NMT models they studied, the global optimum (the model's mode) was the empty string for many sentences; beam search produces normal translations partly precisely because it fails to find this mode.
+
+\paragraph{Length normalization} A common final score is
+\begin{equation}
+\text{score}(\bm y)=\frac{\log P(\bm y\mid\bm x)}{|\bm y|^{\alpha}},\qquad 0\le\alpha\le1,
+\label{eq:adv-09-lennorm}
+\end{equation}
+where $\alpha=0$ means no normalization and $\alpha=1$ is the beginner part's ``average log-probability per word''. GNMT (Wu et al., 2016) uses a smoothed version, replacing $|\bm y|^\alpha$ by $\big((5+|\bm y|)/6\big)^\alpha$. Note that $\alpha=1$ can \textbf{favor long sentences} instead: whenever adding one more fairly likely word raises the average, the longer sentence wins (the code below shows exactly this).
+
+\subsubsection{Attention as soft alignment}
+
+Bahdanau et al.'s \textbf{additive attention} computes, when generating the $t$-th word,
+\begin{equation}
+e_{t,i}=\bm v^\top\tanh(W\bm s_{t-1}+U\bm h_i),\qquad \alpha_{t,i}=\frac{\exp(e_{t,i})}{\sum_{i'}\exp(e_{t,i'})},\qquad \bm c_t=\sum_{i=1}^{n}\alpha_{t,i}\bm h_i .
+\label{eq:adv-09-attn}
+\end{equation}
+
+\paragraph{Deriving it from a latent alignment} Suppose the $t$-th target word is aligned to a single source position $z_t\in\{1,\dots,n\}$, with $P(z_t=i)=\alpha_{t,i}$. The ``hard'' alignment model is
+\[
+P(y_t\mid\cdot)=\sum_{i=1}^{n}\alpha_{t,i}\,P(y_t\mid\bm s_t,\bm h_i)=\mathbb E_{z_t}\big[P(y_t\mid\bm s_t,\bm h_{z_t})\big],
+\]
+which needs one output distribution per source position. Soft attention moves the expectation \textbf{inside the function}: $P(y_t\mid\bm s_t,\mathbb E[\bm h_{z_t}])=P(y_t\mid\bm s_t,\bm c_t)$. In general this is not equal to the former (expectation does not commute with a nonlinear function), but it is deterministic, differentiable everywhere, needs only one pass through the output layer, and can be trained end to end by backpropagation, without EM or reinforcement learning. $\bm\alpha_t$ can therefore be read as a ``soft'' alignment distribution, which is why the heat maps show word alignments.
+
+\paragraph{Gradient of the context vector with respect to the scores} The softmax Jacobian is $\partial\alpha_i/\partial e_j=\alpha_i(\delta_{ij}-\alpha_j)$, so
+\begin{equation}
+\frac{\partial\bm c_t}{\partial e_{t,j}}=\sum_i\alpha_{t,i}(\delta_{ij}-\alpha_{t,j})\bm h_i=\alpha_{t,j}\big(\bm h_j-\bm c_t\big).
+\label{eq:adv-09-attngrad}
+\end{equation}
+Interpretation: raising the score of position $j$ pulls the context vector toward $\bm h_j$, with a strength proportional to $\alpha_{t,j}$. Two phenomena follow: a position that is barely attended to ($\alpha_{t,j}\approx0$) gets a tiny gradient and has a hard time ``recovering''; and when attention is already concentrated on $j$ ($\bm c_t\approx\bm h_j$) the gradient also goes to 0, i.e.\ the softmax saturates.
+
+\subsubsection{The exact definition of BLEU}
+
+Let $c$ be the candidate translation and $\{r^{(1)},\dots,r^{(R)}\}$ the set of references. Write $\#_c(g)$ for the number of times the n-gram $g$ occurs in $c$.
+\begin{align}
+\text{Clipped count:}\quad&\#^{\text{clip}}(g)=\min\Big(\#_c(g),\ \max_{m}\#_{r^{(m)}}(g)\Big),\notag\\
+\text{Modified precision:}\quad&p_n=\frac{\sum_{g\in\text{n-grams}(c)}\#^{\text{clip}}(g)}{\sum_{g\in\text{n-grams}(c)}\#_c(g)},\notag\\
+\text{Brevity penalty:}\quad&\text{BP}=\begin{cases}1,&|c|>r\\ e^{1-r/|c|},&|c|\le r\end{cases},\quad r=\text{closest ref.\ length},\notag\\
+&\text{BLEU}=\text{BP}\cdot\exp\Big(\sum_{n=1}^{N}w_n\log p_n\Big),\qquad w_n=\tfrac1N,\ N=4.
+\label{eq:adv-09-bleu}
+\end{align}
+Equivalently, $\log\text{BLEU}=\min(0,\,1-r/|c|)+\frac1N\sum_n\log p_n$. Three points: (1) clipping prevents gaming by repetition, e.g.\ a candidate of seven ``the''s against a reference containing ``the'' twice gives $p_1=2/7$; (2) precision only looks at the candidate, and recall is compensated only indirectly by the brevity penalty; (3) Papineni et al.\ defined \textbf{corpus-level} BLEU: first sum the clipped counts, total counts and lengths over all sentences, then apply the formula, rather than averaging per-sentence BLEU. Sentence-level BLEU is 0 as soon as any $p_n=0$, so it needs smoothing (Chen \& Cherry, 2014, compared many smoothing methods). When reporting results, use sacreBLEU (Post, 2018), which fixes tokenization and parameters so that scores are comparable across papers.
+
+\begin{example}
+Reference: ``the cat is sitting on the red mat'' (8 words); candidate: ``the cat is on the red mat'' (7 words).
+\begin{itemize}
+  \item Unigrams: all 7 candidate words are in the reference, and ``the'' occurs twice, not more than the reference's 2, so $p_1=7/7$.
+  \item Bigrams: the candidate has the cat, cat is, is on, on the, the red, red mat; all but is on are in the reference, $p_2=5/6$.
+  \item Trigrams: the cat is, cat is on, is on the, on the red, the red mat; matches are the cat is, on the red, the red mat, $p_3=3/5$.
+  \item 4-grams: the cat is on, cat is on the, is on the red, on the red mat; only on the red mat matches, $p_4=1/4$.
+\end{itemize}
+Geometric mean $=(1\cdot\frac56\cdot\frac35\cdot\frac14)^{1/4}=0.125^{1/4}=2^{-3/4}\approx0.59460$; $\text{BP}=e^{1-8/7}=e^{-1/7}\approx0.86688$. $\text{BLEU}\approx0.59460\times0.86688\approx0.51545$. The code below computes the same number.
+\end{example}
+
+\subsubsection{The math of temperature, top-$k$ and top-$p$}
+
+\paragraph{Temperature} With logits $\bm z$, $p_\tau(w)=\exp(z_w/\tau)/\sum_{w'}\exp(z_{w'}/\tau)$. Because $\exp(z_w/\tau)=(\exp z_w)^{1/\tau}$,
+\begin{equation}
+p_\tau(w)=\frac{p(w)^{1/\tau}}{\sum_{w'}p(w')^{1/\tau}},
+\label{eq:adv-09-temp}
+\end{equation}
+so temperature raises the original distribution to a power and renormalizes. Limits: as $\tau\to0^+$ the mass concentrates on the largest logit (greedy); as $\tau\to\infty$ it tends to uniform. Moreover, the entropy $H(p_\tau)$ is a \textbf{non-decreasing} function of $\tau$:
+\begin{equation}
+\frac{dH(p_\tau)}{d\tau}=\frac{\operatorname{Var}_{p_\tau}[z]}{\tau^{3}}\ \ge 0,
+\label{eq:adv-09-entropy}
+\end{equation}
+where $\operatorname{Var}_{p_\tau}[z]$ is the variance of the logit $z_w$ viewed as a random variable under $p_\tau$ (proof in Exercise 5). So ``higher temperature = more random'' is a theorem, not just folklore.
+
+\paragraph{Top-$k$ and top-$p$} Sort the words by probability, $p_{(1)}\ge p_{(2)}\ge\dots$. Top-$k$ keeps the first $k$. Top-$p$ (nucleus sampling) keeps the smallest prefix set
+\begin{equation}
+V^{(p)}=\{w_{(1)},\dots,w_{(m)}\},\qquad m=\min\Big\{m':\ \sum_{i=1}^{m'}p_{(i)}\ge p\Big\},
+\label{eq:adv-09-topp}
+\end{equation}
+and renormalizes on $V^{(p)}$: $\tilde p(w)=p(w)/\sum_{w'\in V^{(p)}}p(w')$. The implementation rule is ``keep a word if the cumulative mass \textbf{before adding it} is still $<p$'', which guarantees that $m$ is exactly the smallest value satisfying the condition and that at least one word is kept. Holtzman et al.'s argument: a fixed $k$ lets in too much noise when the distribution is peaked (only one or two sensible words) and cuts too many sensible options when it is flat (many plausible words); a fixed cumulative mass $p$ adapts to both cases automatically.
+
+\subsection{Complexity}
+
+Let $C_{\text{step}}$ be the cost of one decoder step (for an RNN decoder about $O(d^2+dV)$, including the output layer), $T$ the output length and $n$ the source length.
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Method & Time & Memory (excl.\ parameters) \\
+\midrule
+Exhaustive search & $O(V^{T}\cdot T\,C_{\text{step}})$ & --- \\
+Greedy & $O(T\,C_{\text{step}})$ & $O(d)$ \\
+Beam search (width $k$) & $O(T\,k\,C_{\text{step}}+T\,kV)$ & $O(kd+kT)$ \\
+Sampling (with temperature) & $O(T\,C_{\text{step}})$ & $O(d)$ \\
+Top-$p$ sampling & $O(T(C_{\text{step}}+V\log V))$ & $O(V)$ \\
+Attention (per decoder step) & $O(nd)$; per sentence $O(Tnd)$ & $O(nd)$ \\
+Sentence-level BLEU & $O(N(|c|+\sum_m|r^{(m)}|))$ & same (hashed counts) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The $T\,kV$ term in beam search comes from picking the top $k$ of $kV$ candidates at every step (linear time with partial selection); the $k$ hypotheses can be batched and computed in parallel, so on a GPU the wall-clock cost is far less than $k$ times greedy. Top-$p$ needs a sort by probability ($O(V\log V)$), and implementations often take a top-$k$ cut first to shrink the sort. Attention looks at all $n$ source positions at every step (and must keep all $n$ encoder states in memory): it trades $O(n)$ extra computation for removing the fixed-vector bottleneck.
+
+\subsection{PyTorch implementation}
+
+We hand-build a ``bigram'' next-token model (the next word depends only on the previous word; see the \texttt{NEXT} table in the code), implement greedy decoding and beam search with length normalization on it, and check them by enumerating every complete sentence; then we implement top-$p$ filtering and temperature, and finally sentence-level BLEU, compared with the hand computation. The code is saved as \texttt{adv-code/09/decode\_bleu.py}.
+
+\begin{lstlisting}
+# Beam search (with length normalization), top-p sampling and sentence BLEU
+# on a tiny hand-made next-token model. Beam results are checked by brute force.
+import math, random, collections, torch
+random.seed(0); torch.manual_seed(0)
+EOS = "</s>"
+NEXT = {"<s>": {"the": 0.40, "a": 0.35, EOS: 0.25},   # P(next | last token)
+        "the": {"cat": 0.40, "dog": 0.30, EOS: 0.30},
+        "a":   {"cat": 0.90, EOS: 0.10},
+        "cat": {EOS: 0.60, "sat": 0.40},
+        "dog": {EOS: 0.60, "sat": 0.40},
+        "sat": {EOS: 1.00}}
+
+def beam_search(k=3, alpha=0.0, max_len=6):
+    beams, done = [(0.0, ["<s>"])], []
+    for _ in range(max_len):
+        cand = [(lp + math.log(p), seq + [w]) for lp, seq in beams
+                for w, p in NEXT[seq[-1]].items()]
+        cand.sort(key=lambda c: -c[0])
+        beams = []
+        for lp, seq in cand[:k]:                      # keep the k best prefixes
+            (done if seq[-1] == EOS else beams).append((lp, seq))
+        if not beams: break
+    norm = lambda c: c[0] / (len(c[1]) - 1) ** alpha  # length = tokens after <s>
+    return max(done, key=norm)
+
+def all_complete(seq=("<s>",), lp=0.0):               # exhaustive enumeration
+    if seq[-1] == EOS: yield lp, list(seq); return
+    for w, p in NEXT[seq[-1]].items():
+        yield from all_complete(seq + (w,), lp + math.log(p))
+
+def greedy():
+    seq, lp = ["<s>"], 0.0
+    while seq[-1] != EOS:
+        w, p = max(NEXT[seq[-1]].items(), key=lambda kv: kv[1])
+        seq.append(w); lp += math.log(p)
+    return lp, seq
+
+show = lambda name, c: print("%-22s %-28s logP=%.3f  P=%.3f" % (name, " ".join(c[1][1:]), c[0], math.exp(c[0])))
+show("greedy", greedy())
+show("beam k=3, alpha=0", beam_search(alpha=0.0))
+show("beam k=3, alpha=1", beam_search(alpha=1.0))
+allc = list(all_complete())
+show("exhaustive, raw", max(allc, key=lambda c: c[0]))
+show("exhaustive, per-token", max(allc, key=lambda c: c[0] / (len(c[1]) - 1)))
+
+def top_p_filter(probs, p):                            # nucleus: smallest set with mass >= p
+    sp, idx = torch.sort(probs, descending=True)
+    keep = torch.cumsum(sp, 0) - sp < p                 # keep while mass BEFORE it < p
+    out = torch.zeros_like(probs); out[idx[keep]] = sp[keep]
+    return out / out.sum()
+words = list(NEXT["<s>"]); probs = torch.tensor(list(NEXT["<s>"].values()))
+q = top_p_filter(probs, 0.7)
+draws = collections.Counter(words[i] for i in torch.multinomial(q, 10000, replacement=True).tolist())
+print("top-p=0.7 dist:", dict(zip(words, [round(x, 4) for x in q.tolist()])), " 10000 draws:", dict(draws))
+for tau in (0.5, 1.0, 2.0):
+    print("tau=%.1f softmax([2,1,0]/tau) =" % tau, [round(x, 3) for x in torch.softmax(torch.tensor([2., 1., 0.]) / tau, 0).tolist()])
+
+def ngrams(toks, n): return collections.Counter(tuple(toks[i:i + n]) for i in range(len(toks) - n + 1))
+def bleu(cand, refs, N=4):
+    c, rs = cand.split(), [r.split() for r in refs]
+    logp = 0.0
+    for n in range(1, N + 1):
+        cn = ngrams(c, n)
+        maxref = collections.Counter()
+        for r in rs:
+            for g, v in ngrams(r, n).items(): maxref[g] = max(maxref[g], v)
+        clipped = sum(min(v, maxref[g]) for g, v in cn.items())
+        if clipped == 0: return 0.0
+        logp += math.log(clipped / sum(cn.values())) / N
+    r = min((abs(len(x) - len(c)), len(x)) for x in rs)[1]   # closest ref length
+    bp = 1.0 if len(c) > r else math.exp(1 - r / len(c))
+    return bp * math.exp(logp)
+ref = "the cat is sitting on the red mat"
+print("BLEU-4 =", round(bleu("the cat is on the red mat", [ref]), 5),
+      " by hand:", round(math.exp(-1 / 7) * 0.125 ** 0.25, 5))
+print("BLEU-2 (chapter example) =", round(bleu("wo xihuan Python", ["wo xihuan yong Python biancheng"], N=2), 4))
+print("clipped unigram precision of 'the the the the the the the':",
+      min(7, ngrams(ref.split(), 1)[("the",)]), "/ 7")
+\end{lstlisting}
+
+It runs in about 2 seconds; the actual output is:
+
+\begin{lstlisting}
+greedy                 the cat </s>                 logP=-2.343  P=0.096
+beam k=3, alpha=0      </s>                         logP=-1.386  P=0.250
+beam k=3, alpha=1      a cat sat </s>               logP=-2.071  P=0.126
+exhaustive, raw        </s>                         logP=-1.386  P=0.250
+exhaustive, per-token  a cat sat </s>               logP=-2.071  P=0.126
+top-p=0.7 dist: {'the': 0.5333, 'a': 0.4667, '</s>': 0.0}  10000 draws: {'a': 4728, 'the': 5272}
+tau=0.5 softmax([2,1,0]/tau) = [0.867, 0.117, 0.016]
+tau=1.0 softmax([2,1,0]/tau) = [0.665, 0.245, 0.09]
+tau=2.0 softmax([2,1,0]/tau) = [0.506, 0.307, 0.186]
+BLEU-4 = 0.51545  by hand: 0.51545
+BLEU-2 (chapter example) = 0.363
+clipped unigram precision of 'the the the the the the the': 2 / 7
+\end{lstlisting}
+
+This small example demonstrates every point of this section:
+\begin{itemize}
+  \item \textbf{Greedy is not optimal}: greedy picks the most likely first word, ``the'', and ends with $P=0.096$, while ``a cat \texttt{</s>}'' has probability $0.35\times0.9\times0.6=0.189$.
+  \item \textbf{The empty-sentence problem}: without length normalization, both beam search and exhaustive search choose the empty sentence (output \texttt{</s>} immediately, $P=0.25$), exactly the length bias proved above.
+  \item \textbf{Normalization can favor length}: with $\alpha=1$ the winner is ``a cat sat \texttt{</s>}'', whose average log-probability per word $-2.071/4=-0.518$ is slightly higher than the $-1.666/3=-0.555$ of ``a cat \texttt{</s>}'', even though the latter has higher total probability.
+  \item \textbf{Beam search agrees with exhaustive search}: on this small model, beam search with $k=3$ finds the exhaustive optimum under both scores.
+  \item With top-$p=0.7$, the cumulative mass before ``the'' (0.40) is 0 and before ``a'' (0.35) is 0.40, both $<0.7$, so both are kept; before \texttt{</s>} it is 0.75, so it is dropped. Renormalizing gives $0.40/0.75\approx0.533$ and $0.35/0.75\approx0.467$, which the frequencies in 10{,}000 draws (5272 and 4728) match. The three temperature lines agree with the beginner part's hand computation.
+  \item The BLEU function agrees with the hand computation above, and also reproduces the beginner part's BLEU-2 $\approx0.36$ example (with the Chinese words written in pinyin to keep the code ASCII).
+\end{itemize}
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Sutskever, Vinyals \& Le (2014). Sequence to Sequence Learning with Neural Networks}]
+\textbf{Link}: \href{https://arxiv.org/abs/1409.3215}{arXiv:1409.3215} (NeurIPS 2014)
+
+\textbf{Problem}: deep networks need inputs and outputs of fixed dimension; how can they be used for variable-length sequence-to-sequence mappings such as translating whole sentences?
+
+\textbf{Key idea}: a multi-layer LSTM reads the source sentence into a fixed vector, and another multi-layer LSTM generates the target sentence word by word conditioned on it; the whole thing is trained end to end with \eqref{eq:adv-09-nll}, and decoded by beam search with a small beam.
+
+\textbf{How it works}: deep LSTMs with 4 layers; a simple but crucial trick is to \textbf{reverse the source sentence}, which brings the first source words close in time to the first target words, introducing many short-range dependencies that make optimization easier.
+
+\textbf{Results}: the paper reports that on WMT'14 English--French, an ensemble of 5 models with beam search reaches a BLEU of about 34.8, above the phrase-based statistical baseline it compares with (about 33.3); using it to rerank the statistical system's candidates improves further. The paper also reports no clear degradation on long sentences, and uses PCA to show that the sentence vectors are sensitive to word order but relatively insensitive to active/passive changes.
+
+\textbf{Limitations}: the single-vector bottleneck; a fixed vocabulary, so unknown words can only come out as UNK; reversing the input sidesteps rather than solves long-range dependency.
+
+\textbf{What to focus on}: the motivation for the reversal trick, and what the view ``with a big enough model and enough data, a generic sequence learner beats specially engineered systems'' meant at the time.
+\end{paperbox}
+
+\begin{paperbox}[title={Bahdanau, Cho \& Bengio (2015). Neural Machine Translation by Jointly Learning to Align and Translate}]
+\textbf{Link}: \href{https://arxiv.org/abs/1409.0473}{arXiv:1409.0473} (ICLR 2015)
+
+\textbf{Problem}: the encoder--decoder squeezes the whole sentence into one fixed-length vector, which the authors argue is the main reason translation quality drops on long sentences.
+
+\textbf{Key idea}: let the decoder ``soft-search'' for the parts of the source relevant to the current word at every step, i.e.\ the additive attention of \eqref{eq:adv-09-attn}; the encoder is a bidirectional RNN, so each $\bm h_i$ contains both left and right context.
+
+\textbf{How it works}: the alignment model (a small feed-forward network) and the translation model are trained \textbf{jointly}; alignment is neither a latent variable nor the output of a separate alignment tool, but part of a differentiable computation. The authors call the model RNNsearch and compare it with RNNencdec, which has no attention.
+
+\textbf{Results}: the paper reports that RNNsearch clearly beats RNNencdec on English--French translation, especially on long sentences, where its quality drops much less with length; visualizing the attention weights gives alignments that match linguistic intuition, including crossing alignments when adjective--noun order swaps.
+
+\textbf{Limitations}: every step scores all source positions, so cost grows linearly with source length; additive scoring is slow, and Luong et al.\ (2015) later proposed simpler variants such as multiplicative attention. Whether attention weights can serve as ``explanations'' was debated later.
+
+\textbf{What to focus on}: the exact formulas of the alignment model in the appendix, and the comparison between ``soft alignment'' and the alignment models of traditional statistical MT.
+\end{paperbox}
+
+\begin{paperbox}[title={Holtzman, Buys, Du, Forbes \& Choi (2020). The Curious Case of Neural Text Degeneration}]
+\textbf{Link}: \href{https://arxiv.org/abs/1904.09751}{arXiv:1904.09751} (ICLR 2020)
+
+\textbf{Problem}: in open-ended generation with large language models, decoding that maximizes probability (greedy, beam search) produces bland, repetitive text that can get stuck in loops, while pure sampling drifts off topic because of the many low-probability words in the long tail.
+
+\textbf{Key idea}: human-written text is not high-probability text; under the model its per-word probabilities are lower and fluctuate more. So one should not aim for maximum probability but sample from the ``reliable part'' of the distribution. The paper proposes nucleus (top-$p$) sampling, i.e.\ \eqref{eq:adv-09-topp}.
+
+\textbf{How it works}: using GPT-2, it compares greedy, beam search, pure sampling, temperature sampling, top-$k$ and top-$p$, evaluating from several angles: perplexity, word-frequency distribution, self-diversity (Self-BLEU), repetition rate, and a metric that combines human judgments.
+
+\textbf{Results}: the paper reports that nucleus sampling gives the balance of diversity and quality closest to human text, while text from beam search and greedy decoding suffers badly from repetition. Nucleus sampling then became one of the default decoding methods for dialogue and open-ended generation.
+
+\textbf{Limitations}: $p$ still has to be tuned by hand; for tasks with a reference answer (translation, code, math), beam search or low-temperature sampling is often more suitable; later variants include typical sampling and min-$p$.
+
+\textbf{What to focus on}: the figure comparing the per-word probabilities of human text and beam-search text, and the claim that ``the most probable text is not necessarily the best text'', which is the other side of the same coin as the empty-sentence problem above.
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+Reference ``the cat is on the mat'', candidate ``the cat sat on the mat''. Compute $p_1,\dots,p_4$, BP and BLEU-4. With a simple add-one smoothing for $n\ge2$ (defined here by us: $p_n=(m_n+1)/(l_n+1)$, where $m_n,l_n$ are the clipped matches and the total number of candidate n-grams), what is the result?
+\end{exercise}
+\begin{solution}
+Unigrams: the$\times$2, cat, sat, on, mat; ``the'' appears twice in the reference, and only ``sat'' misses, so $p_1=5/6$. Bigrams: the cat, cat sat, sat on, on the, the mat; matches the cat, on the, the mat, $p_2=3/5$. Trigrams: the cat sat, cat sat on, sat on the, on the mat; only on the mat matches, $p_3=1/4$. 4-grams: the cat sat on, cat sat on the, sat on the mat; no matches, $p_4=0/3$. So BLEU-4 $=0$ (the function in the code also returns 0.0).
+Add-one smoothing: $p_2=4/6$, $p_3=2/5$, $p_4=1/4$, with $p_1=5/6$ unchanged. Product $\frac56\cdot\frac46\cdot\frac25\cdot\frac14=\frac{40}{720}=\frac1{18}\approx0.0556$, fourth root $\approx0.4855$. Equal lengths give $\text{BP}=e^{1-6/6}=1$, so the smoothed BLEU is $\approx0.486$. Sentence-level BLEU is very sensitive to the choice of smoothing, which must therefore be reported.
+\end{solution}
+
+\begin{exercise}
+A corpus has two sentence pairs: the one from the example above (candidate ``the cat is on the red mat'', reference ``the cat is sitting on the red mat'') and the pair from Exercise 1. Compute the corpus-level BLEU-4 and the average of the two sentence-level BLEU-4 scores (unsmoothed).
+\end{exercise}
+\begin{solution}
+Add up the counts of the two sentences: unigram matches $7+5=12$ out of $7+6=13$; bigrams $5+3=8$ / $6+5=11$; trigrams $3+1=4$ / $5+4=9$; 4-grams $1+0=1$ / $4+3=7$. Total candidate length $13$, total reference length $14$.
+Geometric mean $=\big(\frac{12}{13}\cdot\frac8{11}\cdot\frac49\cdot\frac17\big)^{1/4}=(384/9009)^{1/4}\approx0.04262^{1/4}\approx0.4544$; $\text{BP}=e^{1-14/13}\approx0.9260$; corpus BLEU $\approx0.4207$.
+Sentence level: $0.5155$ and $0$, average $\approx0.2577$. The difference is large: the corpus level lets one sentence's 4-gram matches ``subsidize'' the other's. We checked both numbers with a short program.
+\end{solution}
+
+\begin{exercise}
+On the code's \texttt{NEXT} model, run beam search by hand with $k=2$ (finished hypotheses take slots), list the prefixes kept at every step, and give the outputs for $\alpha=0$ and $\alpha=1$.
+\end{exercise}
+\begin{solution}
+Step 1 candidates: the (0.40), a (0.35), \texttt{</s>} (0.25); keep the, a; the empty sentence is pruned.
+Step 2 candidates: the cat (0.16), the dog (0.12), the \texttt{</s>} (0.12), a cat (0.315), a \texttt{</s>} (0.035); keep a cat, the cat.
+Step 3 candidates: a cat \texttt{</s>} (0.189), a cat sat (0.126), the cat \texttt{</s>} (0.096), the cat sat (0.064); keep a cat \texttt{</s>} (finished) and a cat sat.
+Step 4: a cat sat \texttt{</s>} (0.126) finishes, the beam is empty, stop.
+Finished list: a cat \texttt{</s>} ($\log P=-1.666$, length 3) and a cat sat \texttt{</s>} ($-2.071$, length 4). With $\alpha=0$ the output is ``a cat \texttt{</s>}''; with $\alpha=1$ the averages are $-0.555$ vs $-0.518$ and the output is ``a cat sat \texttt{</s>}''. Interestingly, with $k=2$ the empty sentence is pruned at step 1, so $\alpha=0$ gives a more sensible result than with $k=3$ (which outputs the empty sentence): search errors sometimes mask model errors. (We checked this with \texttt{beam\_search(k=2, ...)} from the code.)
+\end{solution}
+
+\begin{exercise}
+At some step the next-word distribution is $(0.5,0.2,0.15,0.1,0.05)$. (a) Which words are in the nucleus for $p=0.8$ and for $p=0.9$, and what are their renormalized probabilities? (b) What does temperature $\tau=0.5$ (Eq.~\eqref{eq:adv-09-temp}) do to this distribution?
+\end{exercise}
+\begin{solution}
+(a) Cumulative: 0.5, 0.7, 0.85, 0.95, 1.0. For $p=0.8$ keep the first 3 (0.85 is the first value $\ge0.8$), renormalized to $0.5/0.85\approx0.588$, $0.2/0.85\approx0.235$, $0.15/0.85\approx0.176$. For $p=0.9$ keep the first 4, renormalized to $0.526,0.211,0.158,0.105$.
+(b) $1/\tau=2$; squaring gives $0.25,0.04,0.0225,0.01,0.0025$, which sum to $0.325$, so the result is $0.769,0.123,0.069,0.031,0.008$. The distribution becomes clearly sharper.
+\end{solution}
+
+\begin{exercise}
+Prove \eqref{eq:adv-09-entropy}: $dH(p_\tau)/d\tau=\operatorname{Var}_{p_\tau}[z]/\tau^3$.
+\end{exercise}
+\begin{solution}
+Let $\beta=1/\tau$, $p_\beta(w)=e^{\beta z_w}/Z(\beta)$, $Z(\beta)=\sum_we^{\beta z_w}$. Then $\log p_\beta(w)=\beta z_w-\log Z$, so
+$H=-\sum_wp_\beta(w)\log p_\beta(w)=\log Z(\beta)-\beta\,\mathbb E_\beta[z]$.
+We know $\frac{d}{d\beta}\log Z=\mathbb E_\beta[z]$ and $\frac{d}{d\beta}\mathbb E_\beta[z]=\operatorname{Var}_\beta[z]$ (differentiate $\sum_wz_we^{\beta z_w}/Z$). Hence
+$\frac{dH}{d\beta}=\mathbb E_\beta[z]-\mathbb E_\beta[z]-\beta\operatorname{Var}_\beta[z]=-\beta\operatorname{Var}_\beta[z]$.
+With $d\beta/d\tau=-1/\tau^2$: $\frac{dH}{d\tau}=-\beta\operatorname{Var}\cdot(-\frac1{\tau^2})=\frac{\operatorname{Var}_{p_\tau}[z]}{\tau^3}\ge0$. Equality holds only when all logits are equal (zero variance).
+\end{solution}
+
+\begin{exercise}
+(Open question) In machine translation people observed that BLEU drops once the beam width grows past a certain point (``the beam search curse''). Explain this using the empty-sentence problem of this section; then assess LeCun's $(1-\varepsilon)^T$ argument about autoregressive generation from the beginner part.
+\end{exercise}
+\begin{solution}
+Distinguish \textbf{search errors} (failing to find the model's optimum) from \textbf{model errors} (the model's optimum itself is bad). If the model gives too much probability to short or even empty sentences, then the more exact the search, the more likely it is to find these ``high-probability but bad'' outputs, and BLEU drops. Beam search with a small beam acts as an implicit regularizer: it prefers local decisions that ``look reasonable'' at every step. Meister, Cotterell and Vieira (2020) further argue that this preference of beam search relates to the linguistic hypothesis that information is spread uniformly across a sentence. Remedies include length normalization, coverage penalties, and improving the model's calibration during training.
+The $(1-\varepsilon)^T$ argument assumes that each step errs independently with a constant probability, and that one error cannot be recovered from. In reality errors are highly correlated (easy positions almost never go wrong), a ``wrong'' word often does not mean overall failure (paraphrase), and the model can correct itself in later steps, so the exponential bound is too pessimistic. But it does point to the risk of exposure bias: a model that never saw its own erroneous prefixes in training does not know how to recover from them. Scheduled sampling, sequence-level training and the later reinforcement-learning post-training (Chapters 15 and 16) can all be seen as responses to this problem.
+\end{solution}
+
+\subsection{Further reading}
+
+\begin{itemize}
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing} (3rd edition draft), the chapters on machine translation and encoder--decoder models: \href{https://web.stanford.edu/~jurafsky/slp3/}{web.stanford.edu/\textasciitilde jurafsky/slp3}
+  \item Papineni, Roukos, Ward \& Zhu (2002), ``BLEU: a Method for Automatic Evaluation of Machine Translation'', \href{https://aclanthology.org/P02-1040/}{ACL Anthology P02-1040}.
+  \item Post (2018), ``A Call for Clarity in Reporting BLEU Scores'', \href{https://aclanthology.org/W18-6319/}{ACL Anthology W18-6319} (sacreBLEU).
+  \item Luong, Pham \& Manning (2015), ``Effective Approaches to Attention-based Neural Machine Translation'', \href{https://aclanthology.org/D15-1166/}{ACL Anthology D15-1166}.
+\end{itemize}

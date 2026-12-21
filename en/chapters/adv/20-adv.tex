@@ -1,0 +1,274 @@
+\advsection{Where BM25 Comes From, Contrastive Learning and Retrieval Evaluation}
+\label{sec:adv-20}
+
+This section assumes linear algebra, multivariable calculus and probability, and that you have read the beginner part of this chapter (the RAG pipeline, BM25, dense retrieval, InfoNCE, MRR and nDCG, approximate nearest neighbors). We will see that the seemingly ad hoc BM25 formula has a probabilistic origin, that InfoNCE is just a softmax classification problem, and that the speed of retrieval systems comes from carefully designed data structures.
+
+\subsection{Derivations}
+
+\subsubsection{Step 1: the probability ranking principle}
+
+Let $R\in\{0,1\}$ indicate whether document $d$ is relevant to query $q$. The \textbf{probability ranking principle} says: ranking by $P(R=1\mid q,d)$ in decreasing order maximizes expected utility under certain assumptions. Ranking only cares about order, so any monotone transformation may be used. Take the odds and apply Bayes' rule:
+\begin{equation}\label{eq:adv-20-odds}
+  \frac{P(R=1\mid q,d)}{P(R=0\mid q,d)}
+  =\frac{P(d\mid R=1,q)}{P(d\mid R=0,q)}\cdot\frac{P(R=1\mid q)}{P(R=0\mid q)} .
+\end{equation}
+The second factor is the same for every document under a given query, so it can be dropped.
+
+\subsubsection{Step 2: the binary independence model and the origin of IDF}
+
+The simplest assumption: view a document as a 0/1 vector $x_t$ (whether term $t$ occurs), with terms independent given relevance (the same assumption as Naive Bayes). Write
+\[ p_t=P(x_t=1\mid R=1),\qquad u_t=P(x_t=1\mid R=0). \]
+The likelihood ratio is then a product of per-term factors. Assume further that terms not in the query are distributed the same in relevant and non-relevant documents ($p_t=u_t$, factor 1). Taking logs and dropping constants that do not depend on the document gives
+\begin{equation}\label{eq:adv-20-rsj}
+  \log\frac{P(d\mid R=1)}{P(d\mid R=0)}\ \stackrel{\text{rank}}{=}\ \sum_{t\in q\cap d}\ \underbrace{\log\frac{p_t(1-u_t)}{u_t(1-p_t)}}_{w_t} .
+\end{equation}
+$w_t$ is called the Robertson--Sp\"arck Jones weight. Without any relevance labels, two estimates are common: $p_t=0.5$ (no idea, so guess half), and ``almost every document is non-relevant'', so $u_t$ is roughly the fraction of documents containing $t$. With add-0.5 smoothing, $u_t=(\text{df}_t+0.5)/(N+1)$, which gives
+\begin{equation}\label{eq:adv-20-idf}
+  w_t=\log\frac{1-u_t}{u_t}=\log\frac{N-\text{df}_t+0.5}{\text{df}_t+0.5} ,
+\end{equation}
+which is exactly the BM25 IDF. The intuition: the rarer a term, the better ``it occurs'' separates relevant from non-relevant documents. Note that it becomes negative when $\text{df}_t>N/2$; many implementations (such as Lucene, and the code below) use $\log\big(1+\frac{N-\text{df}_t+0.5}{\text{df}_t+0.5}\big)$ instead to keep it non-negative.
+
+\subsubsection{Step 3: saturation of term frequency}
+
+The binary model only sees ``present or not'', not ``how many times''. Robertson and colleagues introduced a hidden variable called \emph{eliteness}: either the document is really about the term's topic (elite) or merely mentions it, and the term frequency follows a different Poisson distribution in each case (the 2-Poisson model). The fully derived weight is complicated, but its shape has three properties: it is 0 at $\text{tf}=0$; it increases with tf; and it tends to a ceiling for large tf (a few more occurrences cannot keep adding evidence of eliteness forever). The simplest function with these three properties is
+\begin{equation}\label{eq:adv-20-sat}
+  \frac{\text{tf}\,(k_1+1)}{\text{tf}+k_1},
+\end{equation}
+where the factor $(k_1+1)$ makes the value exactly 1 at $\text{tf}=1$ (agreeing with the binary model), and the ceiling is $k_1+1$. $k_1$ controls how fast it saturates: $k_1\to0$ recovers the binary model, while $k_1\to\infty$ approaches raw, linear term frequency.
+
+\subsubsection{Step 4: document length normalization}
+
+In a long document every term tends to have higher frequency, which does not necessarily mean more relevance (it may just be wordy). BM25 replaces $k_1$ by the length-dependent
+\begin{equation}\label{eq:adv-20-len}
+  K=k_1\Big(1-b+b\,\frac{|d|}{\text{avgdl}}\Big),\qquad 0\le b\le1,
+\end{equation}
+so longer documents need more occurrences to reach the same degree of saturation. $b=0$ means no length normalization; $b=1$ means full scaling by length. Combining \eqref{eq:adv-20-idf}--\eqref{eq:adv-20-len} gives the BM25 formula of the beginner part. The derivation shows that BM25 is a ``probabilistically motivated heuristic'' whose two parameters $k_1,b$ correspond to two interpretable assumptions.
+
+\subsubsection{Step 5: InfoNCE is softmax cross-entropy}
+
+Given a query $q$ and candidates $d_0=d^+,d_1,\dots,d_K$ (one positive, $K$ negatives) with scores $s_j=s(q,d_j)/\tau$, the InfoNCE loss
+\begin{equation}\label{eq:adv-20-infonce}
+  \mathcal L=-\log\frac{e^{s_0}}{\sum_{j=0}^{K}e^{s_j}}=-\log p_0,\qquad p_j=\softmax(s)_j,
+\end{equation}
+is exactly the multi-class cross-entropy for ``guess which of the $K+1$ candidates is the positive'', with label 0. Differentiating with respect to the scores (the same gradient as softmax regression in Chapter 5):
+\begin{equation}\label{eq:adv-20-grad}
+  \frac{\partial\mathcal L}{\partial s_j}=p_j-\mathbb 1[j=0] .
+\end{equation}
+So the positive is pulled up with strength $1-p_0$, and each negative is pushed down with strength equal to its current probability $p_j$. This explains why \textbf{hard negatives} matter: easy negatives have $p_j\approx0$ and contribute almost no gradient. The smaller the temperature $\tau$, the sharper the softmax and the more the gradient concentrates on the hardest few negatives. For the vectors themselves, if $s(q,d)=\bm q^\top\bm d$, then $\partial\mathcal L/\partial\bm q=\frac1\tau\big(\sum_j p_j\bm d_j-\bm d_0\big)$: the query vector moves toward the positive and away from the weighted average of the candidates.
+
+\textbf{In-batch negatives}: a batch has $B$ pairs $(q_i,d_i^+)$. Stack the query vectors into $Q\in\R^{B\times h}$ and the document vectors into $D\in\R^{B\times h}$; one matrix product gives $S=QD^\top/\tau$, and the positive of row $i$ is in column $i$. The loss is cross-entropy on each row with label $i$ (\texttt{F.cross\_entropy(logits, arange(B))} in the code). Each query gets $B-1$ negatives ``for free''; the only extra cost is a $B\times B$ matrix.
+
+\textbf{What it estimates}: the ideal objective is a softmax over the whole corpus $\mathcal C$, $-\log\frac{e^{s(q,d^+)}}{\sum_{d\in\mathcal C}e^{s(q,d)}}$, but the denominator sums over tens of millions of documents. InfoNCE approximates that denominator with $K$ samples: a biased but cheap estimate that improves as $K$ grows. From the information-theoretic side, van den Oord et al.\ (2018) showed that $I(q;d)\ge\log(K+1)-\mathcal L$, so minimizing InfoNCE maximizes a lower bound on the mutual information between a query and its positive; moreover, when negatives are drawn from $p(d)$, the optimal score equals $\log\frac{p(d\mid q)}{p(d)}$ plus a constant that does not depend on $d$, the same kind of quantity as the PMI learned by word2vec negative sampling in Chapter 6. The danger of in-batch negatives is \textbf{false negatives}: if another query's positive in the batch happens to be relevant to this query too, the model is wrongly penalized.
+
+\subsubsection{Step 6: properties of the evaluation metrics}
+
+\textbf{MRR} is $\mathbb E[1/\text{rank}]$ and only looks at the first relevant result, which suits question answering where one answer is enough. If several documents tie, the rank is undefined; the fair choice is the average rank (as in the code), otherwise the tie-breaking rule can swing the result. \textbf{nDCG@$k$} discounts position $i$ by $1/\log_2(i+1)$ and divides by the DCG of the ideal ranking, so it lies in $[0,1]$ and can be averaged across queries; another common version uses gain $2^{\text{rel}}-1$ instead of rel, emphasizing highly relevant documents. \textbf{Recall@$k$} matters especially for RAG: the generator only sees the top $k$ passages, and evidence that was not retrieved can never be used.
+
+\subsubsection{Step 7: why HNSW is fast (intuition)}
+
+HNSW borrows from the \textbf{skip list}: each point is assigned a random top level drawn from a geometric distribution, so layer $\ell$ holds roughly $N\cdot c^{\ell}$ points ($c<1$) and there are about $O(\log N)$ layers. Each layer is a neighbor graph in which every point has at most $M$ edges. A query starts at an entry point in the top layer, walks greedily to neighbors closer to the query, and drops one layer when it can go no further. Edges in high layers are ``long'' and cross great distances in one step; edges in low layers are ``short'' and are used for fine positioning. Empirically each layer needs only a constant number of steps, so a query visits about $O(M\log N)$ points, each requiring one $d$-dimensional distance. This is not a worst-case guarantee: greedy search on a neighbor graph can stop at a local optimum, and HNSW reduces this with a candidate queue of size \texttt{ef}; larger \texttt{ef} means higher recall and slower search.
+
+\subsection{Complexity}
+
+Let $N$ be the number of documents, $h$ the vector dimension, $|q|$ and $|d|$ the numbers of words in the query and a document, $\text{df}_t$ the document frequency of term $t$, $k$ the number of candidates to rerank, and $B$ the batch size.
+\begin{center}
+\small
+\begin{tabular}{p{3.6cm}p{3.6cm}p{3.2cm}p{3.6cm}}
+\toprule
+Method & Time per query & Index memory & Notes\\
+\midrule
+BM25 + inverted index & $O(\sum_{t\in q}\text{df}_t)$ & $O(\text{total tokens})$ & visits only documents containing query terms\\
+Dense, brute force & $O(Nh)$ & $O(Nh)$ & one matrix--vector product, exact\\
+Dense, HNSW & about $O(Mh\log N)$ & $O(N(h+M))$ & approximate, tunable recall\\
+Product quantization (PQ) & $O(N m)$ table lookups & $O(Nm)$ bytes & each vector compressed to $m$ bytes\\
+Cross-encoder reranking & $k$ full forward passes & no index & one Transformer pass per pair\\
+ColBERT late interaction & $O(|q|\,|d|\,h)$ per document & $O(N|d|h)$ & one vector per token, large memory\\
+In-batch InfoNCE training & $O(B^2h)$ + encoder & $O(B^2)$ & $B\times B$ score matrix\\
+\bottomrule
+\end{tabular}
+\end{center}
+An intuitive number: $10^9$ float32 vectors of dimension 768 need about 3 TB of memory, so large-scale retrieval almost always needs compression (see the exercises). Cross-encoders are the most accurate but the most expensive, which is why industry generally uses a two-stage pipeline: cheap recall followed by expensive reranking.
+
+\subsection{Implementation}
+
+The program builds a ``synonym world'': 40 concepts, each with a ``document word'' and a ``query word'' (such as car / automobile). Each document contains 3 concept words and 4 function words; each query takes 2 of the document's concepts, and each word is replaced by its synonym with probability 70\%. BM25 can only match words literally; a dual encoder (query and document share one bag-of-words encoder) trained with in-batch InfoNCE for 300 steps learns to map synonyms to nearby vectors. Evaluation is on 200 unseen documents, with MRR (ties get the average rank).
+
+\begin{lstlisting}
+import math, random
+from collections import Counter
+import torch, torch.nn.functional as F
+
+random.seed(0); torch.manual_seed(0); torch.set_num_threads(1)
+# Toy world: 40 "concepts", each with a document word and a query synonym.
+pairs = [("car", "automobile"), ("buy", "purchase"), ("big", "large"), ("doctor", "physician"),
+         ("film", "movie"), ("fast", "quick"), ("child", "kid"), ("start", "begin"),
+         ("help", "assist"), ("house", "home"), ("job", "work"), ("shop", "store"),
+         ("road", "street"), ("smart", "clever"), ("sick", "ill"), ("rich", "wealthy"),
+         ("cash", "money"), ("trip", "journey"), ("idea", "notion"), ("error", "mistake")]
+pairs += [("topic%d" % i, "subject%d" % i) for i in range(20)]
+filler = ["the", "a", "of", "and", "to", "in", "is", "for", "on", "with"]
+
+def make_doc():
+    cs = random.sample(range(len(pairs)), 3)
+    return cs, [pairs[c][0] for c in cs] + random.sample(filler, 4)
+def make_query(cs):  # two concepts of the doc; each word is a synonym with prob 0.7
+    return [pairs[c][1] if random.random() < 0.7 else pairs[c][0] for c in random.sample(cs, 2)]
+
+train = [make_doc() for _ in range(2000)]
+docs = [make_doc() for _ in range(200)]                 # held-out search corpus
+tests = [(make_query(cs), i) for i, (cs, _) in enumerate(docs)]
+
+class BM25:
+    def __init__(self, corpus, k1=1.5, b=0.75):
+        self.N, self.avg = len(corpus), sum(map(len, corpus)) / len(corpus)
+        self.df = Counter(t for d in corpus for t in set(d))
+        self.tfs, self.lens, self.k1, self.b = [Counter(d) for d in corpus], [len(d) for d in corpus], k1, b
+    def idf(self, t):
+        return math.log(1 + (self.N - self.df[t] + 0.5) / (self.df[t] + 0.5))
+    def __call__(self, q):
+        out = torch.zeros(self.N)
+        for j, tf in enumerate(self.tfs):
+            norm = self.k1 * (1 - self.b + self.b * self.lens[j] / self.avg)
+            out[j] = sum(self.idf(t) * tf[t] * (self.k1 + 1) / (tf[t] + norm) for t in q if tf[t])
+        return out
+
+def mrr(score_fn):   # mean reciprocal rank of the gold doc; ties get the average rank
+    rr = []
+    for q, gold in tests:
+        s = score_fn(q)
+        higher, ties = int((s > s[gold]).sum()), int((s == s[gold]).sum())
+        rr.append(1.0 / (higher + (ties + 1) / 2))
+    return sum(rr) / len(rr)
+
+vocab = {w: i for i, w in enumerate(sorted({w for p in pairs for w in p} | set(filler)))}
+ids = lambda ws: torch.tensor([vocab[w] for w in ws])
+class Encoder(torch.nn.Module):          # bag-of-words encoder, shared by query and doc
+    def __init__(self, V, d=32):
+        super().__init__(); self.emb = torch.nn.EmbeddingBag(V, d, mode="mean")
+        self.proj = torch.nn.Linear(d, d)
+    def forward(self, batch):            # batch: list of word lists
+        flat = torch.cat([ids(x) for x in batch])
+        offs = torch.tensor([0] + [len(x) for x in batch[:-1]]).cumsum(0)
+        return F.normalize(self.proj(self.emb(flat, offs)), dim=-1)
+
+enc, tau, B = Encoder(len(vocab)), 0.05, 64
+opt = torch.optim.Adam(enc.parameters(), lr=1e-2)
+for step in range(300):
+    batch = random.sample(train, B)
+    q = enc([make_query(cs) for cs, _ in batch]); d = enc([w for _, w in batch])
+    logits = q @ d.T / tau                       # row i: positive at column i
+    loss = F.cross_entropy(logits, torch.arange(B))  # in-batch InfoNCE
+    opt.zero_grad(); loss.backward(); opt.step()
+    if step % 100 == 0 or step == 299:
+        print("step %3d  InfoNCE loss %.3f" % (step, loss.item()))
+
+with torch.no_grad():
+    D = enc([w for _, w in docs])
+    dense = lambda q: (enc([q]) @ D.T)[0]
+    bm25 = BM25([w for _, w in docs])
+    miss = sum(not set(q) & set(docs[g][1]) for q, g in tests) / len(tests)
+    print("queries sharing no word with their gold doc: %.2f" % miss)
+    print("MRR  BM25   = %.3f" % mrr(bm25))
+    print("MRR  dense  = %.3f" % mrr(dense))
+    print("MRR  hybrid = %.3f" % mrr(lambda q: dense(q) + 0.1 * bm25(q)))
+\end{lstlisting}
+
+Real output (about 4 seconds on CPU):
+\begin{lstlisting}[language={},numbers=none]
+step   0  InfoNCE loss 6.607
+step 100  InfoNCE loss 0.738
+step 200  InfoNCE loss 0.355
+step 299  InfoNCE loss 0.349
+queries sharing no word with their gold doc: 0.56
+MRR  BM25   = 0.112
+MRR  dense  = 0.833
+MRR  hybrid = 0.835
+\end{lstlisting}
+Reading the output: the initial loss of 6.6 is above $\log 64\approx4.16$ (random guessing) because $\tau=0.05$ multiplies the random cosine similarities by 20, so the softmax starts out confidently wrong. 56\% of queries share no word with their correct document, and BM25 is helpless on them, so its MRR is only 0.11; the trained dense retriever reaches 0.83. This toy deliberately exaggerates vocabulary mismatch; on real data, exact keyword matching (names, model numbers, rare terms) is often where BM25 shines, which is why hybrid retrieval is common in practice. Here the hybrid gives only a tiny gain, because on this toy data the dense model has essentially learned whatever literal matching could tell it.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Robertson \& Zaragoza (2009). The Probabilistic Relevance Framework: BM25 and Beyond}]
+\textbf{Problem}: BM25 has been used for decades, but where does it come from? How should its parameters be understood? How should it be extended to documents with several fields (title, body, anchor text)?\\
+\textbf{Key idea}: starting from the probability ranking principle and ``relevance as a hidden binary variable'', it systematically derives the binary independence model, the Robertson--Sp\"arck Jones weight, eliteness and the 2-Poisson model, and finally approximates the complex theoretical formula with a simple saturation function and length normalization, arriving at BM25.\\
+\textbf{Details}: it discusses how to re-estimate $p_t$ with relevance feedback, and the multi-field version BM25F: first combine term frequencies across fields with weights, then saturate once (instead of summing per-field BM25 scores, which would saturate repeatedly).\\
+\textbf{Impact}: one of the best surveys for understanding classical information retrieval; BM25 remains a strong baseline that retrieval research must compare against, and the recall stage of many RAG systems.\\
+\textbf{Limitations}: bag-of-words, so no synonyms and no word order; parameters must be tuned per corpus; the independence assumptions in the derivation do not really hold.\\
+\textbf{What to focus on}: the derivation from odds to the RSJ weight; why the saturation function has its shape; why BM25F combines before saturating. Link: \href{https://doi.org/10.1561/1500000019}{Foundations and Trends in IR, doi:10.1561/1500000019}.
+\end{paperbox}
+
+\begin{paperbox}[title={Karpukhin et al. (2020). Dense Passage Retrieval for Open-Domain Question Answering}]
+\textbf{Problem}: open-domain QA long relied on BM25 for recall. Using only question--passage pairs and no extra pretraining, can dense retrieval beat it?\\
+\textbf{Key idea}: two separate BERT encoders encode questions and passages, take the \texttt{[CLS]} vectors, and score by dot product; the training objective is the InfoNCE of this section, with negatives made of in-batch negatives plus one hard negative found by BM25. Passage vectors are computed offline and indexed with FAISS.\\
+\textbf{Details}: Wikipedia is split into passages of about 100 words, around 21 million in total; the authors compare several ways of building negatives and find ``in-batch negatives + one BM25 hard negative'' simple and effective; larger batches give more negatives and better results.\\
+\textbf{Result}: the paper reports top-20 and top-100 retrieval accuracy clearly above BM25 on Natural Questions and other QA datasets, which in turn improves end-to-end QA accuracy. One exception is SQuAD: its questions were written while looking at the passage, so they overlap heavily with it lexically, and BM25 remains strong there.\\
+\textbf{Limitations}: a single vector compresses a whole passage, so exact matching (entity names, numbers) is weaker than BM25; transfer to other domains degrades, as the later BEIR benchmark showed systematically.\\
+\textbf{What to focus on}: the table of negative-sampling experiments; the choice of dot product versus cosine; why a single BM25 hard negative is enough. Link: \href{https://arxiv.org/abs/2004.04906}{arXiv:2004.04906}.
+\end{paperbox}
+
+\begin{paperbox}[title={Lewis et al. (2020). Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks}]
+\textbf{Problem}: knowledge stored in parameters is hard to update and hard to trace. Can a ``differentiable retriever + generator'' be trained end to end?\\
+\textbf{Key idea}: treat the retrieved passage $z$ as a latent variable, $p(y\mid x)\approx\sum_{z\in\text{top-}k}p_\eta(z\mid x)\,p_\theta(y\mid x,z)$. The retriever is DPR and the generator is BART. Two variants: RAG-Sequence uses the same passage for the whole answer and then sums over passages; RAG-Token may switch passages for every generated token.\\
+\textbf{Details}: only the query encoder is fine-tuned; the document encoder and the index are kept fixed to avoid rebuilding the index repeatedly; the retrieval distribution is $p_\eta(z\mid x)\propto\exp(\bm q^\top\bm d_z)$, and gradients flow to the query encoder through this softmax, with no labels saying which passage is correct.\\
+\textbf{Result}: the paper reports state-of-the-art or near state-of-the-art results at the time on several open-domain QA datasets, with generations that are more specific and more factual than a purely parametric model; swapping the retrieval index updates the model's knowledge.\\
+\textbf{Limitations}: it retrieves only once at the start; the top-$k$ sum ignores passages that were not retrieved; retrieval errors pass straight to the generator. Later work such as FLARE and Self-RAG studies when and what to retrieve.\\
+\textbf{What to focus on}: the formulas of the two marginalizations; why the document encoder is frozen; the ``index hot-swap'' experiment. Link: \href{https://arxiv.org/abs/2005.11401}{arXiv:2005.11401}.
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+A corpus has $N=1000$ documents and the word ``cat'' appears in 10 of them. One document is 50 words long (average length 100) and contains ``cat'' 3 times. With $k_1=1.2$, $b=0.75$ and the IDF of \eqref{eq:adv-20-idf}, compute the BM25 score for the query ``cat''. What is the ceiling of the score if the word appeared infinitely many times?
+\end{exercise}
+\begin{solution}
+$\text{IDF}=\ln\frac{1000-10+0.5}{10+0.5}=\ln 94.33\approx4.547$. $K=1.2\times(0.25+0.75\times0.5)=0.75$. The term-frequency part is $\frac{3\times2.2}{3+0.75}=1.76$. Score $\approx4.547\times1.76\approx8.00$. The ceiling is $\text{IDF}\times(k_1+1)\approx4.547\times2.2\approx10.0$. For comparison, at $\text{tf}=1,10,100$ the term-frequency part is about 1.26, 2.05 and 2.18: it saturates quickly.
+\end{solution}
+
+\begin{exercise}
+Show that taking $p_t=0.5$ and $u_t=(\text{df}_t+0.5)/(N+1)$ in \eqref{eq:adv-20-rsj} gives exactly \eqref{eq:adv-20-idf}. Explain what a negative weight means when $\text{df}_t>N/2$.
+\end{exercise}
+\begin{solution}
+With $p_t=0.5$, $\frac{p_t}{1-p_t}=1$, so $w_t=\log\frac{1-u_t}{u_t}$. $1-u_t=\frac{N+1-\text{df}_t-0.5}{N+1}=\frac{N-\text{df}_t+0.5}{N+1}$, and the ratio is $\frac{N-\text{df}_t+0.5}{\text{df}_t+0.5}$. When $\text{df}_t>N/2$, the term occurs more often in non-relevant documents than in relevant ones (assumed 50\%), so its presence becomes evidence of non-relevance. In practice such terms are mostly function words, and the weight is usually clipped to be non-negative.
+\end{solution}
+
+\begin{exercise}
+For one query the scores (already divided by the temperature) are $s=(2,1,0,0)$, and candidate 0 is the positive. Compute the InfoNCE loss and the gradient with respect to each $s_j$. How does the gradient change if the score of the first negative rises from 1 to 2?
+\end{exercise}
+\begin{solution}
+$\sum e^{s_j}=e^2+e+2\approx12.107$, $p\approx(0.610,0.225,0.083,0.083)$, $\mathcal L=-\ln0.610\approx0.494$. By \eqref{eq:adv-20-grad} the gradient is $(p_0-1,p_1,p_2,p_3)\approx(-0.390,0.225,0.083,0.083)$. With scores $(2,2,0,0)$, $\sum=2e^2+2\approx16.78$ and $p\approx(0.440,0.440,0.060,0.060)$: the gradient on this hard negative grows from 0.225 to 0.440, and the pull on the positive grows from 0.390 to 0.560. Hard negatives dominate learning.
+\end{solution}
+
+\begin{exercise}
+(Coding) In-batch negatives suffer from false negatives: what happens if two queries in a batch share the same positive document? Modify the loss in the code so that other columns holding the same document as this query's positive are not treated as negatives.
+\end{exercise}
+\begin{solution}
+In row $i$, the same document is both the positive in column $i$ and a negative in another column $j$; the gradients partly cancel, the model is asked to separate two identical vectors, and the loss can never reach 0. The fix is to mask those logits to $-\infty$:
+\begin{lstlisting}
+doc_ids = torch.tensor(batch_doc_ids)            # id of each positive doc
+same = doc_ids[:, None] == doc_ids[None, :]      # (B, B) duplicates
+mask = same & ~torch.eye(B, dtype=torch.bool)    # keep the diagonal
+logits = logits.masked_fill(mask, float("-inf"))
+loss = F.cross_entropy(logits, torch.arange(B))
+\end{lstlisting}
+\end{solution}
+
+\begin{exercise}
+For three queries, the first relevant result is at rank 1, at rank 3, and ``not in the top 10'' (reciprocal rank 0). Compute the MRR. For another query, the top three results have relevance $(2,0,1)$, and the whole collection contains just one document of relevance 2 and one of relevance 1; compute nDCG@3 (gain rel, discount $\log_2(i+1)$).
+\end{exercise}
+\begin{solution}
+$\text{MRR}=(1+\frac13+0)/3\approx0.444$. $\text{DCG}=\frac{2}{1}+0+\frac{1}{\log_2 4}=2.5$; ideal ranking $(2,1,0)$: $\text{iDCG}=2+\frac{1}{\log_2 3}\approx2.631$; $\text{nDCG@3}\approx0.950$.
+\end{solution}
+
+\begin{exercise}
+(Open question + estimate) How much memory do $10^9$ vectors of dimension 768 need in float32? And if product quantization compresses each vector to 64 bytes? Using this section, discuss why RAG usually fine-tunes only the query encoder.
+\end{exercise}
+\begin{solution}
+$10^9\times768\times4$ bytes $\approx3.07\times10^{12}$ bytes, about 3 TB; at 64 bytes per vector it is about 64 GB, which fits in one large-memory server. The document vectors in the index were computed by the document encoder: once the document encoder changes, a billion vectors must be recomputed and the HNSW graph or quantization codebooks rebuilt, which is extremely expensive. If only the query encoder changes, the index stays valid, and the training signal still reaches the query encoder through the softmax of the retrieval distribution. The cost is that the alignment between query and document representations can only be adjusted from one side.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Manning, Raghavan \& Sch\"utze, \emph{Introduction to Information Retrieval} (2008), Chapters 6 and 11 on the vector space model and probabilistic models: \href{https://nlp.stanford.edu/IR-book/}{online edition}.
+  \item van den Oord, Li \& Vinyals (2018), \emph{Representation Learning with Contrastive Predictive Coding}, the source of InfoNCE and its mutual-information bound: \href{https://arxiv.org/abs/1807.03748}{arXiv:1807.03748}.
+  \item Malkov \& Yashunin (2018), the original HNSW paper: \href{https://arxiv.org/abs/1603.09320}{arXiv:1603.09320}.
+\end{itemize}

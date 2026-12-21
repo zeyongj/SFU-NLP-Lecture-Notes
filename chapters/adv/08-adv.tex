@@ -1,0 +1,305 @@
+\advsection{BPTT、梯度范数的界与 LSTM 的梯度通路}
+\label{sec:adv-08}
+
+本节假设你熟悉矩阵求导、链式法则、矩阵范数与特征值，以及第 5 章的反向传播；入门部分已经给出了 RNN、LSTM、GRU 的公式和“0.9 连乘 50 次”的直觉。下面把这些直觉变成可以证明的不等式，并写一个从零实现的字符级 LSTM 语言模型。
+
+\paragraph{记号} 输入 $\bm x_t\in\R^m$，隐藏状态 $\bm h_t\in\R^d$，词表大小 $V$，序列长度 $T$。向量一律为列向量，$\odot$ 为逐元素乘，$\operatorname{diag}(\bm v)$ 为以 $\bm v$ 为对角线的矩阵，$\|\cdot\|$ 对矩阵指谱范数（最大奇异值 $\sigma_{\max}$）。
+
+\subsection{完整推导}
+
+\subsubsection{随时间反向传播（BPTT）}
+
+普通 RNN 语言模型的前向计算为
+\begin{equation}
+\bm a_t=W_h\bm h_{t-1}+W_x\bm x_t+\bm b,\quad \bm h_t=\tanh(\bm a_t),\quad \bm z_t=W_o\bm h_t,\quad \hat{\bm y}_t=\softmax(\bm z_t),
+\label{eq:adv-08-rnn}
+\end{equation}
+总损失 $J=\sum_{t=1}^{T}J_t$，$J_t=-\log\hat y_{t,y_t}$，$y_t$ 是第 $t$ 步的正确下一个字符。
+
+\paragraph{第 1 步：输出层} softmax 加交叉熵对 logits 的梯度是经典结论（第 5 章）：$\partial J_t/\partial\bm z_t=\hat{\bm y}_t-\bm e_{y_t}$，其中 $\bm e_{y_t}$ 是独热向量。
+
+\paragraph{第 2 步：隐藏状态的总梯度} $\bm h_t$ 通过两条路径影响 $J$：直接影响 $J_t$，以及通过 $\bm a_{t+1}$ 影响所有未来的损失。定义 $\bm\delta_t=\partial J/\partial\bm a_t$，则
+\begin{equation}
+\frac{\partial J}{\partial\bm h_t}=W_o^\top(\hat{\bm y}_t-\bm e_{y_t})+W_h^\top\bm\delta_{t+1},\qquad
+\bm\delta_t=(1-\bm h_t\odot\bm h_t)\odot\frac{\partial J}{\partial\bm h_t},
+\label{eq:adv-08-delta}
+\end{equation}
+约定 $\bm\delta_{T+1}=\bm 0$。第二式用了 $\tanh'(a)=1-\tanh^2(a)$。这个递推\textbf{从 $t=T$ 往回}算，所以叫“随时间反向”。
+
+\paragraph{第 3 步：共享参数的梯度是求和} 把 $W_h$ 想象成每个时间步各有一个副本 $W_h^{(t)}$，且所有副本被约束相等。由多元链式法则，$\partial J/\partial W_h=\sum_t\partial J/\partial W_h^{(t)}$。每个副本只出现在 $\bm a_t$ 里，因此
+\begin{equation}
+\frac{\partial J}{\partial W_h}=\sum_{t=1}^{T}\bm\delta_t\bm h_{t-1}^\top,\quad
+\frac{\partial J}{\partial W_x}=\sum_{t=1}^{T}\bm\delta_t\bm x_t^\top,\quad
+\frac{\partial J}{\partial\bm b}=\sum_{t=1}^{T}\bm\delta_t,\quad
+\frac{\partial J}{\partial W_o}=\sum_{t=1}^{T}(\hat{\bm y}_t-\bm e_{y_t})\bm h_t^\top.
+\label{eq:adv-08-grads}
+\end{equation}
+\textbf{截断 BPTT}（truncated BPTT）把序列切成长度为 $\tau$ 的片段：前向时把上一片段的最终状态作为初值传下来，反向时在片段边界把 $\bm\delta$ 截断为 0。这样内存只和 $\tau$ 有关，代价是看不到超过 $\tau$ 步的梯度信号。（习题 5 用 autograd 验证了式 \eqref{eq:adv-08-delta}--\eqref{eq:adv-08-grads}。）
+
+\subsubsection{梯度范数的界：消失与爆炸}
+
+展开式 \eqref{eq:adv-08-delta} 的递推，第 $t$ 步损失对第 $k$ 步隐藏状态的梯度里有一个雅可比矩阵的连乘：
+\begin{equation}
+\frac{\partial\bm h_t}{\partial\bm h_k}=\prod_{j=k+1}^{t}\frac{\partial\bm h_j}{\partial\bm h_{j-1}},\qquad
+\frac{\partial\bm h_j}{\partial\bm h_{j-1}}=\operatorname{diag}\big(1-\bm h_j\odot\bm h_j\big)\,W_h .
+\label{eq:adv-08-jac}
+\end{equation}
+（这里的乘积按 $j$ 从大到小从左往右排。）用谱范数的次乘性 $\|XY\|\le\|X\|\|Y\|$，并记 $\gamma=\sup_a|\tanh'(a)|=1$（若激活函数是 sigmoid，则 $\gamma=1/4$）：
+\begin{equation}
+\Big\|\frac{\partial\bm h_t}{\partial\bm h_k}\Big\|\le\prod_{j=k+1}^{t}\big\|\operatorname{diag}(1-\bm h_j^2)\big\|\,\|W_h\|\le\big(\gamma\,\sigma_{\max}(W_h)\big)^{t-k}.
+\label{eq:adv-08-bound}
+\end{equation}
+\begin{keyidea}[title={结论（Pascanu、Mikolov \& Bengio, 2013）}]
+若 $\sigma_{\max}(W_h)<1/\gamma$，则 $\|\partial\bm h_t/\partial\bm h_k\|$ 随距离 $t-k$ \textbf{指数衰减}：这是梯度消失的\textbf{充分}条件。反过来，$\sigma_{\max}(W_h)>1/\gamma$ 是梯度爆炸的\textbf{必要}条件（否则上界已经保证它不会爆炸）。
+\end{keyidea}
+
+\paragraph{线性情形的直观} 去掉非线性，$\bm h_t=W_h\bm h_{t-1}$。若 $W_h=Q\Lambda Q^{-1}$ 可对角化，则 $\partial\bm h_t/\partial\bm h_k=W_h^{t-k}=Q\Lambda^{t-k}Q^{-1}$。沿第 $i$ 个特征向量方向的分量按 $\lambda_i^{t-k}$ 缩放：$|\lambda_i|<1$ 的方向消失，$|\lambda_i|>1$ 的方向爆炸。对称矩阵时谱半径等于谱范数；一般矩阵谱半径 $\le$ 谱范数，所以按特征值的判断比式 \eqref{eq:adv-08-bound} 更紧，但也更难用。
+
+\paragraph{为什么消失会让模型“短视”} 总梯度 $\partial J_t/\partial W_h$ 是 $\sum_{k\le t}$ 的若干项，距离为 $t-k$ 的那一项被 $(\gamma\sigma_{\max})^{t-k}$ 压缩。于是远距离依赖的贡献在总和里几乎看不见，参数更新只由近距离依赖主导。
+
+\subsubsection{梯度裁剪}
+
+爆炸的梯度会把参数一步推出很远。Pascanu 等人从几何角度解释：损失曲面上存在陡峭的“悬崖”，梯度方向大体正确，但步长太大。按\textbf{全局范数}裁剪只缩短步长、不改变方向：
+\begin{equation}
+\bm g\leftarrow\bm g\cdot\min\Big(1,\ \frac{\theta}{\|\bm g\|_2}\Big),
+\label{eq:adv-08-clip}
+\end{equation}
+其中 $\bm g$ 是把所有参数的梯度拼成的一个长向量，$\theta$ 是阈值。裁剪对梯度消失无能为力：被压到接近 0 的信号，按比例缩放后仍然接近 0。
+
+\subsubsection{LSTM 的细胞通路}
+
+LSTM 的细胞更新是 $\bm c_t=\bm f_t\odot\bm c_{t-1}+\bm i_t\odot\bm g_t$（入门部分把 $\bm g_t$ 写作 $\tilde{\bm c}_t$）。只看这条式子里 $\bm c_{t-1}$ 的\textbf{直接}出现（把门当作给定），
+\begin{equation}
+\frac{\partial\bm c_t}{\partial\bm c_{t-1}}\Big|_{\text{直接}}=\operatorname{diag}(\bm f_t),\qquad
+\frac{\partial\bm c_t}{\partial\bm c_k}\Big|_{\text{直接}}=\operatorname{diag}\Big(\prod_{j=k+1}^{t}\bm f_j\Big).
+\label{eq:adv-08-cell}
+\end{equation}
+与式 \eqref{eq:adv-08-jac} 比较有两点根本不同：(1) 没有反复乘同一个矩阵 $W_h$，只有逐元素的门值相乘，不同维度互不干扰；(2) 门值由网络\textbf{根据输入动态决定}，当 $\bm f_j\approx1$ 时这个乘积 $\approx1$，梯度几乎无损地穿过很多步。Hochreiter 和 Schmidhuber 最初的 LSTM 根本没有遗忘门，相当于 $\bm f\equiv1$，他们称之为“恒定误差传送带”（constant error carousel）；遗忘门是 Gers 等人在 2000 年加上的，代价是这条通路不再严格恒定，但模型学会了在需要时清空记忆。
+
+还有间接路径：门和 $\bm g_t$ 都依赖 $\bm h_{t-1}=\bm o_{t-1}\odot\tanh(\bm c_{t-1})$，所以完整的 $\partial\bm c_t/\partial\bm c_{t-1}$ 还包含经过 $W$ 的项。这些项可能消失，但只要直接通路存在，总梯度就不会被它们拖到 0。这也是常把遗忘门偏置初始化为 1 的原因（后面的代码就这样做）：训练一开始 $\sigma(1)\approx0.73$，通路就是“半开”的。
+
+\paragraph{完整的单步反向公式} 记从上游传来的 $\overline{\bm h}_t=\partial J/\partial\bm h_t$、$\overline{\bm c}_t=\partial J/\partial\bm c_t$（后者先包含来自 $t+1$ 步的 $\overline{\bm c}_{t+1}\odot\bm f_{t+1}$）。由 $\bm h_t=\bm o_t\odot\tanh(\bm c_t)$ 和细胞更新式：
+\begin{align}
+\overline{\bm o}_t&=\overline{\bm h}_t\odot\tanh(\bm c_t), &
+\overline{\bm c}_t&\mathrel{+}=\overline{\bm h}_t\odot\bm o_t\odot\big(1-\tanh^2(\bm c_t)\big),\notag\\
+\overline{\bm f}_t&=\overline{\bm c}_t\odot\bm c_{t-1}, &
+\overline{\bm i}_t&=\overline{\bm c}_t\odot\bm g_t,\qquad \overline{\bm g}_t=\overline{\bm c}_t\odot\bm i_t,\notag\\
+\overline{\bm c}_{t-1}&=\overline{\bm c}_t\odot\bm f_t\ (+\text{来自 }\bm h_{t-1}\text{ 的项}).
+\label{eq:adv-08-lstmbwd}
+\end{align}
+再乘上各激活函数的导数得到预激活的梯度，例如 $\overline{\bm a}^{f}_t=\overline{\bm f}_t\odot\bm f_t\odot(1-\bm f_t)$、$\overline{\bm a}^{g}_t=\overline{\bm g}_t\odot(1-\bm g_t^2)$。把四个拼成 $\overline{\bm a}_t\in\R^{4d}$，则 $\partial J/\partial W\mathrel{+}=\overline{\bm a}_t[\bm x_t;\bm h_{t-1}]^\top$，$\overline{\bm h}_{t-1}\mathrel{+}=W_{\cdot,h}^\top\overline{\bm a}_t$。
+
+\paragraph{GRU 的对应结论} GRU 的 $\bm h_t=(1-\bm z_t)\odot\bm h_{t-1}+\bm z_t\odot\tilde{\bm h}_t$，直接通路的雅可比是 $\operatorname{diag}(1-\bm z_t)$：更新门接近 0 时，状态和梯度都几乎原样通过。
+
+\subsection{复杂度分析}
+
+记隐藏维度 $d$，输入维度 $m$，词表 $V$，序列长度 $T$，截断长度 $\tau$。
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+模型（每层） & 每步时间 & 参数量 & 顺序步数 & 最远依赖的路径长度 \\
+\midrule
+简单 RNN & $O(d^2+dm)$ & $d^2+dm+d$ & $O(T)$ & $O(T)$ \\
+LSTM & $O(4(d^2+dm))$ & $4(d^2+dm+d)$ & $O(T)$ & $O(T)$ \\
+GRU & $O(3(d^2+dm))$ & $3(d^2+dm+d)$ & $O(T)$ & $O(T)$ \\
+自注意力（第 10 章） & 整层 $O(T^2d)$ & $O(d^2)$ & $O(1)$ & $O(1)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+整条序列的前向时间为 $O(T(d^2+dm)+TdV)$，最后一项是输出层，在字符级模型里很小，在词级模型里（$V$ 为几万）常常是主要开销。\textbf{BPTT 的内存}是主要瓶颈：反向时需要所有时间步的激活值，LSTM 每步要存 $\bm i,\bm f,\bm o,\bm g,\bm c,\bm h$ 共约 $6d$ 个数，所以是 $O(Td)$（乘以批大小和层数）；截断 BPTT 降到 $O(\tau d)$。也可以用“梯度检查点”只存部分时间步的状态，反向时重算，用时间换内存。RNN 的根本限制是 $O(T)$ 的顺序依赖：同一层的第 $t$ 步必须等第 $t-1$ 步算完，GPU 的并行能力只能用在批和隐藏维度上。
+
+\subsection{PyTorch 实现}
+
+下面从零实现一个 LSTM（没有使用 \texttt{nn.LSTM}），四个门用一次矩阵乘法算出；遗忘门偏置初始化为 1；训练时用 Adam 和全局范数裁剪（阈值 1）。语料是程序里内置的一小段重复英文。每个训练样本是随机截取的 32 个字符，梯度只在这 32 步内回传，这就是截断 BPTT。代码保存在 \texttt{adv-code/08/char\_lstm.py}。
+
+\begin{lstlisting}
+# A character-level LSTM language model written from scratch (no nn.LSTM),
+# trained with truncated BPTT and gradient clipping on a tiny built-in text.
+import math, torch, torch.nn as nn
+torch.manual_seed(0); torch.set_num_threads(1)
+text = ("the cat sat on the mat. the dog sat on the log. "
+        "the cat saw the dog and the dog saw the cat. ") * 8
+chars = sorted(set(text)); stoi = {c: i for i, c in enumerate(chars)}
+data = torch.tensor([stoi[c] for c in text])
+V, E, H, T, Bsz = len(chars), 16, 64, 32, 16   # vocab, emb, hidden, seq len, batch
+
+class LSTMLM(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.emb = nn.Embedding(V, E)
+        self.W = nn.Linear(E + H, 4 * H)        # all four gates in one matmul
+        self.out = nn.Linear(H, V)
+        with torch.no_grad():
+            self.W.bias[H:2 * H].fill_(1.0)     # forget-gate bias = 1
+    def forward(self, x, state=None):           # x: (B, T) integer ids
+        Bn = x.shape[0]
+        h, c = state if state is not None else (torch.zeros(Bn, H), torch.zeros(Bn, H))
+        logits = []
+        for t in range(x.shape[1]):
+            z = self.W(torch.cat([self.emb(x[:, t]), h], dim=1))
+            i, f, o, g = z.chunk(4, dim=1)
+            i, f, o, g = torch.sigmoid(i), torch.sigmoid(f), torch.sigmoid(o), torch.tanh(g)
+            c = f * c + i * g                   # additive cell update
+            h = o * torch.tanh(c)
+            logits.append(self.out(h))
+        return torch.stack(logits, 1), (h, c)
+
+model = LSTMLM()
+opt = torch.optim.Adam(model.parameters(), lr=1e-2)
+lossf = nn.CrossEntropyLoss()
+print("vocab %d  params %d  uniform loss %.3f" % (V, sum(p.numel() for p in model.parameters()), math.log(V)))
+for step in range(301):
+    ix = torch.randint(0, len(data) - T - 1, (Bsz,))
+    x = torch.stack([data[i:i + T] for i in ix]); y = torch.stack([data[i + 1:i + T + 1] for i in ix])
+    logits, _ = model(x)
+    loss = lossf(logits.reshape(-1, V), y.reshape(-1))
+    opt.zero_grad(); loss.backward()
+    gnorm = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)   # clip to norm 1
+    opt.step()
+    if step % 50 == 0:
+        print("step %3d  loss %.3f  grad-norm before clip %.2f" % (step, loss.item(), gnorm.item()))
+
+@torch.no_grad()
+def sample(prefix, n=60, temp=0.5):
+    x = torch.tensor([[stoi[c] for c in prefix]])
+    logits, st = model(x); out = prefix
+    for _ in range(n):
+        p = torch.softmax(logits[0, -1] / temp, dim=0)
+        nxt = torch.multinomial(p, 1).item(); out += chars[nxt]
+        logits, st = model(torch.tensor([[nxt]]), st)
+    return out
+print("sample:", repr(sample("the ")))
+\end{lstlisting}
+
+在 CPU 单线程上运行约 7 秒，实际输出为：
+
+\begin{lstlisting}
+vocab 15  params 21951  uniform loss 2.708
+step   0  loss 2.666  grad-norm before clip 0.32
+step  50  loss 0.227  grad-norm before clip 0.13
+step 100  loss 0.156  grad-norm before clip 0.18
+step 150  loss 0.105  grad-norm before clip 0.08
+step 200  loss 0.102  grad-norm before clip 0.07
+step 250  loss 0.085  grad-norm before clip 0.07
+step 300  loss 0.089  grad-norm before clip 0.05
+sample: 'the mat. the dog sat on the log. the cat saw the dog and the dog'
+\end{lstlisting}
+
+几点解读：(1) 初始损失 2.666 接近均匀分布的 $\log 15\approx2.708$，说明初始化合理；(2) 300 步后每字符损失降到约 0.09 奈特（nats），模型几乎背下了这段重复文本；(3) 这个任务很简单，裁剪前的梯度范数一直小于阈值 1，所以裁剪实际上没有生效，它在这里只是一道保险，在长序列、词级模型上才常常起作用；(4) 采样时用了温度 0.5（第 9 章进阶部分推导温度的作用），生成的句子都来自训练文本。注意这只是演示“能学会”，语料太小，谈不上泛化。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Hochreiter \& Schmidhuber (1997). Long Short-Term Memory}]
+\textbf{链接}：\href{https://doi.org/10.1162/neco.1997.9.8.1735}{Neural Computation 9(8)}
+
+\textbf{问题}：用梯度训练的循环网络学不会长时间间隔的依赖，误差信号在往回传时会指数衰减或爆炸（Hochreiter 1991 年的毕业论文已做过分析）。
+
+\textbf{核心思想}：让误差沿一个自连接权重固定为 1、激活为恒等函数的单元流动，即“恒定误差传送带”；再用乘法\textbf{门}（输入门、输出门）控制何时写入、何时读出，避免无关输入和输出的干扰。
+
+\textbf{怎么做}：记忆块包含细胞、输入门和输出门；原始版本没有遗忘门，并且使用一种截断的梯度，只让误差在细胞内部长距离流动。
+
+\textbf{结果}：论文在一系列人工设计的长时滞任务上与当时的循环网络算法比较，报告 LSTM 能解决时间间隔超过 1000 步的问题，而对比方法失败。
+
+\textbf{局限与后续}：没有遗忘门时细胞状态可能无界增长，Gers 等人（2000）加入了遗忘门；今天常用的“全梯度 BPTT + 遗忘门 + 无窥视孔连接”的版本是后来逐步形成的。Greff 等人（2017）“LSTM: A Search Space Odyssey”比较了多种变体，发现遗忘门和输出激活函数最关键。
+
+\textbf{阅读重点}：前半部分对误差流的分析（与本节式 \eqref{eq:adv-08-bound} 是同一件事），以及恒定误差传送带和门的构造。
+\end{paperbox}
+
+\begin{paperbox}[title={Pascanu, Mikolov \& Bengio (2013). On the Difficulty of Training Recurrent Neural Networks}]
+\textbf{链接}：\href{https://arxiv.org/abs/1211.5063}{arXiv:1211.5063}（ICML 2013）
+
+\textbf{问题}：系统解释 RNN 训练中的梯度消失与爆炸，并给出实用的解决办法。
+
+\textbf{核心思想}：从三个角度分析：\textbf{解析}（雅可比连乘与最大奇异值的关系，即本节式 \eqref{eq:adv-08-bound} 的充分与必要条件）、\textbf{动力系统}（参数穿过分岔点时状态会突变）、\textbf{几何}（损失曲面上的陡壁）。
+
+\textbf{怎么做}：针对爆炸，提出按梯度范数裁剪；针对消失，提出一个正则项，鼓励误差在往回传时保持范数，即让 $\|\frac{\partial\bm h_{t}}{\partial\bm h_{t-1}}{}^\top\bm v\|$ 接近 $\|\bm v\|$。
+
+\textbf{结果}：论文报告裁剪加正则项能在病态的合成任务（如 Hochreiter 设计的长时滞任务）上训练普通 RNN，并在字符级和多声部音乐建模上取得改进。梯度裁剪此后几乎成了训练所有循环网络乃至 Transformer 的默认设置。
+
+\textbf{局限}：充分 / 必要条件都基于上界，实际网络往往远离这些界；正则项远不如换用门控结构（LSTM / GRU）常用。
+
+\textbf{阅读重点}：解析部分的推导，以及关于“悬崖”与裁剪后更新方向的图示。
+\end{paperbox}
+
+\begin{paperbox}[title={Cho et al. (2014). Learning Phrase Representations using RNN Encoder--Decoder for Statistical Machine Translation}]
+\textbf{链接}：\href{https://arxiv.org/abs/1406.1078}{arXiv:1406.1078}（EMNLP 2014）
+
+\textbf{问题}：用神经网络学习短语的连续表示，并用来改进统计机器翻译系统。
+
+\textbf{核心思想}：两个贡献。其一是 \textbf{RNN 编码器--解码器}：一个 RNN 把源短语压成一个固定向量，另一个 RNN 由此生成目标短语（与 Sutskever 等人同时期的工作，见第 9 章）。其二是一种新的门控隐藏单元，即后来所说的 \textbf{GRU}：重置门和更新门，没有单独的细胞状态。
+
+\textbf{怎么做}：模型并不直接翻译整句，而是为短语表中的每个短语对打分，把这个分数作为额外特征加入基于短语的 SMT 系统的对数线性模型。
+
+\textbf{结果}：论文报告在英法翻译上加入这个分数能提高 BLEU，并且学到的短语表示在语义和句法上有可解释的聚类。
+
+\textbf{局限}：单一固定向量是瓶颈，长句表现差；这一点由同一组作者紧接着提出的注意力机制解决（第 9 章）。GRU 与 LSTM 孰优孰劣并无定论，Chung 等人（2014）的经验比较发现两者都明显优于普通 RNN，彼此相差不大。
+
+\textbf{阅读重点}：门控隐藏单元的定义与直觉（重置门让单元“丢掉”与未来无关的过去，更新门控制保留多少旧状态）。
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+考虑标量线性 RNN：$h_t=w\,h_{t-1}+x_t$，损失 $J=h_T$。求 $\partial J/\partial h_0$。当 $T=50$、$w=0.9$ 与 $w=1.1$ 时分别是多少？
+\end{exercise}
+\begin{solution}
+$h_T=w^Th_0+\sum_{t=1}^{T}w^{T-t}x_t$，所以 $\partial J/\partial h_0=w^T$。$0.9^{50}=e^{50\ln0.9}=e^{-5.268}\approx0.00515$；$1.1^{50}=e^{50\ln1.1}=e^{4.766}\approx117.4$。这正是入门部分 “0.9 连乘 50 次” 的来源。
+\end{solution}
+
+\begin{exercise}
+tanh RNN 中 $\sigma_{\max}(W_h)=0.8$。用式 \eqref{eq:adv-08-bound} 给出 $\|\partial\bm h_{t}/\partial\bm h_{t-20}\|$ 的上界。如果激活函数换成 sigmoid，同样的 $W_h$ 上界变为多少？为什么 sigmoid 版本的 RNN 更容易梯度消失？
+\end{exercise}
+\begin{solution}
+tanh：$\gamma=1$，上界 $0.8^{20}=e^{20\ln0.8}=e^{-4.463}\approx0.0115$。sigmoid：$\gamma=1/4$，上界 $(0.2)^{20}\approx1.05\times10^{-14}$。sigmoid 的导数最大只有 $1/4$，即使 $W_h$ 的放大倍数是 1，每一步也至少缩小到 1/4，所以消失得快得多；要不消失，需要 $\sigma_{\max}(W_h)>4$，而这又容易引起前向时的饱和。
+\end{solution}
+
+\begin{exercise}
+只考虑 LSTM 的直接细胞通路（式 \eqref{eq:adv-08-cell}），若遗忘门恒为 $0.98$，梯度经过 100 步还剩多少？若恒为 $0.9$ 呢？与习题 2 比较，说明 LSTM 为什么“有帮助但不保证”。
+\end{exercise}
+\begin{solution}
+$0.98^{100}=e^{100\ln0.98}=e^{-2.020}\approx0.133$；$0.9^{100}=e^{-10.54}\approx2.7\times10^{-5}$。只要网络学会在需要长时记忆的维度上让 $f\approx1$，梯度就能传很远；但如果遗忘门值偏小，同样会指数衰减。所以 LSTM 是把“能否记住”交给了可学习的门，而不是从结构上保证不消失。
+\end{solution}
+
+\begin{exercise}
+核对代码输出中的参数量 21951。PyTorch 自带的 \texttt{nn.LSTM(16, 64)} 的参数量是多少？为什么不同？
+\end{exercise}
+\begin{solution}
+嵌入：$15\times16=240$；门：$(16+64)\times256+256=20480+256=20736$；输出层：$64\times15+15=975$。合计 $240+20736+975=21951$。
+\texttt{nn.LSTM} 有两组偏置 \texttt{bias\_ih} 与 \texttt{bias\_hh}，所以门部分为 $4\times64\times16+4\times64\times64+2\times256=4096+16384+512=20992$，比我们多 256 个（数学上两组偏置相加等价于一组）。
+\end{solution}
+
+\begin{exercise}
+（编程）为一个小 tanh RNN 手写式 \eqref{eq:adv-08-delta}--\eqref{eq:adv-08-grads} 的 BPTT，并与 autograd 对比。
+\end{exercise}
+\begin{solution}
+关键几行（\texttt{hs[t]} 存前向的 $\bm h_t$，\texttt{hs[0]} 为零向量；我们实际运行过，三个梯度都与 autograd 一致，\texttt{allclose} 均为 \texttt{True}）：
+\begin{lstlisting}
+dh_next = torch.zeros(H)                      # W_h^T delta_{t+1}
+for t in range(T, 0, -1):
+    dy = torch.softmax(Wo @ hs[t], 0); dy[ys[t-1]] -= 1   # yhat - y
+    dWo += torch.outer(dy, hs[t])
+    dh = Wo.T @ dy + dh_next
+    delta = (1 - hs[t] ** 2) * dh              # dJ/da_t
+    dWh += torch.outer(delta, hs[t-1]); dWx += torch.outer(delta, xs[t-1])
+    dh_next = Wh.T @ delta
+\end{lstlisting}
+对比时用双精度（\texttt{torch.float64}），否则 \texttt{allclose} 可能因舍入误差失败。
+\end{solution}
+
+\begin{exercise}
+（开放题）为什么梯度裁剪通常按\textbf{所有参数拼起来的全局范数}做，而不是逐元素截断到 $[-\theta,\theta]$？裁剪阈值太小会有什么后果？
+\end{exercise}
+\begin{solution}
+全局范数裁剪只改变步长，保持梯度方向，因此仍是一个下降方向（在梯度足够准确时）；逐元素截断会改变方向，大分量被削平而小分量不变，可能偏离真正的下降方向，也让不同参数之间的相对比例失真。阈值太小时，几乎每一步都被裁剪，等效于把更新变成“固定步长”的归一化梯度下降，训练变慢，并与学习率调度产生难以预料的相互作用。实践中常先观察未裁剪时梯度范数的分布，把阈值设在典型值附近略偏大处（代码中打印的 \texttt{grad-norm before clip} 就是为此）。
+\end{solution}
+
+\subsection{延伸阅读}
+
+\begin{itemize}
+  \item Goodfellow, Bengio \& Courville，\emph{Deep Learning} 第 10 章（序列建模）：\href{https://www.deeplearningbook.org/}{deeplearningbook.org}
+  \item Christopher Olah，“Understanding LSTM Networks”（2015 年博客），LSTM 门控的经典图解。
+  \item Chung, Gulcehre, Cho \& Bengio (2014)，“Empirical Evaluation of Gated Recurrent Neural Networks on Sequence Modeling”，\href{https://arxiv.org/abs/1412.3555}{arXiv:1412.3555}。
+  \item 斯坦福 CS224N 的 RNN / LSTM 讲座与讲义：\href{https://web.stanford.edu/class/cs224n/}{web.stanford.edu/class/cs224n}
+\end{itemize}

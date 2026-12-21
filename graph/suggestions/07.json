@@ -1,0 +1,8 @@
+{"nodes": [["fwdbwd", "前向-后向算法", "Forward-backward", "seq"],
+           ["em", "EM / Baum-Welch", "EM / Baum-Welch", "seq"]],
+ "edges": [["hmm", "fwdbwd", "算法", "algorithm"],
+           ["viterbi", "fwdbwd", "同为 DP", "also DP"],
+           ["fwdbwd", "em", "用于", "used for"],
+           ["mle", "em", "推广", "generalizes to"],
+           ["em", "hmm", "训练", "trains"],
+           ["fwdbwd", "crf", "用于", "used for"]]}

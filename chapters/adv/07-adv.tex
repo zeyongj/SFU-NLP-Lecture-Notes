@@ -1,0 +1,377 @@
+\advsection{前向--后向、维特比的最优性与 Baum--Welch}
+\label{sec:adv-07}
+
+本节假设你熟悉线性代数、多元微积分和概率论（条件概率、期望、拉格朗日乘子法），并已读过本章前面的入门部分：那里给出了 HMM 的三组参数、维特比递推和“the cat”的手算例子。下面我们把那些结论一一严格推出来，再给出可运行的代码、必读论文和习题。
+
+\paragraph{记号} 隐藏状态集合为 $\{1,\dots,K\}$，观测序列 $O=o_1\dots o_n$，状态序列 $S=s_1\dots s_n$。初始概率 $\pi_i=P(s_1=i)$，转移矩阵 $A_{ij}=P(s_t=j\mid s_{t-1}=i)$（每行和为 1），发射矩阵 $B_j(o)=P(o_t=o\mid s_t=j)$。所有参数合称 $\theta$。
+
+\subsection{完整推导}
+
+\subsubsection{联合概率的分解}
+
+由链式法则（chain rule），任意联合分布都可以写成
+\[
+P(S,O)=\prod_{t=1}^{n}P(s_t\mid s_{<t},o_{<t})\,P(o_t\mid s_{\le t},o_{<t}).
+\]
+HMM 的两条假设把每个条件概率都化简了：马尔可夫假设给出 $P(s_t\mid s_{<t},o_{<t})=P(s_t\mid s_{t-1})$，输出独立假设给出 $P(o_t\mid s_{\le t},o_{<t})=P(o_t\mid s_t)$。于是
+\begin{equation}
+P(S,O)=\pi_{s_1}B_{s_1}(o_1)\prod_{t=2}^{n}A_{s_{t-1}s_t}B_{s_t}(o_t).
+\label{eq:adv-07-joint}
+\end{equation}
+这正是入门部分的公式。关键结构是：式 \eqref{eq:adv-07-joint} 是\textbf{一串只涉及相邻两个状态的因子的乘积}。下面所有动态规划都只用到这一点。
+
+\subsubsection{前向算法}
+
+定义\term{前向变量}{forward variable}
+\[
+\alpha_t(j)=P(o_1,\dots,o_t,\ s_t=j).
+\]
+对 $s_{t-1}$ 做边缘化（全概率公式），再用两条假设：
+\begin{align}
+\alpha_t(j)&=\sum_{i=1}^{K}P(o_{1:t-1},s_{t-1}=i)\,P(s_t=j\mid s_{t-1}=i,o_{1:t-1})\,P(o_t\mid s_t=j,s_{t-1}=i,o_{1:t-1})\notag\\
+&=\Big[\sum_{i=1}^{K}\alpha_{t-1}(i)A_{ij}\Big]B_j(o_t),\qquad \alpha_1(j)=\pi_jB_j(o_1).
+\label{eq:adv-07-fwd}
+\end{align}
+最后对 $s_n$ 求和就得到观测序列的总概率 $P(O)=\sum_j\alpha_n(j)$。它和入门部分说的一样：把维特比里的 $\max$ 换成 $\sum$。
+
+\subsubsection{后向算法与后验}
+
+定义\term{后向变量}{backward variable} $\beta_t(i)=P(o_{t+1},\dots,o_n\mid s_t=i)$，约定 $\beta_n(i)=1$。对 $s_{t+1}$ 边缘化：
+\begin{equation}
+\beta_t(i)=\sum_{j=1}^{K}A_{ij}\,B_j(o_{t+1})\,\beta_{t+1}(j).
+\label{eq:adv-07-bwd}
+\end{equation}
+这里用到：给定 $s_{t+1}=j$ 后，$o_{t+1}$ 只依赖 $j$，而 $o_{t+2:n}$ 只通过 $s_{t+1}$ 依赖过去。
+
+因为给定 $s_t$ 时“过去的观测”和“未来的观测”条件独立，
+\[
+P(O,s_t=i)=P(o_{1:t},s_t=i)\,P(o_{t+1:n}\mid s_t=i)=\alpha_t(i)\beta_t(i).
+\]
+由此得到两个重要的后验量：
+\begin{align}
+\gamma_t(i)&=P(s_t=i\mid O)=\frac{\alpha_t(i)\beta_t(i)}{P(O)},\label{eq:adv-07-gamma}\\
+\xi_t(i,j)&=P(s_t=i,s_{t+1}=j\mid O)=\frac{\alpha_t(i)\,A_{ij}\,B_j(o_{t+1})\,\beta_{t+1}(j)}{P(O)}.\label{eq:adv-07-xi}
+\end{align}
+一个很有用的自检：对\textbf{每一个} $t$ 都有 $\sum_i\alpha_t(i)\beta_t(i)=P(O)$（下面的代码就检查了这一点）。
+
+\subsubsection{维特比算法为什么是最优的}
+
+定义
+\[
+\delta_t(j)=\max_{s_1,\dots,s_{t-1}}P(s_1,\dots,s_{t-1},s_t=j,\ o_1,\dots,o_t),
+\]
+即“前 $t$ 个词、且第 $t$ 个标签为 $j$”的最佳部分路径的概率。
+
+\begin{keyidea}[title={定理（最优子结构）}]
+对 $t\ge2$，
+\begin{equation}
+\delta_t(j)=\Big[\max_{k}\ \delta_{t-1}(k)A_{kj}\Big]B_j(o_t),\qquad \delta_1(j)=\pi_jB_j(o_1),
+\label{eq:adv-07-viterbi}
+\end{equation}
+并且 $\max_S P(S,O)=\max_j\delta_n(j)$，沿回溯指针得到的序列达到这个最大值。
+\end{keyidea}
+
+\textbf{证明。}由式 \eqref{eq:adv-07-joint}，长度为 $t$ 的部分路径概率可以拆成
+\[
+P(s_{1:t},o_{1:t})=\underbrace{P(s_{1:t-1},o_{1:t-1})}_{\text{只依赖 }s_{1:t-1}}\cdot\underbrace{A_{s_{t-1}s_t}B_{s_t}(o_t)}_{\text{只依赖 }s_{t-1},s_t}.
+\]
+把对 $s_{1:t-1}$ 的最大化拆成“先固定 $s_{t-1}=k$，对 $s_{1:t-2}$ 取最大，再对 $k$ 取最大”。固定 $k$ 和 $s_t=j$ 后，第二个因子 $A_{kj}B_j(o_t)$ 是一个与 $s_{1:t-2}$ 无关的\textbf{非负常数}，而对非负常数 $c$ 有 $\max_x c\,f(x)=c\max_x f(x)$。所以内层最大值就是 $\delta_{t-1}(k)A_{kj}B_j(o_t)$，再对 $k$ 取最大即得式 \eqref{eq:adv-07-viterbi}。对 $t$ 归纳，$\delta_n(j)$ 正确；最后对 $j$ 取最大即为全局最优。回溯指针记录了每一步达到最大值的 $k$，把这些选择串起来就得到一条确实达到 $\max_j\delta_n(j)$ 的路径。$\square$
+
+证明中真正用到的只有两件事：(1) 目标分解成相邻状态因子的乘积；(2) “乘法对 $\max$ 分配”。把 $(\max,\times)$ 换成 $(+,\times)$ 就是前向算法，换成对数域的 $(\max,+)$ 就是代码里的写法。这种“换一种加法和乘法就得到另一个算法”的观点叫\term{半环}{semiring}视角，CKY（第 19 章）也可以这样统一看待。
+
+\paragraph{贪心为什么不行} 贪心在第 $t$ 步只保留一条路径，等于假设 $\max_k$ 总在上一步的贪心选择处取到。入门部分的 “I can can a can” 就会让这个假设失败：后文的信息会改变前文的最佳标签。
+
+\subsubsection{有标注时的最大似然：拉格朗日乘子}
+
+给定带标签的语料，对数似然中含转移参数的部分是 $\sum_{i,j}C(i,j)\log A_{ij}$，其中 $C(i,j)$ 为标签 $i$ 后接 $j$ 的次数，约束为每行 $\sum_jA_{ij}=1$。对第 $i$ 行写拉格朗日函数
+\[
+\mathcal L=\sum_jC(i,j)\log A_{ij}-\lambda_i\Big(\sum_jA_{ij}-1\Big),\qquad
+\frac{\partial\mathcal L}{\partial A_{ij}}=\frac{C(i,j)}{A_{ij}}-\lambda_i=0.
+\]
+得 $A_{ij}=C(i,j)/\lambda_i$；代入约束得 $\lambda_i=\sum_{j'}C(i,j')=C(i)$，于是
+\begin{equation}
+\hat A_{ij}=\frac{C(i,j)}{C(i)},\qquad \hat B_j(o)=\frac{C(j,o)}{C(j)},\qquad \hat\pi_i=\frac{C(s_1=i)}{\#\text{句子}}.
+\label{eq:adv-07-mle}
+\end{equation}
+（目标是凹函数、约束是线性的，所以这个驻点就是全局最大。）
+
+\subsubsection{Baum--Welch：EM 的 E 步与 M 步}
+
+没有标签时，$S$ 是隐变量，要最大化的是 $\log P(O\mid\theta)=\log\sum_SP(S,O\mid\theta)$，对数里有求和，没有闭式解。EM 算法在当前参数 $\theta^{\text{old}}$ 下构造
+\[
+Q(\theta,\theta^{\text{old}})=\sum_SP(S\mid O,\theta^{\text{old}})\log P(S,O\mid\theta).
+\]
+把式 \eqref{eq:adv-07-joint} 取对数代入，并交换求和次序，所有依赖 $S$ 的部分都变成了后验边缘概率：
+\begin{equation}
+Q=\sum_i\gamma_1(i)\log\pi_i+\sum_{t=1}^{n-1}\sum_{i,j}\xi_t(i,j)\log A_{ij}+\sum_{t=1}^{n}\sum_j\gamma_t(j)\log B_j(o_t).
+\label{eq:adv-07-Q}
+\end{equation}
+\textbf{E 步}：用前向--后向算出 $\gamma$ 和 $\xi$（式 \eqref{eq:adv-07-gamma}、\eqref{eq:adv-07-xi}）。\textbf{M 步}：式 \eqref{eq:adv-07-Q} 和有标注情形的形式完全一样，只是整数计数换成了“期望计数”，所以同样的拉格朗日推导给出
+\begin{equation}
+\pi_i\leftarrow\gamma_1(i),\qquad
+A_{ij}\leftarrow\frac{\sum_{t=1}^{n-1}\xi_t(i,j)}{\sum_{t=1}^{n-1}\gamma_t(i)},\qquad
+B_j(o)\leftarrow\frac{\sum_{t:\,o_t=o}\gamma_t(j)}{\sum_{t=1}^{n}\gamma_t(j)}.
+\label{eq:adv-07-bw}
+\end{equation}
+多条序列时，分子分母分别对所有序列求和。
+
+\paragraph{为什么似然不会下降} 由 $P(S,O\mid\theta)=P(O\mid\theta)P(S\mid O,\theta)$，两边取对数并对 $P(S\mid O,\theta^{\text{old}})$ 求期望：
+\[
+\log P(O\mid\theta)=Q(\theta,\theta^{\text{old}})+H(\theta,\theta^{\text{old}}),\qquad
+H(\theta,\theta^{\text{old}})=-\sum_SP(S\mid O,\theta^{\text{old}})\log P(S\mid O,\theta).
+\]
+由吉布斯不等式（KL 散度非负），$H(\theta,\theta^{\text{old}})\ge H(\theta^{\text{old}},\theta^{\text{old}})$。所以只要 M 步让 $Q(\theta^{\text{new}},\theta^{\text{old}})\ge Q(\theta^{\text{old}},\theta^{\text{old}})$，就有 $\log P(O\mid\theta^{\text{new}})\ge\log P(O\mid\theta^{\text{old}})$。注意这只保证收敛到\textbf{局部}最优（或鞍点），结果依赖初始化；对词性标注，纯无监督 EM 学到的“状态”往往和语言学的词性对不上。
+
+\subsubsection{对数域计算}
+
+概率连乘会\term{下溢}{underflow}。若每个词的发射概率约为 $0.01$，则 $0.01^n$ 在 $n=20$ 时为 $10^{-40}$，已经小于单精度浮点的最小正规数（约 $1.2\times10^{-38}$）；双精度的最小正规数约 $2.2\times10^{-308}$，也只能撑到 $n\approx154$。解决办法是全程使用对数：维特比变成 $(\max,+)$，不需要任何特殊处理；前向算法里的求和要用 \texttt{logsumexp} 技巧
+\begin{equation}
+\log\sum_ie^{a_i}=m+\log\sum_ie^{a_i-m},\qquad m=\max_ia_i,
+\label{eq:adv-07-lse}
+\end{equation}
+因为减去 $m$ 后最大的一项是 $e^0=1$，既不会上溢也不会让结果整体变成 0。另一种传统办法是 Rabiner 教程里的“缩放”：每一步把 $\alpha_t$ 归一化，并累计归一化常数的对数。
+
+\subsection{复杂度分析}
+
+记 $K$ 为状态数，$n$ 为序列长度，$V$ 为观测词表大小，$\beta$ 为束宽。
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+算法 & 时间 & 内存 \\
+\midrule
+暴力枚举所有标签序列 & $O(nK^n)$ & $O(n)$ \\
+贪心解码 & $O(nK)$ & $O(n)$ \\
+维特比 & $O(nK^2)$ & $O(nK)$（回溯指针） \\
+前向（只求 $P(O)$） & $O(nK^2)$ & $O(K)$ \\
+前向--后向（求全部 $\gamma,\xi$） & $O(nK^2)$ & $O(nK)$ \\
+Baum--Welch 每轮（总长 $N$ 的语料） & $O(NK^2)$ & $O(nK+K^2+KV)$ \\
+束搜索 & $O(n\beta K)$ & $O(n\beta)$ \\
+二阶（三元）HMM 的维特比 & $O(nK^3)$ & $O(nK^2)$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+$K^2$ 来自“每个当前状态都要看一遍每个前驱状态”。以宾州树库的 $K=45$、$n=20$ 为例，维特比约需 $45^2\times20=40500$ 次乘加，而暴力枚举要 $45^{20}\approx10^{33}$ 条路径。若转移矩阵稀疏（很多 $A_{ij}=0$），时间可以降到 $O(n\cdot\text{nnz}(A))$。
+
+\subsection{PyTorch 实现}
+
+下面的程序在一个 $K=3$、$V=4$ 的小 HMM 上，用对数域实现维特比、前向和后向算法，并用暴力枚举全部 $3^6=729$ 条标签序列来核对；最后从随机参数出发跑 6 轮 Baum--Welch。代码也保存在 \texttt{adv-code/07/hmm\_dp.py}。
+
+\begin{lstlisting}
+# Viterbi, forward and backward for a small HMM, checked by brute force,
+# plus a few Baum-Welch (EM) iterations. All in log space.
+import itertools, math, torch
+torch.manual_seed(0); torch.set_default_dtype(torch.float64)
+K, V = 3, 4                        # 3 hidden states, 4 observation symbols
+pi = torch.tensor([0.5, 0.3, 0.2])
+A = torch.tensor([[0.6, 0.3, 0.1],  # A[i, j] = P(s_t = j | s_{t-1} = i)
+                  [0.2, 0.5, 0.3],
+                  [0.3, 0.2, 0.5]])
+B = torch.tensor([[0.5, 0.3, 0.1, 0.1],  # B[j, o] = P(o | s = j)
+                  [0.1, 0.2, 0.4, 0.3],
+                  [0.2, 0.2, 0.2, 0.4]])
+obs = [0, 2, 3, 1, 2, 0]           # observation sequence, n = 6
+
+def viterbi(lpi, lA, lB, obs):
+    n = len(obs)
+    M = lpi + lB[:, obs[0]]                    # M[j] = best log score ending in j
+    back = []
+    for t in range(1, n):
+        cand = M[:, None] + lA                 # cand[k, j] = M[k] + log A[k, j]
+        M, arg = cand.max(dim=0)               # best predecessor k for each j
+        M = M + lB[:, obs[t]]
+        back.append(arg)
+    best = [int(M.argmax())]
+    for arg in reversed(back):                 # follow back-pointers
+        best.append(int(arg[best[-1]]))
+    return M.max().item(), best[::-1]
+
+def forward(lpi, lA, lB, obs):
+    la = [lpi + lB[:, obs[0]]]                 # alpha_1(j) in log space
+    for t in range(1, len(obs)):
+        la.append(torch.logsumexp(la[-1][:, None] + lA, dim=0) + lB[:, obs[t]])
+    return torch.stack(la)                     # shape (n, K)
+
+def backward(lA, lB, obs):
+    lb = [torch.zeros(K)]                      # beta_n(i) = 1
+    for t in range(len(obs) - 1, 0, -1):
+        lb.append(torch.logsumexp(lA + lB[:, obs[t]] + lb[-1], dim=1))
+    return torch.stack(lb[::-1])
+
+def brute(pi, A, B, obs):
+    total, best, arg = 0.0, -1.0, None
+    for S in itertools.product(range(K), repeat=len(obs)):
+        p = pi[S[0]] * B[S[0], obs[0]]
+        for t in range(1, len(obs)):
+            p = p * A[S[t-1], S[t]] * B[S[t], obs[t]]
+        total += p.item()
+        if p.item() > best: best, arg = p.item(), list(S)
+    return total, best, arg
+
+lpi, lA, lB = pi.log(), A.log(), B.log()
+vs, vpath = viterbi(lpi, lA, lB, obs)
+la = forward(lpi, lA, lB, obs); lb = backward(lA, lB, obs)
+total, best, bpath = brute(pi, A, B, obs)
+print("brute force: P(O) = %.6e  best = %.6e  path = %s" % (total, best, bpath))
+print("forward    : P(O) = %.6e" % math.exp(torch.logsumexp(la[-1], 0)))
+print("backward   : P(O) = %.6e" % math.exp(torch.logsumexp(lpi + lB[:, obs[0]] + lb[0], 0)))
+print("viterbi    : best = %.6e  path = %s" % (math.exp(vs), vpath))
+print("alpha*beta check, every t:", torch.allclose(torch.logsumexp(la + lb, 1), torch.logsumexp(la[-1], 0).expand(len(obs))))
+
+# Baum-Welch: start from random parameters, fit to a few sequences
+data = [obs, [1, 1, 0, 2, 3, 3], [0, 0, 1, 2, 2, 3, 0]]
+P = lambda x: x / x.sum(-1, keepdim=True)
+lpi, lA, lB = P(torch.rand(K)).log(), P(torch.rand(K, K)).log(), P(torch.rand(K, V)).log()
+for it in range(6):
+    Npi, NA, NB, LL = torch.zeros(K), torch.zeros(K, K), torch.zeros(K, V), 0.0
+    for o in data:
+        la, lb = forward(lpi, lA, lB, o), backward(lA, lB, o)
+        lZ = torch.logsumexp(la[-1], 0); LL += lZ.item()
+        gamma = (la + lb - lZ).exp()                          # (n, K)
+        for t in range(1, len(o)):                            # xi_t(i, j)
+            NA += (la[t-1][:, None] + lA + lB[:, o[t]] + lb[t] - lZ).exp()
+        Npi += gamma[0]
+        for t, sym in enumerate(o): NB[:, sym] += gamma[t]
+    print("EM iter %d  log-likelihood %.4f" % (it, LL))
+    lpi, lA, lB = P(Npi).log(), P(NA).log(), P(NB).log()      # M-step
+\end{lstlisting}
+
+注意 M 步里 \texttt{P(NA)} 按行归一化，分母 $\sum_jE[C(i,j)]$ 恰好等于式 \eqref{eq:adv-07-bw} 中的 $\sum_{t<n}\gamma_t(i)$。在 CPU 上运行（约 2 秒），实际输出为：
+
+\begin{lstlisting}
+brute force: P(O) = 2.293077e-04  best = 9.000000e-06  path = [0, 1, 1, 1, 1, 0]
+forward    : P(O) = 2.293077e-04
+backward   : P(O) = 2.293077e-04
+viterbi    : best = 9.000000e-06  path = [0, 1, 1, 1, 1, 0]
+alpha*beta check, every t: True
+EM iter 0  log-likelihood -27.6806
+EM iter 1  log-likelihood -25.8342
+EM iter 2  log-likelihood -25.5160
+EM iter 3  log-likelihood -25.0436
+EM iter 4  log-likelihood -24.4506
+EM iter 5  log-likelihood -23.8578
+\end{lstlisting}
+
+前向、后向和暴力枚举给出相同的 $P(O)$；维特比找到的路径和暴力搜索一致（可以手算核对：$0.5\cdot0.5\times0.3\cdot0.4\times0.5\cdot0.3\times0.5\cdot0.2\times0.5\cdot0.4\times0.2\cdot0.5=9\times10^{-6}$）。EM 的对数似然每一轮都上升，与上面的单调性证明一致。还要注意：最佳路径的概率只占 $P(O)$ 的约 $4\%$，说明后验分布很分散，只报告一条维特比路径会丢掉很多不确定性信息。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Rabiner (1989). A Tutorial on Hidden Markov Models and Selected Applications in Speech Recognition}]
+\textbf{链接}：\href{https://doi.org/10.1109/5.18626}{Proceedings of the IEEE, 77(2)}
+
+\textbf{问题}：HMM 在语音识别中已经被广泛使用，但相关知识分散在概率论和信号处理文献里，缺一份系统的入门材料。
+
+\textbf{核心思想}：围绕“HMM 的三个基本问题”组织全文：(1) 给定模型，求观测序列的概率（前向--后向）；(2) 给定观测，求最佳状态序列（维特比）；(3) 调整参数让观测概率最大（Baum--Welch）。
+
+\textbf{怎么做}：给出 $\alpha,\beta,\gamma,\xi$ 的定义与递推，讨论缩放以避免下溢、多条观测序列的训练、连续观测（混合高斯发射）以及左右（left-to-right）模型，并以孤立词识别为例。
+
+\textbf{影响}：几十年来被引用最多的 HMM 入门文献之一，本节的记号基本沿用它。
+
+\textbf{局限与后来的批评}：它是生成式模型的视角；后来的判别式序列模型（MEMM、CRF、结构化感知机）以及神经网络声学模型在很多任务上取代了纯 HMM。公式较多，阅读时最好自己把每个递推推导一遍。
+
+\textbf{阅读重点}：第 III 节的三个基本问题与第 V 节的实现问题（缩放、初始化、数据不足）。
+\end{paperbox}
+
+\begin{paperbox}[title={Lafferty, McCallum \& Pereira (2001). Conditional Random Fields: Probabilistic Models for Segmenting and Labeling Sequence Data}]
+\textbf{链接}：\href{https://dl.acm.org/doi/10.5555/645530.655813}{ICML 2001（ACM 数字图书馆）}
+
+\textbf{问题}：HMM 要对观测建模，很难使用相互重叠的丰富特征（前后缀、大小写、整个句子的信息）；MEMM 是逐步局部归一化的判别式模型，可以用这些特征，但存在\textbf{标签偏置}（label bias）问题：后继状态少的状态会“无视”观测，因为它的出边概率无论如何都要归一化到 1。
+
+\textbf{核心思想}：对整条标签序列做\textbf{全局归一化}：$P(S\mid O)=\frac1{Z(O)}\exp\big(\sum_t\bm w^\top\bm f(s_{t-1},s_t,O,t)\big)$。
+
+\textbf{怎么做}：配分函数 $Z(O)$ 和特征的期望用前向--后向算法计算（与本节完全同构），解码用维特比；训练是凸的条件对数似然最大化。
+
+\textbf{结果}：论文在合成数据和词性标注上报告了相对 MEMM 的改进，加入拼写特征后对未登录词的提升尤其明显。CRF 随后成为 NER、分词、浅层句法分析等任务的标准方法，后来又与 BiLSTM 结合（BiLSTM-CRF）。
+
+\textbf{局限}：训练比 HMM 慢（每次梯度都要跑前向--后向）；链式结构只能捕捉相邻标签依赖。
+
+\textbf{阅读重点}：标签偏置问题的例子，以及“全局归一化 vs 局部归一化”的区别，这个区别在今天讨论自回归语言模型时仍然会出现。
+\end{paperbox}
+
+\begin{paperbox}[title={Collins (2002). Discriminative Training Methods for Hidden Markov Models: Theory and Experiments with Perceptron Algorithms}]
+\textbf{链接}：\href{https://aclanthology.org/W02-1001/}{EMNLP 2002（ACL Anthology W02-1001）}
+
+\textbf{问题}：能否不做概率建模、不算配分函数，也能判别式地训练序列标注模型？
+
+\textbf{核心思想}：\term{结构化感知机}{structured perceptron}。对每个训练句子，用维特比在当前权重下找出得分最高的标签序列 $\hat S$；如果 $\hat S\ne S^*$，就更新 $\bm w\leftarrow\bm w+\bm\Phi(O,S^*)-\bm\Phi(O,\hat S)$。最终使用所有轮次权重的平均（averaged perceptron）。
+
+\textbf{理论}：论文把经典感知机的收敛证明推广到结构化情形：若数据以间隔 $\delta$ 可分、特征差的范数不超过 $R$，则错误次数不超过 $R^2/\delta^2$，与标签序列的个数（指数级）无关。
+
+\textbf{结果}：论文报告在词性标注和名词短语组块上，平均感知机优于同样特征的最大熵模型。
+
+\textbf{局限}：没有概率输出；对不可分数据只有较弱的保证；依赖精确解码（后来有“提前更新”等处理束搜索近似的方法）。
+
+\textbf{阅读重点}：算法只需要一个 $\argmax$ 求解器，这一“解码即训练”的思路后来被大量用于句法分析和机器翻译。
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+用入门部分 “the cat” 的参数，手算前向变量 $\alpha_1,\alpha_2$、$P(O)$，以及后验 $P(S=\text{DT NN}\mid O)$ 和 $\gamma_1(\text{NN})$。
+\end{exercise}
+\begin{solution}
+$\alpha_1(\text{DT})=0.8\times0.5=0.4$，$\alpha_1(\text{NN})=0.2\times0.01=0.002$。
+$\alpha_2(\text{NN})=(0.4\times0.9+0.002\times0.3)\times0.2=0.3606\times0.2=0.07212$；$\alpha_2(\text{DT})=0$（DT 不发射 cat）。所以 $P(O)=0.07212$。
+维特比路径的联合概率是 $0.072$，后验 $P(\text{DT NN}\mid O)=0.072/0.07212\approx0.9983$。
+另一条非零路径 NN NN 的概率是 $0.002\times0.3\times0.2=0.00012$，所以 $\gamma_1(\text{NN})=0.00012/0.07212\approx0.00166$。两者相加为 1，核对无误。
+\end{solution}
+
+\begin{exercise}
+证明对任意 $1\le t\le n$，$\sum_i\alpha_t(i)\beta_t(i)=P(O)$；并说明 $t=n$ 与 $t=1$ 两种特殊情形分别对应哪种计算 $P(O)$ 的方法。
+\end{exercise}
+\begin{solution}
+$\alpha_t(i)\beta_t(i)=P(o_{1:t},s_t=i)P(o_{t+1:n}\mid s_t=i)$。由 HMM 结构，给定 $s_t$ 时 $o_{t+1:n}$ 与 $o_{1:t}$ 条件独立，所以 $P(o_{t+1:n}\mid s_t=i)=P(o_{t+1:n}\mid s_t=i,o_{1:t})$，乘积等于 $P(O,s_t=i)$。对 $i$ 求和即得 $P(O)$。
+$t=n$ 时 $\beta_n=1$，就是前向算法 $\sum_i\alpha_n(i)$；$t=1$ 时 $\alpha_1(i)=\pi_iB_i(o_1)$，就是后向算法 $\sum_i\pi_iB_i(o_1)\beta_1(i)$（代码中第二种打印方式）。
+\end{solution}
+
+\begin{exercise}
+\textbf{逐位置后验解码}取 $\hat s_t=\argmax_i\gamma_t(i)$。举例说明它可能输出一条概率为 0 的标签序列，并说明它和维特比各自在优化什么。
+\end{exercise}
+\begin{solution}
+设长度为 2 的标签序列后验只有三条非零：$P(1,2)=0.4$，$P(3,4)=0.3$，$P(3,5)=0.3$，且 $A_{32}=0$（这可以由一个转移受限、发射确定的 HMM 实现）。则 $\gamma_1(3)=0.6>\gamma_1(1)=0.4$，选 3；$\gamma_2(2)=0.4>0.3$，选 2。输出 $(3,2)$，但 $A_{32}=0$，概率为 0。维特比输出 $(1,2)$。
+维特比最大化“整条序列全对”的概率（0/1 损失下的最优）；逐位置后验解码最大化“期望答对的标签个数”（汉明损失下的最优）。若评测是逐词准确率，后验解码有时略好；若输出必须合法（如 BIO 中 I-PER 不能跟在 O 之后），维特比更安全。
+\end{solution}
+
+\begin{exercise}
+（对称性）若 Baum--Welch 的初始化让所有状态完全相同：$\pi$ 均匀、$A$ 均匀、$B$ 的每一行相同。证明无论迭代多少轮，所有状态都保持相同。实践中该怎么初始化？
+\end{exercise}
+\begin{solution}
+对任意状态置换 $\sigma$，把参数中的状态编号按 $\sigma$ 重排，E 步算出的 $\gamma,\xi$ 也会按 $\sigma$ 重排，M 步的公式 \eqref{eq:adv-07-bw} 对状态编号没有偏好，所以“EM 更新”与置换可交换：$\mathrm{EM}(\sigma\theta)=\sigma\,\mathrm{EM}(\theta)$。对称初始化满足 $\sigma\theta=\theta$（对所有 $\sigma$），因此 $\mathrm{EM}(\theta)=\mathrm{EM}(\sigma\theta)=\sigma\,\mathrm{EM}(\theta)$，新参数仍对所有置换不变，即所有状态仍相同。归纳可知永远如此。
+实践中要\textbf{打破对称}：随机初始化（如代码中的 \texttt{torch.rand}）、用少量标注数据或词典约束初始化，并尝试多个随机种子，取似然最高的结果。
+\end{solution}
+
+\begin{exercise}
+（编程）把维特比和前向写成同一个函数 \texttt{dp(lpi, lA, lB, obs, reduce)}，其中 \texttt{reduce} 取对数域的“半环加法”。用上面的小 HMM 验证两种结果。
+\end{exercise}
+\begin{solution}
+关键几行：
+\begin{lstlisting}
+def dp(lpi, lA, lB, obs, reduce):
+    m = lpi + lB[:, obs[0]]
+    for t in range(1, len(obs)):
+        m = reduce(m[:, None] + lA, 0) + lB[:, obs[t]]
+    return reduce(m, 0)
+
+vmax = lambda x, d: x.max(dim=d).values
+print(dp(lpi, lA, lB, obs, vmax).exp())             # best path prob, 9.0e-06
+print(dp(lpi, lA, lB, obs, torch.logsumexp).exp())  # P(O), 2.293077e-04
+\end{lstlisting}
+两个数应分别等于程序输出中的 \texttt{best} 和 \texttt{P(O)}。回溯指针需要另外记录 \texttt{argmax}，这是维特比比前向多出的唯一一点工作。
+\end{solution}
+
+\begin{exercise}
+（开放题）CRF 和 HMM 都用维特比解码，为什么 CRF 可以方便地使用“这个词以 -ing 结尾”“前一个词首字母大写”这类相互重叠的特征，而 HMM 不行？从神经网络的角度看，BiLSTM-CRF 中的 CRF 层还有什么作用？
+\end{exercise}
+\begin{solution}
+HMM 是生成式的，要为观测本身写出一个归一化的概率 $P(o_t\mid s_t)$。如果把多个重叠特征都当作“被生成的观测”，它们之间强相关，独立性假设被严重违反，概率会被重复计算；要正确建模就得对特征的联合分布建模，非常困难。CRF 直接建模 $P(S\mid O)$，观测只作为条件出现，从不需要被生成，所以任意依赖整个 $O$ 的特征都可以加入，只要特征对标签的依赖仍是相邻成对的，前向--后向和维特比依然适用。
+在 BiLSTM-CRF 中，BiLSTM 已经提供了丰富的上下文特征（发射分数），CRF 层再加上一个可学习的转移矩阵并做全局归一化，可以显式地学到“I-PER 不能跟在 B-LOC 后面”这类标签之间的约束，并用维特比保证输出整体一致。
+\end{solution}
+
+\subsection{延伸阅读}
+
+\begin{itemize}
+  \item Jurafsky \& Martin，\emph{Speech and Language Processing}（第 3 版草稿）中关于序列标注与 HMM 的章节及附录：\href{https://web.stanford.edu/~jurafsky/slp3/}{web.stanford.edu/\textasciitilde jurafsky/slp3}
+  \item Michael Collins 的讲义 “Tagging Problems, and Hidden Markov Models”与 “The Forward-Backward Algorithm”（哥伦比亚大学 NLP 课程讲义）。
+  \item Sutton \& McCallum，\emph{An Introduction to Conditional Random Fields}（2012，Foundations and Trends in Machine Learning）：从 HMM 到线性链 CRF 的系统讲解。
+\end{itemize}

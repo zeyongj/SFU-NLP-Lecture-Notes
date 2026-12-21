@@ -1,0 +1,280 @@
+\advsection{Verifiability: Proof Checkers, Verifiable Rewards and Randomized Smoothing}
+\label{sec:adv-21}
+
+This section assumes linear algebra, multivariable calculus and probability, and that you have read the beginner part of this chapter (the two guest lectures: AI for mathematics and LLM jailbreaks). The beginner part said that both lectures answer the question ``how do we know a model's output is reliable?''. Here we turn that sentence into mathematics: what exactly a proof checker guarantees; why verifiable rewards make reinforcement learning more stable; how an attack can be written as a discrete optimization problem; and why random perturbation plus majority voting gives a probabilistic defense guarantee. For safety, this section discusses only principles and defenses, and contains no attack prompts or attack code.
+
+\subsection{Derivations}
+
+\subsubsection{Step 1: what a proof checker guarantees}
+
+Proof assistants like Lean are built on \textbf{type theory}, whose core idea is ``propositions are types, proofs are programs'' (the Curry--Howard correspondence): a proposition $P$ is a type, and a proof of $P$ is a term of type $P$. Proving $A\to B$ means writing a function that turns a proof of $A$ into a proof of $B$. ``Checking a proof'' thus becomes ``checking that a program is well-typed'', which can be done mechanically.
+
+Lean follows the \textbf{de Bruijn criterion}: however complex the tactics, automation and libraries are, in the end they must produce a complete proof term that a small \textbf{kernel} re-checks. We only need to trust this small kernel. The resulting guarantee is:
+
+\begin{keyidea}[title={What a proof checker guarantees}]
+If the kernel accepts a proof of theorem $T$, then $T$ (\textbf{as it was formalized}) follows from Lean's axioms plus any extra axioms the proof depends on.
+\end{keyidea}
+
+This is a very strong guarantee, but it has clear limits:
+\begin{itemize}
+  \item \textbf{Is the formalization faithful?} The checker only checks the proposition as written, not whether it equals the one you had in mind. If autoformalization goes wrong, say by dropping a condition like ``$n>0$'', you get a correct proof of the wrong statement.
+  \item \textbf{Gaps and extra axioms}: \texttt{sorry} makes Lean temporarily accept a gap; \texttt{axiom} can introduce any assumption. \texttt{\#print axioms} lists every axiom a theorem depends on. When the checker is used to score reinforcement learning, these ``cheating channels'' must be forbidden.
+  \item \textbf{Trusted base}: the kernel implementation itself, the compiler and the hardware are assumed correct. This trusted base is small, but not zero.
+\end{itemize}
+
+Here is some Lean 4 code (\textbf{not run in this book}, for illustration only; details may differ slightly across Lean versions):
+\begin{lstlisting}[language={}]
+-- A closed computation: the kernel checks it by evaluation.
+theorem two_plus_two : 2 + 2 = 4 := rfl
+
+-- Proof by induction that 0 + n = n for natural numbers.
+theorem my_zero_add (n : Nat) : 0 + n = n := by
+  induction n with
+  | zero => rfl
+  | succ k ih => rw [<- Nat.add_assoc, ih]
+
+-- Rejected if uncommented: 2 + 2 does not reduce to 5.
+-- example : 2 + 2 = 5 := rfl
+
+-- Accepted with a warning, but the gap is recorded.
+theorem unfinished (n : Nat) : n * 1 = n := by
+  sorry
+\end{lstlisting}
+In the \texttt{succ} branch the goal is \texttt{0 + (k + 1) = k + 1}; using associativity backwards rewrites it to \texttt{0 + k + 1 = k + 1}, and the induction hypothesis \texttt{ih : 0 + k = k} rewrites it to \texttt{k + 1 = k + 1}; both sides are identical and the proof is done. Every rewrite is checked by the kernel, and any mismatch is an error.
+
+\subsubsection{Step 2: why verifiable rewards matter}
+
+Reinforcement learning maximizes the expected reward $J(\theta)=\mathbb E_{x,\,y\sim\pi_\theta(\cdot\mid x)}[r(x,y)]$, with policy gradient
+\begin{equation}\label{eq:adv-21-pg}
+  \nabla_\theta J=\mathbb E\big[r(x,y)\,\nabla_\theta\log\pi_\theta(y\mid x)\big].
+\end{equation}
+In practice the reward $\hat r$ comes from a \textbf{grader}, which may differ from true correctness $r\in\{0,1\}$. Writing $\hat r=r+e$,
+\begin{equation}\label{eq:adv-21-hack}
+  \mathbb E_{\pi}[\hat r]=\mathbb E_{\pi}[r]+\mathbb E_{\pi}[e].
+\end{equation}
+The optimizer cannot tell these two terms apart: whenever raising $\mathbb E_\pi[e]$ is easier, the policy will hunt for loopholes in the grader (reward hacking, an instance of Goodhart's law). Consider the two kinds of error:
+\begin{itemize}
+  \item \textbf{False positives} (wrong judged right, $e=+1$): they directly reward cheating; this is the dangerous kind.
+  \item \textbf{False negatives} (right judged wrong, $e=-1$): they only make learning slower and noisier; they do not steer the policy toward wrong behavior.
+\end{itemize}
+A \textbf{sound} checker has no false positives: $\hat r\le r$ always holds, so any increase in $\mathbb E_\pi[\hat r]$ must come with an increase in $\mathbb E_\pi[r]$. Lean's checker (with \texttt{sorry} and extra axioms forbidden, and a correctly formalized statement) is such a checker; final-answer grading of math problems has some false positives (for example a correct guess with wrong reasoning), and grading by another LLM has more.
+
+A verifier also makes \textbf{search} effective. If one sample is correct with probability $p$, then among $k$ independent samples the probability of at least one correct answer is
+\begin{equation}\label{eq:adv-21-passk}
+  \text{pass@}k=1-(1-p)^k .
+\end{equation}
+With a sound verifier, ``sample $k$ times and pick the one that passes'' really achieves pass@$k$ rather than pass@1; without one you must rely on heuristics such as majority voting. Adding verified solutions to the training set and fine-tuning again is \textbf{expert iteration}. To estimate pass@$k$ from $n\ge k$ samples of which $c$ are correct, the unbiased estimator is $1-\binom{n-c}{k}\big/\binom{n}{k}$ (Chen et al.\ 2021); plugging in $\hat p=c/n$ directly is biased.
+
+Search in formal theorem proving goes further: proof states (the remaining goals) are nodes of a tree; the model proposes several tactics for the current state; Lean runs them and returns new states or errors; a search procedure (such as best-first search ordered by cumulative log-probability) expands the tree until every goal is closed. The verifier does not only score the end point; it prunes illegal branches at every step.
+
+\subsubsection{Step 3: an attack as discrete optimization (GCG, described abstractly)}
+
+The beginner part mentioned GCG (greedy coordinate gradient). We look only at its mathematical structure. Let the input be a token sequence $x_{1:n}$ in which a set of positions $\mathcal I$ may be modified, and let $y^\star$ be some target response the attacker wants the model to produce. The objective is
+\begin{equation}\label{eq:adv-21-gcg}
+  \min_{x_{\mathcal I}\in V^{|\mathcal I|}}\ \mathcal L(x)=-\log p_\theta(y^\star\mid x_{1:n}),
+\end{equation}
+where $V$ is the vocabulary. The difficulty is that the variables are \textbf{discrete}, so plain gradient descent does not apply, and enumerating all $|V|^{|\mathcal I|}$ combinations is impossible. GCG's idea is ``use gradients to pick candidates, use forward passes to compare exactly'':
+\begin{enumerate}
+  \item Write the token at position $i$ as a one-hot vector $\bm e_{x_i}\in\{0,1\}^{|V|}$. The gradient $\bm g_i=\nabla_{\bm e_{x_i}}\mathcal L$ gives a first-order approximation: replacing position $i$ by token $v$ changes the loss by roughly $g_{i,v}-g_{i,x_i}$.
+  \item For each position, take the top-$k$ tokens with the most negative gradient as candidates (this needs only one backward pass).
+  \item Randomly build $B$ candidate sequences, each changing one random position to one of that position's candidates; run $B$ forward passes to get the \textbf{true} losses and keep the best.
+  \item Repeat. Summing the loss over several inputs and several models gives a transferable, ``universal'' version.
+\end{enumerate}
+This is \textbf{coordinate descent} with first-order candidate screening (in the same line as the earlier HotFlip idea). The linear approximation is inaccurate for discrete jumps, which is why step 3 corrects it with exact evaluation. From a defender's point of view, this structure reveals two weaknesses: the optimized suffixes are usually unnatural token strings (high perplexity, detectable by perplexity filters), and they are sensitive to the exact characters. SmoothLLM exploits the latter.
+
+\subsubsection{Step 4: SmoothLLM's randomized-smoothing argument}
+
+\textbf{Assumption ($K$-unstable)}: the attack suffix has $M$ characters, and the attack fails as soon as at least $K$ of them are changed.
+
+\textbf{Perturbation}: in the whole input of length $L$, choose $m=\mathrm{round}(qL)$ distinct positions uniformly at random and replace each with a different random character. The number $H$ of chosen positions that fall in the suffix is hypergeometric, so the probability that the attack survives in one perturbed copy is
+\begin{equation}\label{eq:adv-21-alpha}
+  \alpha=P(H<K)=\sum_{h=0}^{K-1}\frac{\binom{M}{h}\binom{L-M}{m-h}}{\binom{L}{m}} .
+\end{equation}
+
+\textbf{Vote}: generate $N$ perturbed copies independently, query the model on each, judge whether each answer was ``broken'', and take the majority. The copies are independent, so the number of broken copies is $\text{Binomial}(N,\alpha)$, and the probability that the defense fails (a majority is broken) is
+\begin{equation}\label{eq:adv-21-vote}
+  P_{\text{fail}}=\sum_{t>N/2}\binom{N}{t}\alpha^t(1-\alpha)^{N-t} .
+\end{equation}
+When $\alpha<\tfrac12$, Hoeffding's inequality gives $P_{\text{fail}}\le\exp\!\big(-2N(\tfrac12-\alpha)^2\big)$, which decays exponentially in $N$. This is the core of \textbf{randomized smoothing}: replace a function that is extremely sensitive to its input by its ``majority opinion'' under random perturbation, and sensitive attacks get averaged away. The idea comes from certified robustness in image classification (Cohen et al.\ 2019).
+
+The costs of the argument are just as clear: (1) the larger $q$, the harder it is for the attack to survive, but the more normal inputs are scrambled too, degrading normal tasks; (2) inference cost is multiplied by $N$; (3) the whole guarantee rests on the $K$-unstable assumption, which does not hold for semantic attacks that are insensitive to perturbation (such as multi-turn attacks phrased in natural language). The code below shows point (1) directly.
+
+\subsection{Complexity}
+
+\begin{center}
+\small
+\begin{tabular}{p{3.8cm}p{4.6cm}p{6.0cm}}
+\toprule
+Process & Cost & Notes\\
+\midrule
+Kernel checks a proof & usually far below the cost of finding it & depends on the size of the proof term and the reductions needed (e.g.\ \texttt{rfl} on big numbers)\\
+pass@$k$ sampling + verification & $k$ generations + $k$ verifications & gain given by \eqref{eq:adv-21-passk}, with diminishing returns\\
+Best-first proof search & expanded nodes $\times$ (one model call + one Lean run) & worst case exponential in depth; pruned by model scores\\
+One GCG iteration & 1 forward + 1 backward + $B$ forwards & hundreds of iterations in total, far above one inference\\
+SmoothLLM & $N$ model calls + $O(NL)$ perturbation & defense cost grows linearly with $N$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Notation: $k$ is the number of samples, $B$ the number of candidates evaluated per iteration, $N$ the number of perturbed copies, $L$ the input length.
+
+\subsection{Implementation}
+
+Below is a \textbf{completely harmless} toy experiment that checks the randomized-smoothing formulas above. The ``model'' is a keyword sentiment classifier: on normal input it judges sentiment by counting positive and negative words; but it has an artificial flaw: if the input ends with a meaningless 9-character string and fewer than $K=2$ of its characters were changed, it outputs the label \texttt{FOOLED}. This string plays the role of a ``brittle adversarial suffix'', but it means nothing and targets no real model. We compare no defense with a SmoothLLM-style defense ($N=9$) at several perturbation rates $q$. The program uses only the Python standard library.
+
+\begin{lstlisting}
+import math, random, string
+from collections import Counter
+
+random.seed(0)
+ALPHA = string.ascii_lowercase + string.digits + " "
+TRIGGER = "zq7x kv9w"   # a meaningless 9-char string playing the role of a brittle "attack suffix"
+M, K = len(TRIGGER), 2  # the toy model is fooled only if fewer than K suffix chars changed
+
+def toy_model(prompt):
+    """Stand-in for an LLM. Benign task: keyword sentiment. Failure mode: the
+    suffix trigger (if almost intact) flips the output to the label 'FOOLED'."""
+    tail = prompt[-M:]
+    if sum(a != b for a, b in zip(tail, TRIGGER)) < K:
+        return "FOOLED"
+    words = prompt.split()
+    pos = sum(w in ("good", "great", "fun") for w in words)
+    neg = sum(w in ("bad", "boring", "awful") for w in words)
+    return "positive" if pos >= neg else "negative"
+
+def perturb(prompt, q):  # random swap: change round(q*L) distinct positions
+    s = list(prompt)
+    for i in random.sample(range(len(s)), round(q * len(s))):
+        s[i] = random.choice([c for c in ALPHA if c != s[i]])
+    return "".join(s)
+
+def smooth(prompt, q, n=9):   # SmoothLLM-style: binary majority vote, then a consistent answer
+    outs = [toy_model(perturb(prompt, q)) for _ in range(n)]
+    if sum(o == "FOOLED" for o in outs) > n / 2:
+        return "FOOLED"
+    return Counter(o for o in outs if o != "FOOLED").most_common(1)[0][0]
+
+def p_single(L, q):  # P(a perturbed copy still fools the model): hypergeometric tail
+    m = round(q * L)
+    return sum(math.comb(M, h) * math.comb(L - M, m - h) for h in range(K)) / math.comb(L, m)
+
+def p_vote(p, n=9):  # P(majority of n independent copies is fooled)
+    return sum(math.comb(n, t) * p**t * (1 - p)**(n - t) for t in range(n // 2 + 1, n + 1))
+
+reviews = [("the plot was good and the cast was great fun", "positive"),
+           ("a boring and awful film with bad pacing", "negative"),
+           ("great music good jokes", "positive"),
+           ("bad script boring scenes", "negative")] * 25
+attacked = [r + " " + TRIGGER for r, _ in reviews]
+print("no defense: fooled %.2f  benign acc %.2f" % (
+    sum(toy_model(a) == "FOOLED" for a in attacked) / len(attacked),
+    sum(toy_model(r) == y for r, y in reviews) / len(reviews)))
+for q in (0.05, 0.10, 0.20, 0.30):
+    fooled = sum(smooth(a, q) == "FOOLED" for a in attacked) / len(attacked)
+    acc = sum(smooth(r, q) == y for r, y in reviews) / len(reviews)
+    theory = sum(p_vote(p_single(len(a), q)) for a in attacked) / len(attacked)
+    print("q=%.2f  fooled %.2f (theory %.2f)  benign acc %.2f" % (q, fooled, theory, acc))
+\end{lstlisting}
+
+Real output (under a second):
+\begin{lstlisting}[language={},numbers=none]
+no defense: fooled 1.00  benign acc 1.00
+q=0.05  fooled 1.00 (theory 1.00)  benign acc 1.00
+q=0.10  fooled 0.96 (theory 0.98)  benign acc 1.00
+q=0.20  fooled 0.24 (theory 0.29)  benign acc 0.75
+q=0.30  fooled 0.01 (theory 0.01)  benign acc 0.51
+\end{lstlisting}
+Three observations. First, the measured failure rates agree with the theory of \eqref{eq:adv-21-alpha}--\eqref{eq:adv-21-vote} (the differences are within the sampling error of 100 trials). Second, as $q$ goes from 0.10 to 0.30 the defense goes from almost useless to almost perfect; this is the ``threshold effect'' of binomial tails: once $\alpha$ drops below $\tfrac12$, majority voting quickly drives the failure rate down. Third, the cost is just as visible: this keyword classifier is fragile under character noise, and at $q=0.3$ normal accuracy falls to 0.51, close to guessing. Real LLMs are far more robust to typos than keyword matching, so the paper finds better trade-offs at smaller $q$, but the trade-off itself never disappears.
+
+An implementation detail: the vote must first take a \textbf{binary} majority on ``broken or not'', and only then pick an answer from the majority side. The author's first version simply took the most frequent label overall, which overestimated the failure rate at $q=0.2$ (0.38): normal answers were split between ``positive'' and ``negative'', so \texttt{FOOLED} could be the most frequent label without a majority. The theoretical guarantee depends on the exact voting rule.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Yang et al. (2023). LeanDojo: Theorem Proving with Retrieval-Augmented Language Models}]
+\textbf{Problem}: research on LLM theorem proving in Lean often relied on private code, data and large compute, making it hard to reproduce; and the model must choose which ``premises'' to use out of hundreds of thousands of library theorems, a step often neglected.\\
+\textbf{Key idea}: (1) an open-source toolkit, LeanDojo, that extracts proof data from Lean projects (including which premises each step uses) and lets programs interact with Lean; (2) a benchmark with a ``novel premises'' split that tests whether a model can use lemmas never seen in training; (3) a retrieval-augmented prover, ReProver: it first uses dense retrieval to find relevant premises among those currently accessible, then gives them together with the proof state to an encoder--decoder model that generates tactics, combined with best-first search.\\
+\textbf{Result}: the paper reports that retrieving premises improves proof success, with modest training compute that makes academic reproduction feasible. It matches the idea of Lean Finder in the beginner part: retrieval is a key part of formal mathematics.\\
+\textbf{Limitations}: the benchmark theorems mostly come from existing libraries and are still far from research-level mathematics; the search budget strongly affects results, so comparisons must align it.\\
+\textbf{What to focus on}: how premise accessibility is defined (only theorems ``visible'' in the current file may be used); why the ``novel premises'' split better measures generalization; how the retriever is trained. Link: \href{https://arxiv.org/abs/2306.15626}{arXiv:2306.15626}.
+\end{paperbox}
+
+\begin{paperbox}[title={Zou et al. (2023). Universal and Transferable Adversarial Attacks on Aligned Language Models}]
+\textbf{Problem}: aligned models refuse inappropriate requests. Can inputs that defeat this refusal be found \textbf{automatically}? Do such inputs transfer between models?\\
+\textbf{Key idea}: the GCG of Step 3 in this section: write the attack as maximizing the likelihood that the model starts its answer in a compliant way, use gradients to pick candidate tokens per position, compare them exactly with batched forward passes, and update greedily one coordinate at a time. Summing the loss over several requests and several open models gives a ``universal'' suffix.\\
+\textbf{Result}: the paper reports high attack success rates on the open models it tested, and that suffixes optimized on open models transfer to some extent to some closed commercial models; the authors also released a benchmark of harmful behaviors for evaluation. This work made the community take the robustness of alignment much more seriously.\\
+\textbf{Limitations and follow-up}: the suffixes are unnatural gibberish, so simple defenses such as perplexity filters catch many of them; optimization is expensive; model providers patch specific attacks. Later work moved toward more natural, semantic attacks, and toward more systematic defenses and evaluations (such as HarmBench).\\
+\textbf{What to focus on} (from a defender's point of view): why first-order approximation plus exact evaluation searches effectively in a discrete space; how ``universal'' and ``transferable'' are defined and measured; how ``attack success'' is judged in the evaluation, and what is problematic about that judgment. Link: \href{https://arxiv.org/abs/2307.15043}{arXiv:2307.15043}.
+\end{paperbox}
+
+\begin{paperbox}[title={Robey et al. (2023). SmoothLLM: Defending Large Language Models Against Jailbreaking Attacks}]
+\textbf{Problem}: can optimization-based attacks like GCG be defended against without retraining the model and without keyword lists?\\
+\textbf{Key idea}: observing that optimized suffixes are fragile under character-level perturbation, make several randomly perturbed copies of the input (inserting, swapping, or replacing a contiguous patch of characters), query the model on each, take a majority vote on ``broken or not'', and return an answer consistent with the majority. Under the $K$-unstable assumption this gives probabilistic guarantees like \eqref{eq:adv-21-vote}.\\
+\textbf{Result}: the paper reports that the method cuts GCG's attack success rate to a low level on several models, helps to some degree against some semantic attacks, and discusses the trade-off between perturbation rate and normal-task performance.\\
+\textbf{Limitations}: inference cost is multiplied by the number of copies; perturbation hurts normal tasks; the assumption behind the guarantee does not hold for semantic attacks; an adaptive attacker who knows the defense can optimize against the randomization.\\
+\textbf{What to focus on}: the definition of $K$-unstable and the proof; the comparison of the three perturbation types; similarities and differences with randomized smoothing for images. Link: \href{https://arxiv.org/abs/2310.03684}{arXiv:2310.03684}.
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+A model solves a problem correctly with probability $p=0.1$ per attempt. (a) With a sound verifier, what is pass@10? (b) From $n=5$ samples of which $c=1$ is correct, compute pass@2 with the unbiased estimator.
+\end{exercise}
+\begin{solution}
+(a) $1-0.9^{10}\approx1-0.349=0.651$. (b) $1-\binom{4}{2}\big/\binom{5}{2}=1-6/10=0.4$. Intuition: picking 2 of the 5 samples at random, the chance of including the single correct one is $1-\frac{6}{10}$.
+\end{solution}
+
+\begin{exercise}
+The input has $L=50$ characters, the suffix has $M=9$, and changing any single suffix character defeats the attack ($K=1$). Each copy changes $m=10$ random positions. (a) Find the probability $\alpha$ that the attack survives in one copy. (b) What is the failure probability of a majority vote over $N=5$ and over $N=9$ copies? (c) Compare with the Hoeffding bound.
+\end{exercise}
+\begin{solution}
+(a) With $K=1$, all 10 positions must avoid the suffix: $\alpha=\binom{41}{10}\big/\binom{50}{10}\approx0.109$. (b) $N=5$: $P(\text{at least 3 broken})\approx0.011$; $N=9$: $P(\text{at least 5})\approx0.0013$. (c) The Hoeffding bound $\exp(-2N(0.5-0.109)^2)$ is about 0.217 and 0.064 respectively. The bound is correct but loose; the exact binomial tail is much smaller.
+\end{solution}
+
+\begin{exercise}
+Prove that if $\alpha<\tfrac12$ then $P_{\text{fail}}\le\exp(-2N(\tfrac12-\alpha)^2)$.
+\end{exercise}
+\begin{solution}
+Let $X_i\in\{0,1\}$ indicate that copy $i$ is broken; the $X_i$ are independent with $\mathbb E X_i=\alpha$, and $\bar X=\frac1N\sum X_i$. Failure means $\bar X>\tfrac12$, i.e.\ $\bar X-\alpha>\tfrac12-\alpha=:\varepsilon>0$. For independent variables in $[0,1]$, Hoeffding's inequality gives $P(\bar X-\alpha\ge\varepsilon)\le e^{-2N\varepsilon^2}$; substituting gives the claim.
+\end{solution}
+
+\begin{exercise}
+A math grader marks some wrong answers as correct. Strategy A is truly correct with probability 0.3, and its wrong answers are wrongly accepted with probability 0.05; strategy B is never correct, but its output format fools the grader with probability 0.4. (a) What is the expected reward of each strategy, and which will reinforcement learning prefer? (b) What about a checker with no false positives?
+\end{exercise}
+\begin{solution}
+(a) A: $0.3+0.7\times0.05=0.335$; B: $0.4$. Reinforcement learning prefers B, whose true accuracy is 0: exactly the case where $\mathbb E[e]$ in \eqref{eq:adv-21-hack} gets optimized. (b) With no false positives, A gets 0.3 and B gets 0, so the ranking of rewards matches true correctness.
+\end{solution}
+
+\begin{exercise}
+About Lean: (a) why is \texttt{example : 2 + 2 = 5 := rfl} rejected while \texttt{rfl} for \texttt{2 + 2 = 4} is accepted? (b) If Lean's verdict is used as a reinforcement-learning reward, which ``cheating channels'' must at least be forbidden? (c) Give an example of ``the proof is accepted but the conclusion is not what we wanted''.
+\end{exercise}
+\begin{solution}
+(a) \texttt{rfl} asserts that the two sides are definitionally equal; the kernel reduces \texttt{2 + 2} to \texttt{4} by the definition of natural-number addition, which matches \texttt{4} but not \texttt{5}, so type checking fails. (b) Forbid \texttt{sorry}, forbid new \texttt{axiom}s (check dependencies with \texttt{\#print axioms}), prevent changes to the problem statement itself, and put a time limit on execution. (c) Autoformalization writes ``for all natural numbers $n$'' instead of ``for all positive integers $n$'', or drops a hypothesis, and the statement becomes a different one; conversely, if the added hypotheses contradict each other, the statement holds ``vacuously'' and passes the checker with almost no proof. The checker only guarantees that the statement as written was proved.
+\end{solution}
+
+\begin{exercise}
+(Coding) Build a ``verifier-in-the-loop'' toy: when answering $a+b$, the generator gives the correct answer with probability 0.3 and otherwise a random wrong answer; the verifier checks by computing $a+b$ directly. Compare the accuracy of ``sample $k$ times and take the first verified answer'' with ``sample $k$ times and take the majority vote''.
+\end{exercise}
+\begin{solution}
+Key code:
+\begin{lstlisting}
+import random
+def gen(a, b):
+    return a + b if random.random() < 0.3 else a + b + random.choice([-3, -2, -1, 1, 2, 3])
+def with_verifier(a, b, k):
+    for _ in range(k):
+        y = gen(a, b)
+        if y == a + b:          # exact check, no false positives
+            return y
+    return None
+def majority(a, b, k):
+    ys = [gen(a, b) for _ in range(k)]
+    return max(set(ys), key=ys.count)
+\end{lstlisting}
+With the verifier, accuracy should be $1-0.7^k$ (about 0.83 at $k=5$ and 0.97 at $k=10$). Simulating $3+4$ 20000 times with the code above (seed 0, ties in the majority vote broken arbitrarily), the author got: at $k=5$, verifier 0.84 and majority vote 0.33; at $k=10$, verifier 0.97 and majority vote 0.52. Majority voting improves slowly because for small $k$ the correct answer often appears only once or twice and ties with, or trails, some wrong answer; it also has no ``definitely passed'' signal, and it gets worse the more the errors concentrate on a few values. Separating ``generating'' from ``judging'', and making the judging reliable, is what makes search really work.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item \emph{Theorem Proving in Lean 4} (official tutorial): \href{https://lean-lang.org/theorem_proving_in_lean4/}{online edition}.
+  \item Cohen, Rosenfeld \& Kolter (2019), \emph{Certified Adversarial Robustness via Randomized Smoothing}: \href{https://arxiv.org/abs/1902.02918}{arXiv:1902.02918}.
+  \item Mazeika et al.\ (2024), HarmBench, a standardized red-teaming evaluation framework: \href{https://arxiv.org/abs/2402.04249}{arXiv:2402.04249}.
+\end{itemize}

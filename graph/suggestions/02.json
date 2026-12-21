@@ -1,0 +1,6 @@
+{"nodes": [["zipf", "Zipf 与 Heaps 定律", "Zipf's and Heaps' laws", "classic"],
+           ["chomsky", "Chomsky 层级", "Chomsky hierarchy", "struct"]],
+ "edges": [["zipf", "smooth", "导致稀疏", "causes sparsity"],
+           ["zipf", "bpe", "词表增长", "vocabulary growth"],
+           ["chomsky", "cfg", "包含", "includes"],
+           ["chomsky", "ngram", "有限状态", "finite-state"]]}

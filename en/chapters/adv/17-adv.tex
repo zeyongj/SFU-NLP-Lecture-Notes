@@ -1,0 +1,275 @@
+\advsection{Fitting Scaling Laws, Compute-Optimal Allocation and Test-Time Compute}
+\label{sec:adv-17}
+
+This section assumes logarithms, partial derivatives, Lagrange multipliers and the probability of independent events; for the intuition, first read the beginner part of this chapter (the ``Scaling Laws'' and ``Test-Time Compute'' sections). We derive three often-quoted rules of thumb: why is training compute $C\approx6ND$? Given a budget, how should parameters and data be split? And how much does sampling several times (best-of-$N$) actually raise the success rate?
+
+\subsection{Derivations}
+
+\paragraph{Fitting a power law in log space.} If $L(N)=(N_c/N)^{\alpha}$, take logarithms of both sides:
+\begin{equation}
+\log L=\alpha\log N_c-\alpha\log N .
+\label{eq:adv-17-loglin}
+\end{equation}
+With $u_i=\log N_i$ and $v_i=\log L_i$ this is the straight line $v=w_0+w_1u$ with slope $w_1=-\alpha$. The closed-form least-squares solution is
+\begin{equation}
+\hat w_1=\frac{\sum_i(u_i-\bar u)(v_i-\bar v)}{\sum_i(u_i-\bar u)^2},\qquad \hat\alpha=-\hat w_1 .
+\label{eq:adv-17-ols}
+\end{equation}
+Why fit in log space rather than the original space? Because losses usually carry \textbf{multiplicative} noise (roughly constant relative error); after taking logs it becomes additive and approximately homoscedastic, exactly what least squares assumes. Also, small and large models are spread evenly on a log axis, so the fit is not dominated by the large loss values.
+
+Real losses, however, have an \textbf{irreducible term} $E$ (the entropy of the data itself, which no model can remove), and then $L=E+A/N^{\alpha}$ is \textbf{no longer} a straight line on a log-log plot: the curve flattens as $N$ grows. The Chinchilla paper's third approach therefore fits directly
+\begin{equation}
+L(N,D)=E+\frac{A}{N^{\alpha}}+\frac{B}{D^{\beta}},
+\label{eq:adv-17-chin}
+\end{equation}
+using L-BFGS to minimize a Huber loss (robust to outliers) between the log predictions and the log observations, starting from many initial values and keeping the best. This is an \textbf{ill-conditioned} nonlinear fit: $E$, $A$ and $\alpha$ can compensate for each other, as the code below will show.
+
+\paragraph{Why $C\approx6ND$.} In a dense Transformer with $N$ parameters, every weight takes part in one multiplication and one addition per token, so the forward pass costs about $2N$ floating-point operations (FLOPs). The backward pass computes two kinds of gradients, with respect to the activations (passed to the previous layer) and with respect to the weights, each costing about one forward pass, for about $4N$ in total. So each training token costs about $6N$, and training on $D$ tokens costs
+\begin{equation}
+C\approx 6ND .
+\label{eq:adv-17-6nd}
+\end{equation}
+This ignores the computation of the attention scores themselves. Following Kaplan et al., in the forward pass they contribute about\[2\,n_{\text{layer}}\,n_{\text{ctx}}\,d_{\text{model}}\ \text{FLOPs per token, while}\ N\approx12\,n_{\text{layer}}d_{\text{model}}^2,\]so their ratio is about $n_{\text{ctx}}/(12\,d_{\text{model}})$: negligible as long as the context length is not much larger than $12d_{\text{model}}$. For example, 70 billion parameters and 1.4 trillion tokens: $6\times7\times10^{10}\times1.4\times10^{12}\approx5.9\times10^{23}$ FLOPs.
+
+\paragraph{Compute-optimal allocation (Lagrange multipliers).} Minimize \eqref{eq:adv-17-chin} subject to $6ND=C$. With the Lagrangian $\mathcal L=E+AN^{-\alpha}+BD^{-\beta}+\lambda(6ND-C)$, set the partial derivatives to zero:
+\[
+\frac{\partial\mathcal L}{\partial N}=-\alpha AN^{-\alpha-1}+6\lambda D=0,\qquad
+\frac{\partial\mathcal L}{\partial D}=-\beta BD^{-\beta-1}+6\lambda N=0 .
+\]
+Multiply the first by $N$ and the second by $D$; both right-hand sides then equal $6\lambda ND$, so
+\begin{equation}
+\alpha\,\frac{A}{N^{\alpha}}=\beta\,\frac{B}{D^{\beta}} .
+\label{eq:adv-17-balance}
+\end{equation}
+The meaning is intuitive: at the optimum, the marginal benefit of ``a bit more parameters'' equals that of ``a bit more data'' ($\alpha\cdot$ parameter term $=\beta\cdot$ data term). Substituting $D=C/(6N)$:
+\[
+\alpha AN^{-\alpha}=\beta B\Big(\frac{C}{6}\Big)^{-\beta}N^{\beta}
+\ \Longrightarrow\
+N^{\alpha+\beta}=\frac{\alpha A}{\beta B}\Big(\frac{C}{6}\Big)^{\beta},
+\]
+which gives
+\begin{equation}
+N^\star=G\Big(\frac C6\Big)^{\frac{\beta}{\alpha+\beta}},\qquad
+D^\star=G^{-1}\Big(\frac C6\Big)^{\frac{\alpha}{\alpha+\beta}},\qquad
+G=\Big(\frac{\alpha A}{\beta B}\Big)^{\frac1{\alpha+\beta}} .
+\label{eq:adv-17-opt}
+\end{equation}
+This is the unique minimum: after eliminating $D$, the one-variable function $f(N)=AN^{-\alpha}+B(C/6)^{-\beta}N^{\beta}$ has $f''(N)=\alpha(\alpha+1)AN^{-\alpha-2}+\beta(\beta-1)B(C/6)^{-\beta}N^{\beta-2}$; at the stationary point, using \eqref{eq:adv-17-balance}, this simplifies to $f''=\alpha AN^{-\alpha-2}(\alpha+\beta)>0$.
+
+\begin{keyidea}[title={Reading ``scale both equally'' off the formula}]
+By \eqref{eq:adv-17-opt}, $N^\star\propto C^{\beta/(\alpha+\beta)}$ and $D^\star\propto C^{\alpha/(\alpha+\beta)}$, and the two exponents sum to 1. If $\alpha\approx\beta$, both are about $C^{0.5}$: four times the compute means twice the parameters and twice the data. The optimal ``tokens per parameter''
+\[
+\frac{D^\star}{N^\star}=G^{-2}\Big(\frac C6\Big)^{\frac{\alpha-\beta}{\alpha+\beta}}
+\]
+is independent of the budget only when $\alpha=\beta$. The Chinchilla paper's several estimation methods give both exponents close to 0.5, and the ``about 20 tokens per parameter'' rule of thumb should be read in that sense; if $\alpha>\beta$, the optimal ratio grows slowly with the budget (see the code below). Kaplan et al.\ (2020) instead recommended growing parameters much faster than data; the Chinchilla paper argues that an important reason is that Kaplan's experiments did not match the learning-rate decay schedule to the training length, which underestimated the models trained for shorter runs.
+\end{keyidea}
+
+\paragraph{Accounting for inference: why people ``overtrain'' small models.} If the deployed model will generate $D_{\text{inf}}$ tokens, at about $2N$ FLOPs per token, the total cost is $6ND+2ND_{\text{inf}}$. For a fixed total cost, the ``price'' of $N$ becomes $6D+2D_{\text{inf}}$, more expensive than when only training is counted, so the optimum moves toward smaller $N$ and larger $D$ (Exercise~5 gives numbers). This explains why 7-billion-parameter models are often trained on several trillion tokens, far beyond 20 tokens per parameter.
+
+\paragraph{Coverage of best-of-$N$.} Let the model answer a question correctly with probability $p$ per sample, with independent samples. The probability that at least one of $N$ samples is correct (the coverage) is
+\begin{equation}
+\mathrm{cov}(N)=1-(1-p)^{N}.
+\label{eq:adv-17-cov}
+\end{equation}
+Reaching a target coverage $c$ requires $N\ge\ln(1-c)/\ln(1-p)$; for small $p$, $\ln(1-p)\approx-p$, so $N\approx-\ln(1-c)/p$: the number of samples needed is inversely proportional to the single-sample success rate. For example, $p=0.05$ and $c=0.9$: $N\ge\ln0.1/\ln0.95\approx44.9$, i.e.\ 45 samples.
+
+Two important caveats. First, coverage is an \textbf{upper bound}: it assumes a perfect verifier that can pick the right answer out of the $N$. With only majority voting, if some wrong answer is more likely than the correct one, voting \textbf{converges to the wrong answer} as $N$ grows. Second, when estimating pass@$k$ from $n$ samples of which $c$ are correct, the usual unbiased estimator (Chen et al., 2021, the Codex paper) is
+\begin{equation}
+\widehat{\text{pass@}k}=1-\binom{n-c}{k}\Big/\binom{n}{k},
+\label{eq:adv-17-passk}
+\end{equation}
+the complement of the probability that a random $k$-subset of the $n$ contains no correct sample. Plugging $\hat p=c/n$ into $1-(1-\hat p)^k$ is biased, because that function is nonlinear in $\hat p$.
+
+\subsection{Complexity}
+
+Let $N$ be the parameter count, $D$ the training tokens, $n_{\text{layer}}$ the number of layers, $d_{\text{model}}$ the model width, $n_{\text{ctx}}$ the context length, $k$ the samples per question, and $T$ the average response length.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{0.33\linewidth}X}
+\toprule
+Item & Order of magnitude & Notes \\
+\midrule
+Training compute & $\approx6ND$ FLOPs & \eqref{eq:adv-17-6nd} \\
+Inference compute & $\approx2N$ FLOPs/token & plus the attention term $\approx2n_{\text{layer}}n_{\text{ctx}}d_{\text{model}}$ \\
+Training memory (excluding activations) & $\approx16N$ bytes & mixed precision + Adam: half-precision weights and gradients at 2 bytes each, fp32 master weights and two moments at 4 bytes each \\
+Inference memory & $\approx2N$ bytes + KV cache & KV cache holds $2\,n_{\text{layer}}n_{\text{ctx}}d_{\text{model}}$ numbers per sequence (smaller with grouped-query attention) \\
+best-of-$k$ & $\approx2N\cdot kT$ & samples run in parallel; plus the verifier's cost \\
+Fitting a scaling law & negligible & dozens of points, five parameters; the real cost is training those small models \\
+\bottomrule
+\end{tabularx}
+\end{center}
+For a 7-billion-parameter model, for instance, weights, gradients and optimizer state alone take about $16\times7\times10^9\approx112$ GB, more than a single 80 GB GPU; this is why even ``small'' models need their training state sharded across several GPUs (e.g.\ ZeRO/FSDP).
+
+\subsection{PyTorch Implementation: Fitting Power Laws and Solving for the Optimum}
+
+The program has three parts: (1) least squares in log space on pure power-law data; (2) a fit of \eqref{eq:adv-17-chin} on a $6\times6$ grid of ``small training runs'', where the synthetic ground truth uses the fitted constants reported by the Chinchilla paper's third approach ($E=1.69$, $A=406.4$, $B=410.7$, $\alpha=0.34$, $\beta=0.28$) with 0.5\% multiplicative noise; (3) the optimal $N^\star$, $D^\star$ from \eqref{eq:adv-17-opt} for three budgets, with the closed form checked by grid search.
+
+\begin{lstlisting}
+# Fit scaling laws to synthetic data and compute a Chinchilla-style optimum.
+import math, torch
+torch.manual_seed(0)
+torch.set_num_threads(1)
+torch.set_default_dtype(torch.float64)              # the fit is ill-conditioned: use fp64
+
+# ---- Part 1: a pure power law L = (Nc / N)^alpha is a straight line in log-log space.
+N = torch.logspace(7, 10, 12)                       # 1e7 .. 1e10 parameters
+alpha_true, Nc = 0.076, 8.8e13
+L = (Nc / N) ** alpha_true * torch.exp(0.01 * torch.randn(12))   # 1% multiplicative noise
+X = torch.stack([torch.ones(12), N.log()], 1)       # log L = alpha*log Nc - alpha*log N
+w = torch.linalg.lstsq(X, L.log()[:, None]).solution.squeeze()
+print("part 1: fitted alpha = %.4f (true %.3f)" % (-w[1], alpha_true))
+
+# ---- Part 2: fit L(N, D) = E + A/N^a + B/D^b on a grid of small runs.
+TRUE = dict(E=1.69, A=406.4, B=410.7, a=0.34, b=0.28)   # synthetic ground truth
+def law(N, D, E, A, B, a, b):
+    return E + A / N ** a + B / D ** b
+Ns = torch.logspace(7, 9, 6)                        # 10M .. 1B params
+Ds = torch.logspace(9, 11, 6)                       # 1B .. 100B tokens
+NN, DD = torch.meshgrid(Ns, Ds, indexing="ij")
+NN, DD = NN.flatten(), DD.flatten()
+obs = law(NN, DD, **TRUE) * torch.exp(0.005 * torch.randn(NN.numel()))
+
+# parameters in log form so they stay positive; several starts, keep the best.
+def fit(init):
+    p = torch.tensor(init, requires_grad=True)
+    opt = torch.optim.LBFGS([p], lr=1, max_iter=1000, tolerance_grad=1e-12,
+                            tolerance_change=1e-15, line_search_fn="strong_wolfe")
+    def closure():
+        opt.zero_grad()
+        loss = torch.nn.functional.huber_loss(law(NN, DD, *p.exp()).log(), obs.log(), delta=1e-3)
+        loss.backward()
+        return loss
+    opt.step(closure)
+    return closure().item(), p.detach()
+starts = [[e, la, lb, math.log(x), math.log(y)] for e in (0.0, 0.5) for la in (3.0, 6.0)
+          for lb in (3.0, 6.0) for x in (0.2, 0.5) for y in (0.2, 0.5)]
+best_loss, p = min((fit(s0) for s0 in starts), key=lambda t: t[0])
+E, A, B, a, b = [v.item() for v in p.exp()]
+print("part 2: fit E=%.3f A=%.1f B=%.1f a=%.3f b=%.3f" % (E, A, B, a, b))
+
+# ---- Part 3: compute-optimal N, D for a budget C, with C = 6 N D.
+def optimum(C, E, A, B, a, b):                      # closed form from Lagrange multipliers
+    G = (a * A / (b * B)) ** (1 / (a + b))
+    N_opt = G * (C / 6) ** (b / (a + b))
+    return N_opt, C / (6 * N_opt)
+for C in [1e21, 1e23, 1e25]:
+    n_tr, d_tr = optimum(C, **TRUE)
+    n_cf, d_cf = optimum(C, E, A, B, a, b)
+    grid = torch.logspace(7, 13, 20001, dtype=torch.float64)   # brute-force check
+    Lg = law(grid, C / (6 * grid), E, A, B, a, b)
+    n_bf = grid[Lg.argmin()].item()
+    print("C=%.0e: N*=%.2e D*=%.2e D/N=%.1f | grid N*=%.2e | true N*=%.2e D/N=%.1f"
+          % (C, n_cf, d_cf, d_cf / n_cf, n_bf, n_tr, d_tr / n_tr))
+\end{lstlisting}
+
+It runs in about 15 seconds on a CPU (L-BFGS from 32 starting points); the actual output was:
+\begin{lstlisting}[numbers=none]
+part 1: fitted alpha = 0.0762 (true 0.076)
+part 2: fit E=1.709 A=482.3 B=385.3 a=0.352 b=0.277
+C=1e+21: N*=1.67e+09 D*=1.00e+11 D/N=60.1 | grid N*=1.67e+09 | true N*=1.82e+09 D/N=50.1
+C=1e+23: N*=1.26e+10 D*=1.32e+12 D/N=104.2 | grid N*=1.26e+10 | true N*=1.46e+10 D/N=78.2
+C=1e+25: N*=9.60e+10 D*=1.74e+13 D/N=180.9 | grid N*=9.60e+10 | true N*=1.17e+11 D/N=122.1
+\end{lstlisting}
+
+How to read it:
+\begin{itemize}
+  \item Part 1: a pure power law is a straight line in log space; 12 points with 1\% noise recover the exponent as 0.0762 (true value 0.076).
+  \item Part 2: the fitted parameters are noticeably off ($A=482$ versus 406, $B=385$ versus 411), yet the fit residual is actually \textbf{smaller than the truth's}: we checked separately that on these 36 noisy points the fitted parameters have a lower Huber loss (about $3.8\times10^{-6}$) than the true parameters (about $4.2\times10^{-6}$), i.e.\ the model has fitted the noise; and with the noise removed, the same program recovers all five parameters digit for digit. So the problem is \textbf{identifiability}, not the optimizer.
+  \item Part 3: the closed form agrees exactly with the grid search, confirming \eqref{eq:adv-17-opt}. But extrapolating to $10^{25}$ FLOPs (roughly 4 orders of magnitude beyond the largest run used for fitting), the optimal tokens per parameter becomes 181 instead of the true 122. Only 0.5\% observation noise is enough to make the extrapolated ``recipe'' off by 50\%. And because $\alpha>\beta$ here, the optimal ratio grows with the budget rather than staying at 20.
+\end{itemize}
+
+\subsection{Paper Readings}
+
+\begin{paperbox}[title={Kaplan, McCandlish, Henighan, Brown, Chess, Child, Gray, Radford, Wu, Amodei (2020). Scaling Laws for Neural Language Models}]
+\textbf{Problem}: how does language-model performance change with model size, data and compute? Can it be predicted?\par
+\textbf{Key idea}: across experiments spanning several orders of magnitude, the test loss follows a power law in each of $N$, $D$ and $C$ (the three formulas of the beginner part), and the trends are very smooth as long as no other factor is the bottleneck.\par
+\textbf{How it works}: train many Transformers of different sizes and shapes; count parameters excluding embeddings; fit single-variable power laws and a joint $L(N,D)$ form, and study overfitting, sample efficiency and batch size.\par
+\textbf{Known for}: the paper reports that model shape (depth versus width) matters little over a wide range; that large models are more sample-efficient; and that at fixed compute one should train very large models and stop well before convergence.\par
+\textbf{Limitations and critique}: the Chinchilla paper pointed out that its compute-optimal allocation is biased toward ``big model, little data'', partly because the learning-rate schedule was not adjusted to the training length. Later work also discussed how counting or excluding embedding parameters and the smaller scale of the experiments affect the conclusions.\par
+\textbf{What to focus on}: the summary figure in the first pages (three straight lines of loss against $C$, $D$, $N$); the derivation in the ``compute-efficient training'' section, read side by side with this section's Lagrange derivation.\par
+Link: \href{https://arxiv.org/abs/2001.08361}{arXiv:2001.08361}
+\end{paperbox}
+
+\begin{paperbox}[title={Hoffmann, Borgeaud, Mensch, et al. (2022). Training Compute-Optimal Large Language Models (Chinchilla)}]
+\textbf{Problem}: for a given compute budget, how should model size and number of training tokens be traded off?\par
+\textbf{Key idea}: estimate the optimal allocation with three independent methods: (1) fix model sizes and vary training length, taking the envelope of minimal loss at each compute level; (2) fixed-compute ``IsoFLOP'' curves, finding the minimum of each; (3) a direct fit of \eqref{eq:adv-17-chin}. All three conclude that parameters and data should grow in roughly equal proportion.\par
+\textbf{How it works}: train over four hundred models (the beginner part gives the ranges), with the cosine learning-rate schedule matched to the length of each run.\par
+\textbf{Known for}: with the same compute as Gopher, Chinchilla was trained with 70 billion parameters on about 1.4 trillion tokens; the paper reports that it outperforms the 280-billion-parameter Gopher on a large number of downstream tasks while being cheaper at inference.\par
+\textbf{Limitations and critique}: Besiroglu et al.\ (2024) reconstructed the data from the paper's figures and attempted to replicate the third approach; they report that its fitted parameters and overly narrow confidence intervals could not be reproduced, and that their refit agrees better with the first two approaches. This matches the ``ill-conditioned fit'' seen in our code. Also, ``compute-optimal'' counts only training cost, not inference cost.\par
+\textbf{What to focus on}: the IsoFLOP figure (each curve is U-shaped); the table of exponents from the three methods; the appendix discussion of the learning-rate schedule.\par
+Link: \href{https://arxiv.org/abs/2203.15556}{arXiv:2203.15556}
+\end{paperbox}
+
+\begin{paperbox}[title={Snell, Lee, Xu, Kumar (2024). Scaling LLM Test-Time Compute Optimally can be More Effective than Scaling Model Parameters}]
+\textbf{Problem}: if a model is allowed more computation at inference time, how should it be spent? Can it substitute for a larger model?\par
+\textbf{Key idea}: split test-time compute into two kinds: (1) modifying the \textbf{proposal distribution}, letting the model revise its own answers sequentially; (2) searching against a \textbf{verifier}, e.g.\ best-of-$N$, beam search or lookahead search with a process reward model (PRM). The best strategy depends on question difficulty, so compute should be allocated ``compute-optimally'' by difficulty.\par
+\textbf{How it works}: on MATH, bin questions by difficulty (the paper uses both an ``oracle'' difficulty based on ground-truth answers and a difficulty predicted by the model alone) and choose between ``revision'' and ``search'', and the budget, per difficulty.\par
+\textbf{Known for}: the paper reports that the compute-optimal strategy is more than 4 times as efficient as a best-of-$N$ baseline; and that in a FLOPs-matched comparison, on questions where the small model already has some success, a small model with extra test-time compute can beat a model about 14 times larger; but on the hardest questions, more pretraining scale is still more effective.\par
+\textbf{Limitations}: the conclusions come from math, a verifiable domain, and from a particular model family; ``difficulty'' has to be estimated at extra cost; the gains of search are limited by verifier quality (verifiers can be exploited).\par
+\textbf{What to focus on}: the results binned by difficulty; how the ratio of sequential revision to parallel sampling changes with difficulty; the setup of the FLOPs-matched comparison.\par
+Link: \href{https://arxiv.org/abs/2408.03314}{arXiv:2408.03314}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Estimating training time) A 7-billion-parameter model is trained on 2 trillion tokens. (a) How many FLOPs are needed? (b) With a peak of $10^{15}$ FLOP/s per GPU at 40\% utilization, how long does it take on 1000 GPUs?
+\end{exercise}
+\begin{solution}
+(a) $C=6\times7\times10^9\times2\times10^{12}=8.4\times10^{22}$.\\
+(b) Effective throughput $1000\times0.4\times10^{15}=4\times10^{17}$ FLOP/s; time $8.4\times10^{22}/(4\times10^{17})=2.1\times10^5$ seconds $\approx58.3$ hours $\approx2.4$ days.
+\end{solution}
+
+\begin{exercise}
+(Two-point fits and the irreducible term) A model family has loss 3.0 at $N=10^8$ and 2.5 at $N=10^9$. (a) Assuming a pure power law $L=aN^{-\alpha}$, find $\alpha$ and predict the loss at $N=10^{10}$. (b) Redo it assuming $L=1.7+aN^{-\alpha}$. (c) How far apart are the predictions, and what does that show?
+\end{exercise}
+\begin{solution}
+(a) $\alpha=\log_{10}(3.0/2.5)=\log_{10}1.2\approx0.0792$; each 10-fold increase in parameters divides the loss by 1.2, predicting $2.5/1.2\approx2.083$.\\
+(b) The reducible parts are 1.3 and 0.8, $\alpha=\log_{10}(1.3/0.8)=\log_{10}1.625\approx0.211$; the predicted reducible part is $0.8/1.625\approx0.492$, loss $\approx2.192$.\\
+(c) About 0.11 apart. With only two points, both models pass through the data perfectly but extrapolate differently: whether there is an irreducible term, and how big it is, must be settled with data over a wider range. This is also why $E$ is hard to pin down in the third approach.
+\end{solution}
+
+\begin{exercise}
+(The special case $\alpha=\beta$) In \eqref{eq:adv-17-chin} set $\alpha=\beta$. (a) Show that the optimal ratio $D^\star/N^\star=(B/A)^{1/\alpha}$, independent of the budget. (b) If $\alpha=\beta=0.3$, what must $B/A$ be for the optimal ratio to be 20?
+\end{exercise}
+\begin{solution}
+(a) $G=(A/B)^{1/(2\alpha)}$, and by \eqref{eq:adv-17-opt}, $D^\star/N^\star=G^{-2}(C/6)^{0}=(B/A)^{1/\alpha}$. Or directly from \eqref{eq:adv-17-balance}: $A/N^\alpha=B/D^\alpha$, i.e.\ $(D/N)^\alpha=B/A$.\\
+(b) $B/A=20^{0.3}=e^{0.3\ln20}=e^{0.899}\approx2.46$.
+\end{solution}
+
+\begin{exercise}
+(Coverage and pass@$k$) (a) With single-sample success rate $p=0.05$, how many samples does best-of-$N$ need to reach 90\% coverage? (b) For one question we drew $n=10$ samples, $c=2$ of them correct. Estimate pass@3 with \eqref{eq:adv-17-passk} and compare with the plug-in $1-(1-c/n)^3$.
+\end{exercise}
+\begin{solution}
+(a) $N\ge\ln0.1/\ln0.95=2.3026/0.05129\approx44.9$, so 45. The approximation $2.3026/0.05\approx46$ gives a similar number.\\
+(b) $1-\binom83/\binom{10}3=1-56/120\approx0.533$; the plug-in gives $1-0.8^3=0.488$. They differ: the plug-in turns the error in $\hat p$ into a systematic bias through a nonlinear function, whereas the unbiased estimator computes exactly the probability that 3 randomly chosen samples are all wrong.
+\end{solution}
+
+\begin{exercise}
+(Coding: allocation with inference demand) Change the constraint in Part 3 of the code to $6ND+2ND_{\text{inf}}=C$. Using the true parameters and $C=10^{23}$, compare by grid search the optimal $N$, $D$ and $D/N$ for $D_{\text{inf}}\in\{0,10^{12},10^{13}\}$. Write the key code and explain the trend.
+\end{exercise}
+\begin{solution}
+Key code:
+\begin{lstlisting}
+for D_inf in [0.0, 1e12, 1e13]:
+    grid = torch.logspace(8, 12, 200001)
+    D = (C - 2 * grid * D_inf) / (6 * grid)      # tokens left for training
+    Lg = torch.where(D > 0, law(grid, D.clamp(min=1.0), **TRUE), torch.tensor(float("inf")))
+    i = Lg.argmin()
+    print(D_inf, grid[i].item(), D[i].item(), (D[i] / grid[i]).item())
+\end{lstlisting}
+Running it we obtained (three significant figures): with $D_{\text{inf}}=0$, $N\approx1.46\times10^{10}$ and $D/N\approx78$; with $D_{\text{inf}}=10^{12}$, $N\approx9.5\times10^9$ and $D/N\approx151$; with $D_{\text{inf}}=10^{13}$, $N\approx2.8\times10^9$ and $D/N\approx973$. The larger the inference demand, the more ``expensive'' parameters become, so the optimal model is smaller and trained on more tokens, at the price of a slightly higher training loss (the cost of lowering the total bill).
+\end{solution}
+
+\begin{exercise}
+(Open question: is emergence a ``mirage''?) Suppose the per-token accuracy $p$ rises smoothly with scale, but the evaluation requires a 10-token answer to be \textbf{exactly right}. Compute the exact-match rate for $p=0.5,0.8,0.9,0.95$, and discuss how this relates to ``emergent abilities''.
+\end{exercise}
+\begin{solution}
+The exact-match rate is about $p^{10}$: $0.5^{10}\approx0.001$, $0.8^{10}\approx0.107$, $0.9^{10}\approx0.349$, $0.95^{10}\approx0.599$. Over the long stretch where $p$ rises from 0.5 to 0.8 the exact-match rate is almost zero, and then it ``suddenly'' takes off, which looks like an ability emerging. Schaeffer et al.\ (2023) argued on this basis that some emergence comes from nonlinear or discontinuous evaluation metrics, and that switching to continuous metrics (such as token-level log-likelihood) makes the curves smooth. But this does not mean all emergence is illusory: for users only a fully correct answer is useful, so the threshold behaviour is a real experience; and on some tasks even continuous metrics change sharply. Good research reports both continuous and discrete metrics.
+\end{solution}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item The scaling-law and data lectures of Stanford CS336 (Language Modeling from Scratch): \href{https://stanford-cs336.github.io/spring2025/}{stanford-cs336.github.io/spring2025}
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing}, 3rd edition draft, the chapter on large language models (including scaling laws): \href{https://web.stanford.edu/~jurafsky/slp3/}{web.stanford.edu/\textasciitilde jurafsky/slp3}
+\end{itemize}

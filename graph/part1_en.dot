@@ -11,6 +11,9 @@ digraph KG {
     gd [label="Gradient descent / SGD", fillcolor="#E8E8E8"];
     entropy [label="Entropy & cross-entropy", fillcolor="#E8E8E8"];
     mle [label="Maximum likelihood", fillcolor="#E8E8E8"];
+    kl [label="KL divergence", fillcolor="#E8E8E8"];
+    autodiff [label="Automatic differentiation", fillcolor="#E8E8E8"];
+    map [label="MAP & conjugate priors", fillcolor="#E8E8E8"];
   }
   subgraph cluster_classic { label="Classical statistical NLP"; style="rounded,dashed"; color="#999999"; fontsize=15;
     token [label="Tokenization", fillcolor="#FFE0B2"];
@@ -25,6 +28,8 @@ digraph KG {
     logreg [label="Logistic regression", fillcolor="#FFE0B2"];
     softmax [label="Softmax", fillcolor="#FFE0B2"];
     reg [label="Regularization", fillcolor="#FFE0B2"];
+    zipf [label="Zipf's and Heaps' laws", fillcolor="#FFE0B2"];
+    kn [label="Kneser-Ney smoothing", fillcolor="#FFE0B2"];
   }
   subgraph cluster_repr { label="Representation learning"; style="rounded,dashed"; color="#999999"; fontsize=15;
     onehot [label="One-hot vector", fillcolor="#C8E6C9"];
@@ -36,6 +41,7 @@ digraph KG {
     ffnn [label="Feed-forward NN", fillcolor="#C8E6C9"];
     backprop [label="Backpropagation", fillcolor="#C8E6C9"];
     ctxemb [label="Contextual embeddings", fillcolor="#C8E6C9"];
+    init [label="Initialization (Xavier/He)", fillcolor="#C8E6C9"];
   }
   subgraph cluster_seq { label="Sequence models"; style="rounded,dashed"; color="#999999"; fontsize=15;
     tagging [label="Sequence tagging", fillcolor="#B3E5FC"];
@@ -49,19 +55,33 @@ digraph KG {
     decode [label="Decoding (beam, top-p)", fillcolor="#B3E5FC"];
     bleu [label="BLEU", fillcolor="#B3E5FC"];
     attn [label="Attention", fillcolor="#B3E5FC"];
+    fwdbwd [label="Forward-backward", fillcolor="#B3E5FC"];
+    em [label="EM / Baum-Welch", fillcolor="#B3E5FC"];
+    bptt [label="BPTT", fillcolor="#B3E5FC"];
+    gradclip [label="Gradient clipping", fillcolor="#B3E5FC"];
+    semiring [label="Semiring DP", fillcolor="#B3E5FC"];
   }
   subgraph cluster_struct { label="Syntactic structure"; style="rounded,dashed"; color="#999999"; fontsize=15;
     cfg [label="CFG / PCFG", fillcolor="#D7CCC8"];
     cky [label="CKY", fillcolor="#D7CCC8"];
     dep [label="Dependency parsing", fillcolor="#D7CCC8"];
     shiftreduce [label="Transition-based", fillcolor="#D7CCC8"];
+    chomsky [label="Chomsky hierarchy", fillcolor="#D7CCC8"];
+    insideout [label="Inside-outside algorithm", fillcolor="#D7CCC8"];
+    mst [label="Maximum spanning tree (Chu-Liu/Edmonds)", fillcolor="#D7CCC8"];
   }
   selfattn [label="Self-attention", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   bpe [label="Subword (BPE)", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   bert [label="BERT / MLM", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   dense [label="Dense retrieval", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  contrast [label="Contrastive learning", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   bench [label="Benchmarks", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   ssm [label="SSM (Mamba)", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  linattn [label="Linear attention", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  sigtest [label="Significance testing (McNemar, bootstrap)", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  swiglu [label="SwiGLU gating", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  policygrad [label="Policy gradient (REINFORCE)", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  zeroshot [label="Zero-shot classification", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   prob -> bayes [label="foundation"];
   prob -> lm [label="foundation"];
   prob -> mle [label="foundation"];
@@ -118,4 +138,41 @@ digraph KG {
   ctxemb -> dense [label="encoder", style=dashed, color="#AAAAAA"];
   prf -> bench [label="metric", style=dashed, color="#AAAAAA"];
   rnn -> ssm [label="similar idea", style=dashed, color="#AAAAAA"];
+  entropy -> kl [label="generalizes to"];
+  kl -> mle [label="equivalent to"];
+  deriv -> autodiff [label="automated as"];
+  autodiff -> backprop [label="reverse mode"];
+  zipf -> smooth [label="causes sparsity"];
+  zipf -> bpe [label="vocabulary growth", style=dashed, color="#AAAAAA"];
+  chomsky -> cfg [label="includes"];
+  chomsky -> ngram [label="finite-state"];
+  smooth -> kn [label="best method"];
+  kn -> ppl [label="lowers"];
+  mle -> map [label="+ prior"];
+  map -> smooth [label="explains"];
+  map -> reg [label="explains"];
+  init -> ffnn [label="enables training"];
+  init -> vanish [label="mitigates"];
+  w2v -> ppmi [label="implicitly factorizes"];
+  hmm -> fwdbwd [label="algorithm"];
+  viterbi -> fwdbwd [label="also DP"];
+  fwdbwd -> em [label="used for"];
+  mle -> em [label="generalizes to"];
+  em -> hmm [label="trains"];
+  fwdbwd -> crf [label="used for"];
+  backprop -> bptt [label="generalizes to"];
+  bptt -> rnn [label="trains"];
+  bptt -> vanish [label="problem"];
+  gradclip -> vanish [label="tames exploding"];
+  ffnn -> swiglu [label="improves", style=dashed, color="#AAAAAA"];
+  prob -> sigtest [label="foundation", style=dashed, color="#AAAAAA"];
+  cky -> insideout [label="max replaced by sum"];
+  insideout -> cfg [label="estimates"];
+  dep -> mst [label="method"];
+  softmax -> contrast [label="loss", style=dashed, color="#AAAAAA"];
+  logreg -> zeroshot [label="similar idea", style=dashed, color="#AAAAAA"];
+  viterbi -> semiring [label="generalizes to"];
+  cky -> semiring [label="generalizes to"];
+  linattn -> rnn [label="similar idea", style=dashed, color="#AAAAAA"];
+  mle -> policygrad [label="reward-weighted", style=dashed, color="#AAAAAA"];
 }

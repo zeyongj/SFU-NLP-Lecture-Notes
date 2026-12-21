@@ -1,0 +1,281 @@
+\advsection{对比学习、融合的代价与视觉指令微调}
+\label{sec:adv-22}
+
+本节假设你已熟悉线性代数、多元微积分和基础概率，并读过本章前面的入门部分（CLIP、融合方式、LLaVA/BLIP-2 的直观介绍）；这里把那些直觉写成严格的公式、算清参数和计算量，再动手实现一个“迷你 CLIP”。
+
+\subsection{完整推导}
+
+\paragraph{1. 对称 InfoNCE 损失}
+设一批有 $N$ 对图文 $(I_i,T_i)$。图像编码器 $f$ 和文本编码器 $g$ 输出向量后做 $L_2$ 归一化：
+$\bm u_i=f(I_i)/\|f(I_i)\|$，$\bm v_j=g(T_j)/\|g(T_j)\|$，于是 $\bm u_i^\top\bm v_j$ 就是余弦相似度，取值在 $[-1,1]$。
+引入\textbf{温度}（temperature）$\tau>0$，定义相似度矩阵（logits）
+\begin{equation}
+s_{ij}=\frac{\bm u_i^\top\bm v_j}{\tau},\qquad \tau=e^{-t}\ \ (t\ \text{是可学习的标量}).
+\label{eq:adv-22-logits}
+\end{equation}
+把第 $i$ 行看成“给图像 $i$ 在 $N$ 段文字里选正确的那一段”的 $N$ 类分类问题，正确答案是 $j=i$；同样第 $j$ 列是“给文字 $j$ 选图”。CLIP 的损失是两个方向交叉熵的平均：
+\begin{equation}
+\mathcal L=\frac{1}{2N}\sum_{i=1}^N\Big[-\log\frac{e^{s_{ii}}}{\sum_{j}e^{s_{ij}}}\Big]+\frac{1}{2N}\sum_{j=1}^N\Big[-\log\frac{e^{s_{jj}}}{\sum_{i}e^{s_{ij}}}\Big].
+\label{eq:adv-22-infonce}
+\end{equation}
+这种“在一批候选里认出正例”的交叉熵叫 \textbf{InfoNCE}（info noise-contrastive estimation）。
+
+\paragraph{2. 对 logits 的梯度：难负例自动被重视}
+只看图到文方向 $\mathcal L_{\text{i2t}}=\frac1N\sum_i\big(-s_{ii}+\log\sum_j e^{s_{ij}}\big)$。记行内 softmax 概率 $p_{ij}=e^{s_{ij}}/\sum_{k}e^{s_{ik}}$。对 $s_{ij}$ 求导：$-s_{ii}$ 只在 $j=i$ 时贡献 $-1$；$\log\sum_k e^{s_{ik}}$ 的导数是 $p_{ij}$。所以
+\begin{equation}
+\frac{\partial\mathcal L_{\text{i2t}}}{\partial s_{ij}}=\frac1N\big(p_{ij}-\delta_{ij}\big).
+\label{eq:adv-22-grad-s}
+\end{equation}
+解读：正例 $s_{ii}$ 的梯度是 $(p_{ii}-1)/N\le0$，梯度下降会把它往上推；每个负例 $s_{ij}$ 被往下推的力度正比于 $p_{ij}$，也就是模型\textbf{越容易把它误认成正例，推得越狠}。这就是“难负例挖掘”自动内置在 softmax 里的原因。
+
+再用链式法则得到对图像向量的梯度（暂时忽略归一化带来的投影）：$s_{ij}=\bm u_i^\top\bm v_j/\tau$，所以
+\[
+\frac{\partial\mathcal L_{\text{i2t}}}{\partial\bm u_i}=\frac{1}{N\tau}\sum_j(p_{ij}-\delta_{ij})\bm v_j=\frac{1}{N\tau}\Big(\underbrace{\textstyle\sum_j p_{ij}\bm v_j}_{\text{负例的加权平均}}-\bm v_i\Big).
+\]
+负梯度方向是 $\bm v_i-\mathbb E_{p}[\bm v]$：把 $\bm u_i$ 拉向自己的文字、推离“模型当前以为像的那些文字”的平均位置。若考虑归一化，$\bm u=\bm a/\|\bm a\|$ 的雅可比是 $(I-\bm u\bm u^\top)/\|\bm a\|$，它只把梯度中平行于 $\bm u$ 的分量去掉（在单位球面上只能“转动”）。
+
+\paragraph{3. 可学习温度的梯度}
+因为 $s_{ij}=e^{t}\,c_{ij}$（$c_{ij}=\bm u_i^\top\bm v_j$），有 $\partial s_{ij}/\partial t=s_{ij}$，于是
+\begin{equation}
+\frac{\partial\mathcal L_{\text{i2t}}}{\partial t}=\sum_{i,j}\frac{\partial\mathcal L_{\text{i2t}}}{\partial s_{ij}}\,s_{ij}=\frac1N\sum_i\Big(\mathbb E_{j\sim p_{i\cdot}}[s_{ij}]-s_{ii}\Big).
+\label{eq:adv-22-temp}
+\end{equation}
+如果正例的相似度普遍高于模型分布下的平均相似度（模型基本排对了），这个导数为负，梯度下降就会\textbf{增大} $t$、\textbf{降低}温度，让分布更尖锐；排不对时则相反。CLIP 把 $\tau$ 初始化为 $0.07$（即 $t=\log(1/0.07)\approx2.66$），并把 $1/\tau$ 截断在 $100$ 以内，防止训练不稳定。
+
+\paragraph{4. 两个有用的事实}
+(a) 初始化时如果所有 $s_{ij}$ 相等，则每行 $p_{ij}=1/N$，损失恰为 $\log N$。所以批量为 $32768$ 时初始损失约为 $\ln 32768=15\ln2\approx10.40$。
+(b) 已有理论结果（van den Oord 等 2018；Poole 等 2019）表明，在合适条件下 $I(\bm U;\bm V)\ge\log N-\mathcal L_{\text{InfoNCE}}$：InfoNCE 是互信息的一个下界，而且这个下界\textbf{最多只能到} $\log N$。这从一个角度解释了为什么对比学习偏爱大批量。
+
+\paragraph{5. 零样本分类 = 用文本编码器“生成”线性分类器}
+对 $C$ 个类别各写一个提示（如“a photo of a \{label\}”），得到归一化文本向量 $\bm w_1,\dots,\bm w_C$。对图像向量 $\bm u$，
+\begin{equation}
+p(y=c\mid I)=\frac{\exp(\bm u^\top\bm w_c/\tau)}{\sum_{c'}\exp(\bm u^\top\bm w_{c'}/\tau)},\qquad \hat y=\argmax_c\ \bm u^\top\bm w_c .
+\label{eq:adv-22-zeroshot}
+\end{equation}
+这正是一个多类逻辑回归（第 5 章），只不过权重向量 $\bm w_c$ 不是训练出来的，而是\textbf{由文本编码器根据类名生成}的（可以把文本编码器看成一个“超网络”）。由于 $\tau$ 对所有类相同，$\argmax$ 与 $\tau$ 无关，即“找最近的文本向量”。\textbf{提示集成}：每类写 $M$ 个模板，把它们的归一化向量取平均再归一化，相当于在嵌入空间里求类别的“中心”。
+
+\paragraph{6. 融合的参数账：全双线性与低秩分解}
+设图像向量 $\bm x\in\R^{m}$、问题向量 $\bm y\in\R^{n}$，输出 $o$ 维（如 VQA 的 $o$ 个候选答案）。\textbf{双线性池化}的第 $k$ 个输出是
+\[
+z_k=\bm x^\top W_k\bm y=\sum_{a,b}W_{k,ab}\,x_a y_b,\qquad W\in\R^{o\times m\times n},
+\]
+参数量 $omn$。课程的例子 $o=3000$，$m=n=2048$：$3000\times2048\times2048=12{,}582{,}912{,}000\approx1.26\times10^{10}$。
+
+\textbf{低秩分解}：令 $W_k=\sum_{r=1}^{d}P_{rk}\,\bm a_r\bm b_r^\top$（秩至多 $d$）。代入得
+\begin{equation}
+z_k=\sum_{r=1}^{d}P_{rk}\,(\bm a_r^\top\bm x)(\bm b_r^\top\bm y)\quad\Longleftrightarrow\quad \bm z=P^\top\big((A^\top\bm x)\odot(B^\top\bm y)\big),
+\label{eq:adv-22-lowrank}
+\end{equation}
+其中 $A\in\R^{m\times d}$，$B\in\R^{n\times d}$，$P\in\R^{d\times o}$，$\odot$ 是逐元素乘。也就是说：\textbf{先把两个向量各自投影到 $d$ 维，再逐元素相乘，最后线性输出}，就等价于一个秩 $\le d$ 的双线性层。参数量从 $omn$ 降为 $(m+n)d+do$。取 $d=1000$：$2\times2048\times1000+1000\times3000=7{,}096{,}000$，约为全双线性的 $1/1773$。（这正是 Kim 等 2017 提出的低秩双线性池化 MLB 的思想；另一条路线是用随机哈希做压缩的 MCB。）
+
+\paragraph{7. 视觉指令微调的架构}
+以 LLaVA 为代表的“编码器 + 投影器 + LLM”可以写成三步：
+\begin{align}
+Z&=\mathrm{ViT}(I)\in\R^{N_p\times d_v} &&\text{（图像切成 $N_p$ 个小块，每块一个向量）}\nonumber\\
+H&=\mathrm{Proj}(Z)\in\R^{N_p\times d_{\text{LM}}} &&\text{（线性层或两层 MLP，映射到 LLM 的词向量空间）}\nonumber\\
+\mathcal L&=-\sum_{t\in\text{回答}}\log p_\theta\big(x_t\mid H,\ x_{\text{指令}},\ x_{<t}\big) &&\text{（只在回答的词元上算交叉熵）}.
+\label{eq:adv-22-llava}
+\end{align}
+图像块向量 $H$ 被当成“外语词”插入到文字序列前面。分辨率 $224$、块大小 $14$ 的 ViT 产生 $(224/14)^2=256$ 个视觉词元；分辨率 $336$ 时是 $24^2=576$ 个。训练通常分两阶段：先冻结 ViT 和 LLM，只训练投影器做图文对齐；再解冻 LLM（或用 LoRA）做指令微调。BLIP-2 则在中间放一个 Q-Former：用一组固定数量的可学习查询向量通过交叉注意力“读取”图像特征，把任意多的图像块\textbf{压缩成固定数量}的视觉词元。
+
+\subsection{复杂度分析}
+
+记批量 $N$、嵌入维 $d$、类别数 $C$、库中图片数 $M$、视觉词元数 $N_p$、文字长度 $T$、LLM 层数 $\ell$、隐藏维 $d_{\text{LM}}$。
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+操作 & 时间 & 内存 / 参数\\
+\midrule
+CLIP 一个批次的相似度矩阵 & $O(N^2d)$ & $O(N^2)$ 个 logits\\
+零样本分类（类别向量预先算好） & 每张图 $O(Cd)$ & $O(Cd)$\\
+以文搜图（暴力检索） & 每次查询 $O(Md)$ & $O(Md)$（可改用近似最近邻）\\
+全双线性融合 & $O(omn)$ & $omn$ 参数\\
+低秩双线性融合（秩 $d$） & $O((m+n)d+do)$ & $(m+n)d+do$ 参数\\
+拼接 + 线性层 & $O((m+n)o)$ & $(m+n)o$ 参数（无乘性交互）\\
+LLaVA 式前向（$D=d_{\text{LM}}$） & $O\big(\ell[(N_p{+}T)^2D+(N_p{+}T)D^2]\big)$ & KV 缓存 $O(\ell(N_p{+}T)D)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+两点值得注意：(1) $N=32768$ 时 $N^2\approx1.07\times10^9$，相似度矩阵本身就很大，实际训练要把批次分到多张 GPU 上，各自算一块再汇总；(2) 视觉词元数 $N_p$ 直接进入注意力的平方项，这就是 BLIP-2 用 32 个查询压缩、以及后来很多工作研究“视觉词元剪枝”的原因。
+
+\subsection{PyTorch 实现：一个迷你 CLIP}
+
+我们造一个“合成世界”：隐藏概念 $\bm z\in\R^8$ 被两个带噪声的“传感器”观测到——一个产生 32 维“图像特征”，一个产生 24 维“文字特征”。两个小 MLP 编码器把它们映射到 16 维单位球面，用式~\eqref{eq:adv-22-infonce} 训练，温度可学习。训练前后分别在 500 对\textbf{没见过的}测试对上测图到文的 Recall@1（在 500 个候选中选对的比例），以及零样本分类：用 $z$ 前两维的正负号定义 4 类，每类用“类中心的文字特征”当提示。
+
+\begin{lstlisting}
+import torch, torch.nn as nn, torch.nn.functional as F
+
+torch.manual_seed(0); torch.set_num_threads(1)
+# Synthetic "world": a hidden concept z (8-dim) is seen by two noisy sensors.
+D_Z, D_IMG, D_TXT, D_EMB, N_TR, N_TE = 8, 32, 24, 16, 2000, 500
+A_img, A_txt = torch.randn(D_Z, D_IMG), torch.randn(D_Z, D_TXT)
+
+def make_pairs(n):
+    z = torch.randn(n, D_Z)
+    img = torch.tanh(z @ A_img) + 0.3 * torch.randn(n, D_IMG)   # "image features"
+    txt = torch.tanh(z @ A_txt) + 0.3 * torch.randn(n, D_TXT)   # "caption features"
+    return z, img, txt
+
+z_tr, img_tr, txt_tr = make_pairs(N_TR)
+z_te, img_te, txt_te = make_pairs(N_TE)
+
+def mlp(d_in):
+    return nn.Sequential(nn.Linear(d_in, 64), nn.ReLU(), nn.Linear(64, D_EMB))
+
+f_img, f_txt = mlp(D_IMG), mlp(D_TXT)
+log_scale = nn.Parameter(torch.tensor(2.659))   # log(1/0.07), as in CLIP
+
+def embed(img, txt):
+    return F.normalize(f_img(img), dim=-1), F.normalize(f_txt(txt), dim=-1)
+
+def clip_loss(u, v):
+    logits = log_scale.exp() * u @ v.t()        # (B, B) cosine sims / temperature
+    target = torch.arange(u.shape[0])           # positives on the diagonal
+    return 0.5 * (F.cross_entropy(logits, target) + F.cross_entropy(logits.t(), target))
+
+@torch.no_grad()
+def recall_at_1(img, txt):
+    u, v = embed(img, txt)
+    pred = (u @ v.t()).argmax(dim=1)            # image -> text retrieval
+    return (pred == torch.arange(len(img))).float().mean().item()
+
+@torch.no_grad()
+def zero_shot(img, z, n_cls=4):
+    # classes = sign pattern of the first two latent coordinates
+    labels = (z[:, 0] > 0).long() * 2 + (z[:, 1] > 0).long()
+    protos = torch.zeros(n_cls, D_Z)
+    for c in range(n_cls):                      # one "prompt" per class:
+        protos[c, 0] = 1.0 if c >= 2 else -1.0  # a caption of the class centre
+        protos[c, 1] = 1.0 if c % 2 == 1 else -1.0
+    prompt_txt = torch.tanh(protos @ A_txt)
+    u, v = embed(img, prompt_txt)
+    return ((u @ v.t()).argmax(1) == labels).float().mean().item()
+
+print("before: recall@1 = %.3f (chance %.3f), zero-shot acc = %.3f"
+      % (recall_at_1(img_te, txt_te), 1 / N_TE, zero_shot(img_te, z_te)))
+opt = torch.optim.Adam(list(f_img.parameters()) + list(f_txt.parameters()) + [log_scale], lr=3e-3)
+B = 256
+for epoch in range(60):
+    perm = torch.randperm(N_TR)
+    for i in range(0, N_TR, B):
+        idx = perm[i:i + B]
+        loss = clip_loss(*embed(img_tr[idx], txt_tr[idx]))
+        opt.zero_grad(); loss.backward(); opt.step()
+        with torch.no_grad():
+            log_scale.clamp_(max=4.6052)        # cap 1/T at 100, as in CLIP
+    if epoch % 20 == 19:
+        print("epoch %d  loss %.3f  1/T %.1f" % (epoch + 1, loss.item(), log_scale.exp().item()))
+print("after:  recall@1 = %.3f, zero-shot acc = %.3f"
+      % (recall_at_1(img_te, txt_te), zero_shot(img_te, z_te)))
+\end{lstlisting}
+
+\paragraph{实际运行结果}（CPU 约 4 秒）：
+\begin{lstlisting}
+before: recall@1 = 0.000 (chance 0.002), zero-shot acc = 0.244
+epoch 20  loss 0.610  1/T 19.1
+epoch 40  loss 0.374  1/T 25.6
+epoch 60  loss 0.223  1/T 32.0
+after:  recall@1 = 0.592, zero-shot acc = 0.776
+\end{lstlisting}
+解读：训练前两个编码器互不相干，Recall@1 为 0（随机水平 $1/500=0.002$），零样本准确率 0.244 接近 4 类的随机水平 0.25。训练后，在 500 个候选中一次选中正确文字的比例达到 0.592；零样本分类升到 0.776——我们\textbf{从没用类别标签训练}，只靠“文字描述类中心”就分对了大部分。同时可以看到 $1/\tau$ 从初始的约 14.3 一路升到 32：正如式~\eqref{eq:adv-22-temp} 预测的，模型排得越准，温度就被学得越低。（每轮打印的 loss 是最后一个小批次的，那一批只有 208 对，所以数值与批量 256 时不完全可比。）
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Radford 等 (2021). Learning Transferable Visual Models From Natural Language Supervision（CLIP）}]
+\textbf{问题}：传统视觉模型只能识别训练时固定的那一组类别，换一个任务就要重新标注。能不能直接用互联网上海量的“图片 + 说明文字”作为监督？\\
+\textbf{核心想法}：不去预测说明文字的每个词（作者发现那样效率低），而是只学“哪段文字配哪张图”——对称 InfoNCE，批量极大（32768），温度可学习。\\
+\textbf{怎么做}：自建约 4 亿图文对的数据集；图像编码器试了 ResNet 和 ViT 两类，文本编码器是 Transformer；零样本时用 “A photo of a \{label\}.” 等提示模板并做提示集成。\\
+\textbf{代表性结果}：论文报告，零样本 CLIP 在 ImageNet 上与原始的全监督 ResNet-50 准确率相当，而且没用 ImageNet 的任何训练样本；在分布偏移的数据集上比同等 ImageNet 准确率的监督模型稳健得多。\\
+\textbf{局限与后续批评}：作者自己指出，在细粒度分类、数物体个数、抽象推理等任务上表现差，对提示措辞敏感，并分析了网络数据带来的社会偏见。后续工作（如 ALIGN、SigLIP 把 softmax 换成逐对的 sigmoid 损失）继续改进。\\
+\textbf{阅读重点}：第 2 节的伪代码（不到 20 行就是整个训练目标）、为什么对比目标比生成目标数据效率高的那张图、以及“提示工程”一节。\\
+链接：\href{https://arxiv.org/abs/2103.00020}{arXiv:2103.00020}
+\end{paperbox}
+
+\begin{paperbox}[title={Li, Li, Savarese, Hoi (2023). BLIP-2: Bootstrapping Language-Image Pre-training with Frozen Image Encoders and Large Language Models}]
+\textbf{问题}：从头端到端训练视觉--语言大模型太贵。能不能直接复用已经训练好的图像编码器和 LLM？难点是两者都冻结时，它们之间存在“模态鸿沟”。\\
+\textbf{核心想法}：在两个冻结模型之间放一个轻量的 \textbf{Q-Former}：一组可学习的查询向量通过交叉注意力从图像特征中提取信息，输出固定数量的向量，再经线性层送进 LLM 当作“软提示”。\\
+\textbf{怎么做}：两阶段预训练。第一阶段只连图像编码器，用图文对比、图文匹配和以图为条件的文字生成三个目标，让查询学会提取“与文字相关”的视觉信息；第二阶段接上冻结的 LLM（论文用了 OPT 和 FlanT5），用语言建模目标训练。\\
+\textbf{代表性结果}：论文报告，可训练参数远少于 Flamingo 等模型，却在零样本 VQAv2 上超过了它们，并能做基于图像的指令跟随式对话。\\
+\textbf{局限}：继承了冻结 LLM 的幻觉和偏见；固定数量的查询可能丢掉细节（如小字、细小物体）。\\
+\textbf{阅读重点}：Q-Former 的三种注意力掩码（不同目标下查询和文字能互相看到多少），以及“冻结 + 小桥接模块”这一思路与第 13 章 PEFT 的相似之处。\\
+链接：\href{https://arxiv.org/abs/2301.12597}{arXiv:2301.12597}
+\end{paperbox}
+
+\begin{paperbox}[title={Liu, Li, Wu, Lee (2023). Visual Instruction Tuning（LLaVA）}]
+\textbf{问题}：指令微调让 LLM 会听话（第 15 章），但缺少“看图 + 指令”形式的训练数据。\\
+\textbf{核心想法}：用纯文本的 GPT-4 \textbf{合成}多模态指令数据——把 COCO 图片的说明文字和物体框坐标写成文字交给 GPT-4，让它生成对话、细节描述和复杂推理三类问答。\\
+\textbf{怎么做}：CLIP ViT-L/14 视觉编码器 + 一个线性投影层 + Vicuna 语言模型（式~\eqref{eq:adv-22-llava}）。第一阶段冻结两端，只用图文对训练投影层；第二阶段在约 15.8 万条合成指令数据上微调投影层和 LLM。\\
+\textbf{代表性结果}：展示了类似多模态 GPT-4 的看图对话能力；论文报告在 ScienceQA 上与 GPT-4 组合后达到当时最好成绩。后续的 LLaVA-1.5 把线性投影换成两层 MLP、加入学术 VQA 数据，成为大量开源视觉语言模型的基础配方。\\
+\textbf{局限与批评}：用 GPT-4 当评委的评测可能有偏；模型容易“看图说瞎话”（物体幻觉）；合成数据的质量受限于文字化描述能携带的信息。\\
+\textbf{阅读重点}：数据生成的提示设计（作者给出了模板），以及两阶段训练中各自冻结什么、为什么。\\
+链接：\href{https://arxiv.org/abs/2304.08485}{arXiv:2304.08485}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（推导）证明对称 InfoNCE 在所有 $s_{ij}$ 都相等时等于 $\log N$；并用式~\eqref{eq:adv-22-grad-s} 说明，若某一行里 $s_{ii}$ 远大于其余元素，这一行对梯度的贡献趋于 0。
+\end{exercise}
+\begin{solution}
+若 $s_{ij}\equiv s$，每一行 softmax 都是均匀的，$p_{ii}=1/N$，于是两个方向的每一项都是 $-\log(1/N)=\log N$，平均后仍是 $\log N$。若 $s_{ii}-s_{ij}\to\infty$（$j\ne i$），则 $p_{ii}\to1$、$p_{ij}\to0$，由式~\eqref{eq:adv-22-grad-s} 每个 $\partial\mathcal L/\partial s_{ij}=(p_{ij}-\delta_{ij})/N\to0$。也就是说，已经“学会”的样本不再产生梯度，训练的力气自动集中在还没分清的样本上。
+\end{solution}
+
+\begin{exercise}
+（计算）某一行的余弦相似度为：正例 $0.8$，三个负例 $0.6,\ 0.2,\ 0.0$（$N=4$）。分别在 $\tau=1$ 和 $\tau=0.1$ 时计算正例的概率 $p_{ii}$ 和这一行的损失。温度起了什么作用？
+\end{exercise}
+\begin{solution}
+$\tau=1$：$e^{0.8},e^{0.6},e^{0.2},e^{0}=2.2255,1.8221,1.2214,1$，和为 $6.2690$，$p_{ii}=0.355$，损失 $-\ln0.355=1.036$。\\
+$\tau=0.1$：logits 为 $8,6,2,0$，$e^8=2980.96$，$e^6=403.43$，$e^2=7.39$，$e^0=1$，和为 $3392.78$，$p_{ii}=0.879$，损失 $0.129$。\\
+余弦相似度只在 $[-1,1]$ 之间，差距很小；低温度把这些小差距放大，使 softmax 足够“尖”。温度太高则正例永远拿不到高概率，温度太低则梯度集中在极少数难负例上，训练不稳定——所以 CLIP 让它可学习并设了上限。
+\end{solution}
+
+\begin{exercise}
+（计算）设 $m=n=2048$、$o=3000$。分别计算：(a) 全双线性池化，(b) 秩 $d=1000$ 的低秩双线性（式~\eqref{eq:adv-22-lowrank}），(c) 拼接后接一个线性层，三者的参数量（忽略偏置）。(b) 相比 (c) 多了什么能力？
+\end{exercise}
+\begin{solution}
+(a) $3000\times2048\times2048=12{,}582{,}912{,}000$。(b) $2048\times1000+2048\times1000+1000\times3000=7{,}096{,}000$。(c) $(2048+2048)\times3000=12{,}288{,}000$。\\
+(b) 的参数甚至比 (c) 少，但 (c) 的输出是 $\bm x$ 和 $\bm y$ 各自线性函数的和，无法表达“图里有红色\textbf{并且}问题问颜色”这种\textbf{乘性交互}；(b) 中的 $(A^\top\bm x)\odot(B^\top\bm y)$ 让每个输出都是 $x_a y_b$ 型二次项的组合（秩受限），保留了双线性模型的核心表达能力。
+\end{solution}
+
+\begin{exercise}
+（计算）一个 LLaVA 式模型用块大小 14 的 ViT。(a) 分辨率 336 时有多少视觉词元？(b) 若文字提示有 100 个词元，与只用 BLIP-2 式 32 个查询词元相比，注意力中 $(N_p+T)^2$ 项大约差几倍？
+\end{exercise}
+\begin{solution}
+(a) $(336/14)^2=24^2=576$。(b) $(576+100)^2=676^2=456{,}976$；$(32+100)^2=132^2=17{,}424$；比值约 $26.2$ 倍。所以高分辨率图像的主要开销往往在视觉词元上，压缩视觉词元是多模态模型提速的关键之一。
+\end{solution}
+
+\begin{exercise}
+（编程）在本节代码中加入：(a) 文到图方向的 Recall@1；(b) VSE++ 式的“最难负例”间隔损失 $\sum_i\max(0,\alpha-s_{ii}+\max_{j\ne i}s_{ij})$（用余弦相似度，$\alpha=0.2$），与 InfoNCE 比较效果。
+\end{exercise}
+\begin{solution}
+关键几行：
+\begin{lstlisting}
+# (a) text -> image: transpose the similarity matrix
+pred_t2i = (v @ u.t()).argmax(dim=1)
+
+# (b) hardest-negative hinge loss on cosine similarities
+def vsepp_loss(u, v, margin=0.2):
+    s = u @ v.t()
+    pos = s.diag()
+    neg = s - 1e9 * torch.eye(len(s))          # remove positives
+    l_i2t = (margin - pos + neg.max(dim=1).values).clamp(min=0)
+    l_t2i = (margin - pos + neg.max(dim=0).values).clamp(min=0)
+    return (l_i2t + l_t2i).mean()
+\end{lstlisting}
+我们用完全相同的设置（种子、学习率、60 轮）实际跑了 (b)：测试集 Recall@1 在第 20 轮左右达到约 0.61，之后缓慢回落，到第 60 轮为 0.570，零样本准确率 0.780；InfoNCE 版本是 0.592 和 0.776。所以在这个简单的玩具数据上两者不相上下。差别在于梯度的分配方式：最难负例损失每个样本只从\textbf{一个}负例得到梯度，并且一旦间隔满足就完全不再更新；InfoNCE 按 $p_{ij}$ 把梯度分给所有负例。数据更难、更嘈杂时，这种差别会变得重要（例如最难负例可能其实是一个标注错误的正例）。
+\end{solution}
+
+\begin{exercise}
+（开放问题）CLIP 把“狗”这个词和狗的照片对齐了。它是否解决了本章开头的符号接地问题？请结合 Bender 与 Koller（2020）的观点（见第 23 章进阶部分）讨论。
+\end{exercise}
+\begin{solution}
+参考思路：CLIP 确实把词连到了\textbf{感知}（像素统计），比纯文本模型多了一种接地；但它没有连到\textbf{动作}和\textbf{交际意图}，也不知道“狗会咬人”这类因果和物理属性。它学到的是“网上的文字如何描述网上的图片”，带有数据的偏差（比如对罕见物体或非西方场景的描述较差）。一个合理的立场是：接地是分程度的，CLIP 提供了“感知接地”，而机器人、3D 场景、交互式学习（本章助教报告的内容）是在补“动作接地”。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Stanford CS231n 和 CS224n 课程网站（\url{https://cs231n.stanford.edu}，\url{https://web.stanford.edu/class/cs224n/}）中关于自监督、视觉与语言的讲座。
+  \item Jurafsky \& Martin,《Speech and Language Processing》第 3 版草稿（\url{https://web.stanford.edu/~jurafsky/slp3/}）中关于嵌入和对比学习的章节。
+\end{itemize}

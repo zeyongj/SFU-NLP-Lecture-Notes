@@ -1,0 +1,5 @@
+{"nodes": [["computeopt", "计算最优分配（C≈6ND）", "Compute-optimal allocation (C = 6ND)", "scale"],
+           ["bestofn", "best-of-N 覆盖率与 pass@k", "Best-of-N coverage & pass@k", "scale"]],
+ "edges": [["scaling", "computeopt", "推导出", "derives"],
+           ["computeopt", "chinchilla", "实例", "instance"],
+           ["bestofn", "tts", "基础", "foundation"]]}

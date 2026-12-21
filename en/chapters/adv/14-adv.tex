@@ -1,0 +1,326 @@
+\advsection{The Mathematics of RoPE, Normalization, Gating, the KV Cache and Mixture of Experts}
+\label{sec:adv-14}
+
+This section assumes linear algebra (orthogonal and block matrices), multivariable calculus (Jacobians) and basic probability; the intuitive introduction to each component is in the beginner part of this chapter (Chapter~\ref{ch:modern}). We derive each "component" properly and then use concrete numbers to see how much memory and compute it saves.
+
+\subsection{Derivations}
+
+\subsubsection{RoPE: deriving rotation from a "relative position only" requirement}
+
+\paragraph{The requirement.} We want a function $f(\bm q,m)$ that injects position $m$ into a query (or key) vector so that the attention score depends only on content and relative position:
+\[
+\langle f(\bm q,m),\,f(\bm k,n)\rangle=g(\bm q,\bm k,m-n).
+\]
+
+\paragraph{Derivation in two dimensions.} Treat a 2-D vector as a complex number, $\bm q\leftrightarrow q=|q|e^{i\Theta(q)}$. We ask for a stronger condition: the complex product $f(q,m)\overline{f(k,n)}=G(q,k,m-n)$ depends only on $m-n$ (its real part is exactly the dot product). We also require $f(q,0)=q$. Writing $f(q,m)=R(q,m)e^{i\Phi(q,m)}$ in polar form gives two equations:
+\begin{align}
+R(q,m)R(k,n)&=R_G(q,k,m-n),\label{eq:adv-14-mod}\\
+\Phi(q,m)-\Phi(k,n)&=\Phi_G(q,k,m-n).\label{eq:adv-14-ang}
+\end{align}
+Set $n=m$ in \eqref{eq:adv-14-mod}: $R(q,m)R(k,m)=R_G(q,k,0)=R(q,0)R(k,0)=|q||k|$; taking $k=q$ gives $R(q,m)=|q|$, i.e.\ \textbf{the map does not change length}. Set $n=m$ in \eqref{eq:adv-14-ang}: $\Phi(q,m)-\Phi(k,m)=\Theta(q)-\Theta(k)$, so $\varphi(m):=\Phi(q,m)-\Theta(q)$ does not depend on the vector. Now set $n=m-1$: $\varphi(m)-\varphi(m-1)=\Phi_G(q,k,1)+\Theta(k)-\Theta(q)$; the right side does not depend on $m$, so $\varphi$ is an arithmetic sequence, $\varphi(m)=m\theta$. Putting it together:
+\begin{equation}
+f(q,m)=|q|e^{i(\Theta(q)+m\theta)}=q\,e^{im\theta},
+\label{eq:adv-14-rope2d}
+\end{equation}
+that is, rotate the vector counter-clockwise by the angle $m\theta$.
+
+\paragraph{Extending to $d$ dimensions.} Split the $d$-dimensional vector into $d/2$ pairs and give pair $i$ the frequency $\theta_i=b^{-2(i-1)/d}$ (base $b$, usually $10^4$). The whole map is the block-diagonal matrix $R_m=\operatorname{diag}\big(R(m\theta_1),\dots,R(m\theta_{d/2})\big)$, where $R(\phi)$ is the 2-D rotation matrix. 2-D rotations satisfy $R(a)^\top R(b)=R(-a)R(b)=R(b-a)$, and block-diagonal matrices multiply block by block, so
+\begin{equation}
+(R_m\bm q)^\top(R_n\bm k)=\bm q^\top R_m^\top R_n\bm k=\bm q^\top R_{n-m}\bm k,
+\label{eq:adv-14-rel}
+\end{equation}
+which depends only on $n-m$. $R_m$ is orthogonal, so RoPE preserves vector length.
+
+\paragraph{Frequencies and wavelengths.} Pair $i$ has wavelength $2\pi/\theta_i$, from $2\pi$ (the fastest pair) to $2\pi b^{(d-2)/d}$ (the slowest). With $d=128$ and $b=10^4$ the longest wavelength is about $5.4\times10^4$ positions. Fast dimensions distinguish neighboring tokens; slow ones encode long distances. If $\bm q=\bm k=\bm 1$, the score is $\sum_i2\cos((m-n)\theta_i)$: it equals $d$ at distance 0 and generally shrinks as distance grows (though not strictly monotonically); this is the "long-range decay" mentioned in the beginner part. To extend the context from the training length $L$ to $L'$, \textbf{position interpolation} replaces position $m$ by $mL/L'$ so that all angles fall back into the range seen in training; another family of methods enlarges the base $b$, stretching the wavelengths of the slow dimensions.
+
+\subsubsection{RMSNorm versus LayerNorm}
+
+For $\bm x\in\R^d$, let $\mu$ be the mean, $\sigma$ the standard deviation and $\rho=\sqrt{\tfrac1d\sum_ix_i^2}$ the root mean square.
+\[
+\text{LN}(\bm x)=\bm g\odot\frac{\bm x-\mu\bm 1}{\sigma}+\bm b,\qquad
+\text{RMSNorm}(\bm x)=\bm g\odot\frac{\bm x}{\rho}.
+\]
+When $\mu=0$ we have $\sigma=\rho$, and the two coincide (with $\bm b=0$). Invariances: LN is invariant both to shifting $\bm x\to\bm x+c\bm 1$ and to scaling $\bm x\to a\bm x\ (a>0)$; RMSNorm is invariant only to scaling. RMSNorm skips one mean computation and has no bias parameter, so it is cheaper.
+
+\paragraph{The Jacobian.} Take $\bm g=\bm 1$ and $\bm y=\bm x/\rho$. From $\rho^2=\bm x^\top\bm x/d$ we get $\partial\rho/\partial\bm x=\bm x/(d\rho)$, so
+\begin{equation}
+\frac{\partial y_i}{\partial x_j}=\frac{\delta_{ij}}{\rho}-\frac{x_ix_j}{d\rho^3},\qquad
+J=\frac1\rho\Big(I-\frac{\bm x\bm x^\top}{d\rho^2}\Big)=\frac1\rho\Big(I-\frac{\bm x\bm x^\top}{\|\bm x\|^2}\Big).
+\label{eq:adv-14-rmsjac}
+\end{equation}
+$J$ is $1/\rho$ times the projection onto the subspace orthogonal to $\bm x$, so $J\bm x=0$: a perturbation along $\bm x$ (a rescaling) does not change the output, which is the differential form of scale invariance. In backprop $\partial\mathcal L/\partial\bm x=J^\top\partial\mathcal L/\partial\bm y$, so the gradient is also orthogonal to $\bm x$.
+
+\paragraph{Why pre-norm trains more easily.} With pre-norm, $\bm z_{\ell+1}=\bm z_\ell+f_\ell(\text{Norm}(\bm z_\ell))$, which unrolls to $\bm z_L=\bm z_0+\sum_{\ell}f_\ell(\cdot)$, so $\partial\bm z_L/\partial\bm z_0=I+(\text{other terms})$: there is always an identity path for the gradient. With post-norm every layer's output passes through a normalization, which breaks the identity path; early in training the gradients of deep networks are less stable, and learning-rate warm-up is needed.
+
+\subsubsection{SwiGLU}
+
+\[
+\text{FFN}_{\text{SwiGLU}}(\bm x)=\big(\text{Swish}(\bm xW_1)\odot\bm xV\big)W_2,\qquad \text{Swish}(z)=z\,\sigma(z).
+\]
+$\text{Swish}'(z)=\sigma(z)+z\sigma(z)(1-\sigma(z))=\sigma(z)\big(1+z(1-\sigma(z))\big)$; Swish can take small negative values for $z<0$ and is smooth everywhere. The role of the gate: $\bm xV$ supplies "content", $\text{Swish}(\bm xW_1)$ decides element by element how much to let through, and the output is (approximately) a product of two linear functions, which is more expressive than a single ReLU.
+
+\paragraph{Matching parameters.} A standard FFN has two matrices with hidden size $4d$, i.e.\ $2\cdot d\cdot4d=8d^2$ parameters; SwiGLU has three matrices with hidden size $h$, i.e.\ $3dh$ parameters. Setting them equal gives $h=8d/3$. LLaMA rounds this up to a multiple of 256: for $d=4096$, $8d/3\approx10923$, giving $11008=43\times256$.
+
+\subsubsection{The KV-cache memory formula}
+
+During autoregressive generation every layer stores the keys and values of all tokens generated so far. The cache size in bytes is
+\begin{equation}
+M_{\text{KV}}=2\times L\times n_{kv}\times d_h\times T\times B\times b_{\text{elem}},
+\label{eq:adv-14-kv}
+\end{equation}
+where 2 counts K and V, $L$ is the number of layers, $n_{kv}$ the number of key/value heads, $d_h$ the per-head dimension, $T$ the sequence length, $B$ the batch size and $b_{\text{elem}}$ the bytes per element (2 for fp16/bf16).
+
+\begin{example}
+Take a typical 70B-class configuration: $L=80$, 64 query heads, $d_h=128$, bf16.
+\begin{itemize}
+  \item Standard multi-head (MHA, $n_{kv}=64$): per token $2\times80\times64\times128\times2=2{,}621{,}440$ bytes $=2.5$\,MiB; 4096 tokens take 10\,GiB (for a single sequence!).
+  \item GQA ($n_{kv}=8$): 320\,KiB per token; 1.25\,GiB for 4096 tokens, 8 times smaller.
+  \item MQA ($n_{kv}=1$): 40\,KiB per token; 160\,MiB for 4096 tokens, 64 times smaller.
+\end{itemize}
+\end{example}
+
+Why does memory matter so much? To decode one new token, each layer reads the entire KV cache but performs only $O(Td)$ multiply-adds; the arithmetic intensity is low and speed is limited mainly by memory bandwidth. A smaller cache means larger batches fit and less data is read per step. MLA goes further: per layer and token it caches only a $d_c$-dimensional latent vector and a small RoPE key. In the DeepSeek-V2 paper $d_c=4d_h$ and the RoPE key has dimension $d_h/2$, so each layer caches only $4.5d_h$ elements per token, which the paper says is equivalent to GQA with only 2.25 groups.
+
+\subsubsection{Mixture of experts: top-$k$ routing and load balancing}
+
+\paragraph{Routing.} There are $E$ experts $\{F_e\}$ (each an FFN) and a router matrix $W_r\in\R^{d\times E}$. For a token representation $\bm x$, compute scores $\bm s=\bm xW_r$, let $\mathcal T$ be the indices of the $k$ largest, and set
+\begin{equation}
+\bm y=\sum_{e\in\mathcal T}g_e\,F_e(\bm x),\qquad g_e=\frac{\exp(s_e)}{\sum_{e'\in\mathcal T}\exp(s_{e'})}.
+\label{eq:adv-14-moe}
+\end{equation}
+(Mixtral takes the softmax over the $k$ selected experts like this; Switch Transformer uses $k=1$ and gates with the full-softmax probability $p_e$.) Choosing the top $k$ is not differentiable, but $g_e$ is differentiable in $\bm s$, and the router gets its gradient through it.
+
+\paragraph{The load-balancing loss.} If the router always favors a few experts, the others learn nothing and the hardware sits idle. Switch Transformer's auxiliary loss is
+\begin{equation}
+\mathcal L_{\text{aux}}=\alpha\,E\sum_{e=1}^{E}f_e\,P_e,
+\label{eq:adv-14-aux}
+\end{equation}
+where $f_e$ is the fraction of tokens in the batch dispatched to expert $e$ (a discrete count, not differentiable) and $P_e$ is the batch-average router probability for expert $e$ (differentiable). The paper uses $\alpha=0.01$. The gradient flows only through $P_e$: $\partial\mathcal L_{\text{aux}}/\partial P_e=\alpha Ef_e$, so the more heavily loaded an expert, the harder its probability is pushed down. Why is the minimum at the uniform distribution? If the router is self-consistent, $f_e\approx P_e$, and then $E\sum_ef_e^2\ge E\cdot\frac{(\sum_ef_e)^2}{E}=1$ (Cauchy--Schwarz), with equality if and only if $f_e=1/E$, where $\mathcal L_{\text{aux}}=\alpha$.
+
+\paragraph{Capacity.} Each expert processes at most $C=\text{CF}\times kN_{\text{tok}}/E$ tokens per batch (CF is the capacity factor, a bit above 1); overflow tokens are dropped and only take the residual connection. DeepSeek-V3 instead uses an "auxiliary-loss-free" scheme: each expert gets a bias used only for the top-$k$ selection, lowered when the expert is overloaded and raised when it is underloaded, so that no auxiliary loss interferes with the main objective.
+
+\subsection{Complexity}
+
+Let $T$ be the sequence length, $d$ the model dimension, $L$ the number of layers and $w$ the sliding-window size.
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Component & Time (per layer) & Note\\
+\midrule
+RoPE & $O(Td)$ & element-wise, negligible\\
+LayerNorm / RMSNorm & $O(Td)$ & RMSNorm has one fewer reduction\\
+FFN / SwiGLU & $O(Td\,h)$ & equal once parameters are matched\\
+Attention (prefill) & $O(T^2d+Td^2)$ & whole prompt at once\\
+Attention (one decode step) & $O(Td+d^2)$ & memory-bandwidth bound\\
+Sliding-window attention & $O(Twd)$ & each token sees $w$ neighbors\\
+MoE ($k$ of $E$ experts) & $O(Tkdh)$ & params $\propto E$, compute $\propto k$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Attention type & Cached elements per token per layer & e.g.\ $n_h=64,d_h=128$\\
+\midrule
+MHA & $2n_hd_h$ & 16384\\
+GQA ($n_g$ groups) & $2n_gd_h$ & 2048 ($n_g=8$)\\
+MQA & $2d_h$ & 256\\
+MLA & $d_c+d_h^R$ & 576 ($d_c=512,d_h^R=64$)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+MoE needs two separate ledgers: total parameters grow with $E$ (they must fit in memory), while per-token compute grows with $k$. For Mixtral 8$\times$7B the paper states about 47B total parameters, of which only about 13B are used per token (Exercise 5 checks this).
+
+\subsection{PyTorch implementation}
+
+The code below implements RoPE, RMSNorm and SwiGLU and runs four numerical checks: (1) after rotation $\bm q\cdot\bm k$ depends only on the position difference; (2) RoPE preserves length, and we observe long-range decay; (3) the RMSNorm output has root mean square 1; (4) a SwiGLU with hidden size $8d/3$ has the same parameter count as a ReLU MLP with hidden size $4d$.
+
+\begin{lstlisting}
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+
+def rope(x, pos, base=10000.0):
+    """Rotate pairs (x[2i], x[2i+1]) by angle pos * base^(-2i/d). x: (..., T, d)."""
+    d = x.shape[-1]
+    inv_freq = base ** (-torch.arange(0, d, 2, dtype=torch.float64) / d)   # (d/2,)
+    ang = pos.to(torch.float64)[:, None] * inv_freq[None, :]                # (T, d/2)
+    cos, sin = ang.cos(), ang.sin()
+    x1, x2 = x[..., 0::2], x[..., 1::2]
+    out = torch.empty_like(x)
+    out[..., 0::2] = x1 * cos - x2 * sin
+    out[..., 1::2] = x1 * sin + x2 * cos
+    return out
+
+class RMSNorm(nn.Module):
+    def __init__(self, d, eps=1e-6):
+        super().__init__()
+        self.g = nn.Parameter(torch.ones(d))
+        self.eps = eps
+    def forward(self, x):
+        return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.g
+
+class SwiGLU(nn.Module):
+    def __init__(self, d, hidden):
+        super().__init__()
+        self.w_gate = nn.Linear(d, hidden, bias=False)
+        self.w_up = nn.Linear(d, hidden, bias=False)
+        self.w_down = nn.Linear(hidden, d, bias=False)
+    def forward(self, x):
+        return self.w_down(F.silu(self.w_gate(x)) * self.w_up(x))
+
+# Test 1: after RoPE, q . k depends only on the offset m - n.
+d = 64
+q = torch.randn(d, dtype=torch.float64)
+k = torch.randn(d, dtype=torch.float64)
+def score(m, n):
+    qm = rope(q[None, :], torch.tensor([m]))[0]
+    kn = rope(k[None, :], torch.tensor([n]))[0]
+    return (qm @ kn).item()
+for m, n in [(5, 2), (103, 100), (1003, 1000)]:
+    print("m=%4d n=%4d  m-n=%d  score=%.10f" % (m, n, m - n, score(m, n)))
+print("offset 3 vs offset 4:", round(score(7, 4), 6), round(score(8, 4), 6))
+x = torch.randn(10, d, dtype=torch.float64)
+print("RoPE keeps norms:", torch.allclose(rope(x, torch.arange(10)).norm(dim=-1), x.norm(dim=-1)))
+
+# Test 2: long-range decay of the score for q = k = all-ones vector.
+ones = torch.ones(d, dtype=torch.float64)
+for dist in [0, 1, 4, 16, 64, 256]:
+    s = (rope(ones[None], torch.tensor([dist]))[0] @ ones).item()
+    print("distance %3d  score(ones, ones) = %7.3f" % (dist, s))
+
+# Test 3: RMSNorm output has root-mean-square 1 (gain g = 1).
+h = 5.0 * torch.randn(4, d)
+print("RMS after RMSNorm:", RMSNorm(d)(h).pow(2).mean(-1).sqrt().detach().numpy().round(4))
+
+# Test 4: SwiGLU with hidden = 8d/3 has the same parameter count as a 4d ReLU MLP.
+d_model = 96
+swiglu = SwiGLU(d_model, 8 * d_model // 3)
+relu_mlp = nn.Sequential(nn.Linear(d_model, 4 * d_model, bias=False), nn.ReLU(),
+                         nn.Linear(4 * d_model, d_model, bias=False))
+count = lambda m: sum(p.numel() for p in m.parameters())
+print("params SwiGLU(8d/3) =", count(swiglu), " ReLU MLP(4d) =", count(relu_mlp))
+print("SwiGLU output shape:", tuple(swiglu(torch.randn(2, 5, d_model)).shape))
+\end{lstlisting}
+
+The output from an actual run:
+\begin{lstlisting}
+m=   5 n=   2  m-n=3  score=2.7293522081
+m= 103 n= 100  m-n=3  score=2.7293522081
+m=1003 n=1000  m-n=3  score=2.7293522081
+offset 3 vs offset 4: 2.729352 5.617582
+RoPE keeps norms: True
+distance   0  score(ones, ones) =  64.000
+distance   1  score(ones, ones) =  61.834
+distance   4  score(ones, ones) =  47.869
+distance  16  score(ones, ones) =  38.746
+distance  64  score(ones, ones) =  27.812
+distance 256  score(ones, ones) =  22.636
+RMS after RMSNorm: [1. 1. 1. 1.]
+params SwiGLU(8d/3) = 73728  ReLU MLP(4d) = 73728
+SwiGLU output shape: (2, 5, 96)
+\end{lstlisting}
+The three scores with completely different absolute positions but the same offset 3 agree to 10 decimal places, confirming \eqref{eq:adv-14-rel}; with offset 4 the score changes. The all-ones score falls from 64 to about 23, showing long-range decay (we use float64 so that the angles near position 1000 are computed accurately enough). RMSNorm brings an input scaled up 5 times exactly back to root mean square 1. Finally, $3\times96\times256=2\times96\times384=73{,}728$, so the parameter matching holds.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Su et al. (2021). RoFormer: Enhanced Transformer with Rotary Position Embedding}]
+\textbf{Link}: \href{https://arxiv.org/abs/2104.09864}{arXiv:2104.09864}\par
+\textbf{Problem}: Absolute position encodings cannot directly express relative distance; relative position encodings (e.g.\ Shaw et al.) modify the attention computation and do not combine well with efficient variants such as linear attention.\par
+\textbf{Key idea}: Rotate queries and keys by an angle proportional to position, so that the dot product naturally depends only on relative position, i.e.\ \eqref{eq:adv-14-rope2d} and \eqref{eq:adv-14-rel} above.\par
+\textbf{How it works}: Start from the equation "the inner product depends only on relative position", solve it in the 2-D complex case, and generalize to higher dimensions with block-diagonal rotations; give an efficient element-wise implementation and show it can be used with linear attention.\par
+\textbf{Known for}: The paper reports better results or faster convergence than baselines on machine translation, BERT-style pretraining and Chinese long-text tasks. Its larger impact is that almost every major open LLM afterwards (such as the LLaMA family) adopted RoPE.\par
+\textbf{Limitations and follow-ups}: The paper admits it lacks a thorough explanation of why convergence is faster; extrapolation beyond the training length is limited, which led to position interpolation (Chen et al.\ 2023), larger bases, YaRN and other long-context extensions. RoPE was first proposed by Jianlin Su in a Chinese-language blog.\par
+\textbf{What to focus on}: The derivation in Section 3.2 and the long-range decay property in Section 3.3; compare with this section's derivation starting from equations \eqref{eq:adv-14-mod}--\eqref{eq:adv-14-ang}.
+\end{paperbox}
+
+\begin{paperbox}[title={Shazeer (2020). GLU Variants Improve Transformer}]
+\textbf{Link}: \href{https://arxiv.org/abs/2002.05202}{arXiv:2002.05202}\par
+\textbf{Problem}: The Transformer feed-forward layer uses ReLU (or GELU); is there a better choice?\par
+\textbf{Key idea}: Use the gated linear unit (GLU) of Dauphin et al.\ in the FFN and try different gate activations: ReGLU, GEGLU, SwiGLU, and Bilinear with no activation.\par
+\textbf{How it works}: Replace the FFN in a T5 setup, shrinking the hidden size to $2/3$ to keep the parameter count fixed, and compare pretraining perplexity and downstream tasks such as GLUE and SuperGLUE.\par
+\textbf{Known for}: The paper reports that GEGLU and SwiGLU give the best pretraining perplexity, with broad downstream gains. SwiGLU was later adopted by PaLM, LLaMA and others.\par
+\textbf{Limitations and follow-ups}: It is a short empirical paper; in the conclusion the author frankly says he cannot explain why these architectures work and, half-jokingly, attributes their success to "divine benevolence". Why gating helps is still an open question.\par
+\textbf{What to focus on}: How parameters are matched (hidden size shrunk to $2/3$) and the result tables; appreciate the experimental design of "fair comparison at equal parameter count".
+\end{paperbox}
+
+\begin{paperbox}[title={Ainslie et al. (2023). GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints}]
+\textbf{Link}: \href{https://arxiv.org/abs/2305.13245}{arXiv:2305.13245} (EMNLP 2023)\par
+\textbf{Problem}: Multi-query attention (MQA, Shazeer 2019) shrinks the KV cache to $1/n_h$ and decodes fast, but quality drops and training can be unstable; and training an MQA model from scratch is expensive.\par
+\textbf{Key idea}: (1) Grouped-query attention, in between the two: the $n_h$ query heads are split into $n_g$ groups, each sharing one key/value head; (2) "uptraining": convert an existing multi-head model instead of training from scratch.\par
+\textbf{How it works}: Average the key and value projection matrices of the heads within each group to form the group's shared projection, then continue training for a small fraction of the original pretraining compute (about 5\% in the paper). Experiments use T5.\par
+\textbf{Known for}: The paper reports that GQA achieves quality close to multi-head attention at speed close to MQA. LLaMA 2 (70B), Mistral and other models subsequently adopted GQA.\par
+\textbf{Limitations and follow-ups}: The number of groups $n_g$ is a trade-off hyperparameter; experiments are mainly on encoder--decoder models. DeepSeek's MLA goes further by replacing "sharing" with low-rank compression, keeping quality with an even smaller cache.\par
+\textbf{What to focus on}: The conversion method (mean pooling beats keeping one head or random initialization) and the "uptraining proportion vs quality" curve.
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Derivation) (a) Prove that 2-D rotation matrices satisfy $R(a)^\top R(b)=R(b-a)$. (b) Use this to prove \eqref{eq:adv-14-rel}. (c) Why is RoPE applied to $\bm q,\bm k$ but not to $\bm v$?
+\end{exercise}
+\begin{solution}
+(a) $R(a)^\top=\begin{pmatrix}\cos a&\sin a\\-\sin a&\cos a\end{pmatrix}=R(-a)$; rotation angles add: $R(-a)R(b)=R(b-a)$ (expand with the angle-difference identities $\cos(b-a)=\cos b\cos a+\sin b\sin a$ and so on to verify). (b) $R_m^\top R_n$ is still block diagonal, with $i$-th block $R(m\theta_i)^\top R(n\theta_i)=R((n-m)\theta_i)$, i.e.\ $R_{n-m}$. (c) Position information only needs to affect "whom to attend to and how much", i.e.\ the attention weights; value vectors carry the content being retrieved. Rotating $\bm v$ as well would mix the \textbf{absolute} position angle of the attended token into the output, breaking relativity, and values from different positions rotated into different directions would interfere when summed.
+\end{solution}
+
+\begin{exercise}
+(Calculation) A model has 32 layers, 32 query heads, $d_h=128$, GQA with 8 groups, and bf16 storage. Context length 32768, batch size 4. How large is the KV cache? What if it used standard multi-head attention?
+\end{exercise}
+\begin{solution}
+Per token: $2\times32\times8\times128\times2=131{,}072$ bytes $=128$\,KiB. Per sequence: $128\text{\,KiB}\times32768=4$\,GiB; batch of 4: 16\,GiB. Multi-head attention has $n_{kv}=32$, 4 times GQA: 64\,GiB, which together with about 15\,GB of bf16 weights already exceeds one 80\,GB GPU.
+\end{solution}
+
+\begin{exercise}
+(Calculation and derivation) Take $d=2$, $\bm x=(3,4)$, $\bm g=\bm 1$. (a) Compute the RMSNorm output. (b) Use \eqref{eq:adv-14-rmsjac} to compute the Jacobian and verify $J\bm x=0$.
+\end{exercise}
+\begin{solution}
+(a) $\rho=\sqrt{(9+16)/2}=\sqrt{12.5}\approx3.5355$, $\bm y\approx(0.8485,\,1.1314)$ (its root mean square is indeed 1). (b) $\bm x\bm x^\top/\|\bm x\|^2=\frac1{25}\begin{pmatrix}9&12\\12&16\end{pmatrix}$, so $I$ minus it is $\begin{pmatrix}0.64&-0.48\\-0.48&0.36\end{pmatrix}$; dividing by $\rho$ gives $J\approx\begin{pmatrix}0.1810&-0.1358\\-0.1358&0.1018\end{pmatrix}$. $J\bm x$: first row $0.64\times3-0.48\times4=0$, second row $-0.48\times3+0.36\times4=0$ (still 0 after dividing by $\rho$).
+\end{solution}
+
+\begin{exercise}
+(Calculation) LLaMA-13B has $d=5120$. (a) With $h=8d/3$ rounded up to a multiple of 256, what is the hidden size? (b) How many parameters does one SwiGLU feed-forward layer have?
+\end{exercise}
+\begin{solution}
+(a) $8\times5120/3\approx13653.3$, $13653.3/256\approx53.3$, rounded up to $54\times256=13824$ (matching the LLaMA-13B configuration). (b) $3\times5120\times13824=212{,}336{,}640\approx212$ million.
+\end{solution}
+
+\begin{exercise}
+(Calculation) Mixtral 8$\times$7B: 32 layers, $d=4096$, each expert a SwiGLU with hidden size 14336, 2 of 8 experts selected; attention with 32 query heads, 8 key/value heads, $d_h=128$; vocabulary 32000, input and output embeddings not shared. (a) Estimate total parameters and parameters active per token (ignore normalization and the router). (b) In some batch, 4 experts (simplified to $E=4$) have $f=P=(0.4,0.3,0.2,0.1)$; compute $E\sum f_eP_e$ from \eqref{eq:adv-14-aux}.
+\end{exercise}
+\begin{solution}
+(a) Each expert has $3\times4096\times14336=176{,}160{,}768$; 8 per layer give $1.409\times10^9$, and 32 layers about 45.1B; 2 active give about 11.3B. Attention per layer: $W_q,W_o$ are $4096^2$ each and $W_k,W_v$ are $4096\times1024$ each, about 41.9M in total, about 1.34B over 32 layers. Embeddings: $2\times32000\times4096\approx0.26$B. Total about $45.1+1.34+0.26\approx46.7$B and active about $11.3+1.34+0.26\approx12.9$B, consistent with "47B total, 13B active". (b) $4\times(0.16+0.09+0.04+0.01)=4\times0.30=1.2$, above the value 1 of the uniform distribution.
+\end{solution}
+
+\begin{exercise}
+(Coding) Turn multi-head attention into GQA: given $\bm q$ of shape $(B,H_q,T,d_h)$ and $\bm k,\bm v$ of shape $(B,H_{kv},T,d_h)$, write causal attention and check that for $H_{kv}=H_q$ it agrees with \texttt{F.scaled\_dot\_product\_attention(q, k, v, is\_causal=True)}.
+\end{exercise}
+\begin{solution}
+The key is to copy each key/value head to the $H_q/H_{kv}$ query heads of its group (at inference time the cache stores only $H_{kv}$ copies):
+\begin{lstlisting}
+def gqa(q, k, v):
+    # q: (B, Hq, T, dh); k, v: (B, Hkv, T, dh) with Hq % Hkv == 0
+    rep = q.shape[1] // k.shape[1]
+    k = k.repeat_interleave(rep, dim=1)      # each KV head serves `rep` query heads
+    v = v.repeat_interleave(rep, dim=1)
+    att = (q @ k.transpose(-1, -2)) / q.shape[-1] ** 0.5
+    T = q.shape[2]
+    mask = torch.ones(T, T, dtype=torch.bool).triu(1)
+    att = att.masked_fill(mask, float("-inf")).softmax(-1)
+    return att @ v
+\end{lstlisting}
+We tested it on random tensors with $B=2,H=8,T=5,d_h=16$; the largest difference from PyTorch's built-in implementation was about $2\times10^{-7}$ (fp32 rounding).
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Zhang \& Sennrich (2019), RMSNorm: \href{https://arxiv.org/abs/1910.07467}{arXiv:1910.07467}.
+  \item Shazeer (2019), multi-query attention: \href{https://arxiv.org/abs/1911.02150}{arXiv:1911.02150}.
+  \item Fedus et al.\ (2021), Switch Transformer: \href{https://arxiv.org/abs/2101.03961}{arXiv:2101.03961}.
+  \item Jiang et al.\ (2024), Mixtral of Experts: \href{https://arxiv.org/abs/2401.04088}{arXiv:2401.04088}.
+  \item Chen et al.\ (2023), position interpolation: \href{https://arxiv.org/abs/2306.15595}{arXiv:2306.15595}.
+\end{itemize}

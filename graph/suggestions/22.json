@@ -1,0 +1,36 @@
+{
+ "nodes": [
+  [
+   "zeroshot",
+   "零样本分类",
+   "Zero-shot classification",
+   "ground"
+  ],
+  [
+   "fusion",
+   "多模态融合（双线性/低秩）",
+   "Multimodal fusion (bilinear / low-rank)",
+   "ground"
+  ]
+ ],
+ "edges": [
+  [
+   "clip",
+   "zeroshot",
+   "用于",
+   "used for"
+  ],
+  [
+   "logreg",
+   "zeroshot",
+   "思想相近",
+   "similar idea"
+  ],
+  [
+   "fusion",
+   "vlm",
+   "组件",
+   "component"
+  ]
+ ]
+}

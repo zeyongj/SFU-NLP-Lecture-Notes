@@ -1,0 +1,284 @@
+\advsection{评测的统计学、指标与数据陷阱}
+\label{sec:adv-12}
+
+本节假设读者熟悉基础概率与统计（期望、方差、独立性、正态近似、假设检验中 $p$ 值的含义）；各个基准的内容请先看本章入门部分。这里关心的问题是：一个分数能信几分？两个系统的差距是真的还是运气？分数有没有被数据问题“污染”？
+
+\subsection{完整推导}
+
+\paragraph{1. 准确率的标准误。}
+测试集有 $n$ 道题，把系统在第 $i$ 题上答对记为 $X_i=1$，答错记为 $0$。把测试题看作从某个总体中独立抽出的样本，$X_i$ 独立同分布于参数为 $p$ 的伯努利分布（$p$ 是系统在总体上的真实准确率）。准确率 $\hat p=\frac1n\sum_iX_i$ 满足
+\begin{equation}
+\mathbb E[\hat p]=p,\qquad
+\operatorname{Var}(\hat p)=\frac{1}{n^2}\sum_{i=1}^n\operatorname{Var}(X_i)=\frac{p(1-p)}{n},\qquad
+\text{SE}(\hat p)=\sqrt{\frac{\hat p(1-\hat p)}{n}} .
+\label{eq:adv-12-se}
+\end{equation}
+由中心极限定理，$n$ 较大时 $\hat p$ 近似正态，95\% 置信区间约为 $\hat p\pm1.96\,\text{SE}$。例：$n=1000$、$\hat p=0.8$ 时 $\text{SE}\approx0.0126$，区间约为 $\pm2.5$ 个百分点。也就是说，在 1000 题的测试集上，两个系统相差 1 个点通常说明不了什么。
+
+\paragraph{2. 配对比较为什么更灵敏。}
+两个系统 A、B 在\textbf{同一批}题目上的表现 $a_i,b_i\in\{0,1\}$，令 $d_i=a_i-b_i\in\{-1,0,1\}$。准确率之差 $\bar d=\hat p_A-\hat p_B$ 的方差为
+\begin{equation}
+\operatorname{Var}(\bar d)=\frac{1}{n}\Big(\sigma_A^2+\sigma_B^2-2\operatorname{Cov}(a_i,b_i)\Big).
+\label{eq:adv-12-paired}
+\end{equation}
+如果把两组结果当成独立样本，就会漏掉协方差项。而现实中两个系统往往在同样的“容易题”上答对、在同样的“难题”上答错，协方差为正，配对后的方差明显更小。下面的代码里，非配对的标准误是 0.0284，配对的是 0.0122，差了一倍多。
+
+\paragraph{3. 自助法（bootstrap）置信区间。}
+我们想知道统计量 $T$（比如 $\bar d$）在“换一份测试集”时会怎样波动，但手上只有一份测试集。自助法的思路：用经验分布 $\hat F_n$（在 $n$ 道题上各放 $1/n$ 的概率）代替未知的总体分布。具体做法：
+\begin{enumerate}
+  \item 从 $n$ 道题中\textbf{有放回地}抽 $n$ 道，得到一份“自助测试集”；对配对比较，要把同一道题上 A 和 B 的结果一起抽。
+  \item 在这份测试集上计算 $T^{*}_b$。
+  \item 重复 $B$ 次（如 $B=10000$），取 $T^*_1,\dots,T^*_B$ 的 2.5\% 和 97.5\% 分位数作为 95\% 置信区间（百分位法）。
+\end{enumerate}
+一道题在一份自助样本中\textbf{一次都没被抽到}的概率是 $(1-1/n)^n\to e^{-1}\approx0.368$，所以每份自助样本大约只包含 63\% 的不同题目，这种“扰动”正好模拟了换测试集带来的波动。注意前提：题目之间相互独立。如果多道题来自同一篇文章，应该按文章整体重抽（簇自助法，见练习 5）。
+
+\paragraph{4. 配对置换检验与 McNemar 检验。}
+零假设 $H_0$：两个系统没有差别，即对每道题，把 A、B 的结果互换，得到的数据同样可能出现。这等价于每个 $d_i$ 的符号以 1/2 的概率翻转。检验步骤：
+\begin{equation}
+T_{\text{obs}}=\bar d,\qquad
+T^{(b)}=\frac1n\sum_i s_i^{(b)}d_i,\ s_i^{(b)}\in\{-1,+1\}\text{ 等概率},\qquad
+p=\frac{1+\#\{b:|T^{(b)}|\ge|T_{\text{obs}}|\}}{1+B}.
+\label{eq:adv-12-perm}
+\end{equation}
+分子分母各加 1 保证 $p$ 值不会是 0，也让检验在有限次抽样下仍然有效。注意 $d_i=0$ 的题（两个系统都对或都错）翻转后不变，对检验没有贡献，真正起作用的是“意见不一致”的题。设不一致的题共 $m$ 道，其中 A 对 B 错的有 $x$ 道。在 $H_0$ 下 $x\sim\text{Binomial}(m,1/2)$，这就是精确的 McNemar（符号）检验；$m$ 较大时用正态近似得到
+\begin{equation}
+\chi^2=\frac{(x-y)^2}{x+y}\ \ \sim\ \chi^2_1\quad(H_0\text{ 下近似}),\qquad y=m-x .
+\label{eq:adv-12-mcnemar}
+\end{equation}
+
+\paragraph{5. Matthews 相关系数（MCC）。}
+GLUE 中的 CoLA 使用 MCC。对二分类混淆矩阵（TP、TN、FP、FN），
+\begin{equation}
+\text{MCC}=\frac{\text{TP}\cdot\text{TN}-\text{FP}\cdot\text{FN}}{\sqrt{(\text{TP}+\text{FP})(\text{TP}+\text{FN})(\text{TN}+\text{FP})(\text{TN}+\text{FN})}} .
+\label{eq:adv-12-mcc}
+\end{equation}
+它恰好是预测标签和真实标签（都编码为 0/1）之间的皮尔逊相关系数（练习 4 给出证明），取值 $[-1,1]$：1 表示完全正确，0 表示和瞎猜一样，$-1$ 表示完全相反。在类别不均衡时它比准确率可靠：总是预测多数类的分类器准确率可以很高，但 MCC 为 0（分母为零时按惯例取 0）。
+
+\paragraph{6. 数据污染的 $n$-gram 检测。}
+把文本切成长度为 $k$ 的词序列集合 $G_k(\cdot)$。对测试题 $t$ 和训练语料 $\mathcal D$，定义重叠率
+\begin{equation}
+\text{overlap}(t)=\frac{|G_k(t)\cap G_k(\mathcal D)|}{|G_k(t)|}.
+\label{eq:adv-12-overlap}
+\end{equation}
+若重叠率超过阈值（最严格的是“只要有一个就算”），就把这道题标为可能被污染。$k$ 的选择是一个权衡：$k$ 太小，常见短语（如 “in the United States of”）到处都有，误报很多；$k$ 太大，稍作改写就检测不到。GPT-2 论文用了 8-gram，GPT-3 论文用了 13-gram。它的根本局限是只能发现\textbf{字面}重叠：翻译、改写、换数字后的题目都会漏掉。
+
+\paragraph{7. 标注伪迹（annotation artifacts）。}
+众包写 NLI 假设句时，标注者会形成习惯：写“矛盾”时爱用否定词，写“蕴含”时爱用更笼统的词。可以用点互信息衡量某个词 $w$ 与标签 $y$ 的关联：
+\begin{equation}
+\text{PMI}(w,y)=\log\frac{p(w,y)}{p(w)\,p(y)} .
+\label{eq:adv-12-pmi}
+\end{equation}
+PMI 很高的词就是“泄题”的线索。更直接的诊断是\textbf{只看假设句}的基线：如果一个看不到前提的分类器准确率远高于三分之一（三分类的随机水平），说明数据集里存在不需要推理就能利用的捷径。
+
+\subsection{复杂度分析}
+
+符号：$n$ 为测试题数，$B$ 为重抽样次数，$m$ 为意见不一致的题数，$T$ 为训练语料词数，$U$ 为其中不同 $k$-gram 的个数，$t$ 为一道测试题的长度。
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+方法 & 时间 & 内存\\
+\midrule
+标准误 \eqref{eq:adv-12-se} & $O(n)$ & $O(1)$\\
+自助法置信区间 & $O(Bn)$ & $O(n)$（逐次抽样）\\
+配对置换检验 & $O(Bn)$，可只用 $m$ 道题降到 $O(Bm)$ & $O(n)$\\
+精确 McNemar 检验 & $O(m)$ & $O(1)$\\
+MCC & $O(n)$ & $O(1)$\\
+$n$-gram 污染检测：建索引 & $O(Tk)$（哈希每个 $k$-gram） & $O(U)$ 个哈希值\\
+$n$-gram 污染检测：查询一题 & $O(tk)$ & --\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+对于万亿词元级的语料，$U$ 太大放不进内存，实践中会用布隆过滤器（固定内存，有少量误报、没有漏报）或后缀数组（构建 $O(T\log T)$，支持任意长度的精确匹配查询）。
+
+\subsection{实现：自助法、置换检验与污染检测}
+
+这一章的核心算法不需要神经网络，只用 NumPy。程序构造 500 道题上两个系统的对错记录（用一个共同的“题目难易度”让两个系统的错误相关），然后计算：准确率和标准误、差值的自助法 95\% 置信区间、配对置换检验的 $p$ 值、配对与非配对标准误的对比，最后对三道测试题做 8-gram 污染检查。
+
+\begin{lstlisting}
+import numpy as np
+
+rng = np.random.default_rng(0)
+n = 500
+# Toy test set: per-example correctness (1/0) of two systems on the SAME items.
+# A shared "easiness" score makes the two systems' errors strongly correlated.
+easy = rng.random(n)
+a = (easy > 0.30).astype(int)                     # system A
+b = (easy > 0.34).astype(int)                     # system B, slightly worse
+flip = rng.random(n) < 0.05                       # plus a little independent noise
+b[flip] = 1 - b[flip]
+acc_a, acc_b = a.mean(), b.mean()
+se_a = np.sqrt(acc_a * (1 - acc_a) / n)
+print(f"acc A = {acc_a:.3f} (SE {se_a:.3f}),  acc B = {b.mean():.3f},  diff = {acc_a - acc_b:+.3f}")
+
+# 1) Percentile bootstrap CI for the accuracy difference (resample items, keep pairs).
+B = 10000
+idx = rng.integers(0, n, size=(B, n))
+diffs = a[idx].mean(1) - b[idx].mean(1)
+lo, hi = np.percentile(diffs, [2.5, 97.5])
+print(f"95% bootstrap CI of diff: [{lo:+.3f}, {hi:+.3f}]")
+
+# 2) Paired permutation (sign-flip) test: under H0 the labels A/B are exchangeable per item.
+d = a - b
+obs = d.mean()
+flips = rng.choice([-1, 1], size=(B, n))
+null = (flips * d).mean(1)
+p = (np.sum(np.abs(null) >= abs(obs)) + 1) / (B + 1)
+print(f"items where systems disagree: {int(np.sum(d != 0))}, paired permutation p = {p:.4f}")
+
+# 3) Naive UNPAIRED view for contrast: SE of difference if A and B were independent samples.
+se_unpaired = np.sqrt(acc_a * (1 - acc_a) / n + acc_b * (1 - acc_b) / n)
+se_paired = d.std(ddof=1) / np.sqrt(n)
+print(f"SE of diff: unpaired {se_unpaired:.4f} vs paired {se_paired:.4f}")
+
+# 4) n-gram overlap contamination check (word 8-grams, as in common practice; n=8 here).
+def ngrams(text, k=8):
+    w = text.lower().split()
+    return {tuple(w[i:i + k]) for i in range(len(w) - k + 1)}
+
+train_corpus = ("the quick brown fox jumps over the lazy dog near the river bank today . "
+                "in 1969 the first humans walked on the surface of the moon and returned safely . "
+                "photosynthesis converts light energy into chemical energy stored in glucose molecules .")
+test_items = [
+    "question : in 1969 the first humans walked on the surface of the moon , who were they ?",
+    "question : what process converts light energy into chemical energy in plants ?",
+    "question : why is the sky blue on a clear afternoon in summer ?",
+]
+train_grams = ngrams(train_corpus)
+for t in test_items:
+    g = ngrams(t)
+    hit = len(g & train_grams)
+    flag = "CONTAMINATED" if hit > 0 else "clean"
+    print(f"{hit:2d}/{len(g):2d} test 8-grams seen in training -> {flag}")
+\end{lstlisting}
+
+\paragraph{实际运行结果。} 不到 1 秒完成，输出：
+\begin{itemize}
+  \item A 的准确率 0.742（标准误 0.020），B 的准确率 0.694，差值 $+0.048$。
+  \item 差值的 95\% 自助法置信区间为 $[+0.024,+0.072]$，不包含 0。
+  \item 两个系统意见不一致的题有 38 道，配对置换检验 $p=0.0002$：10000 次随机翻转中只有 1 次达到了观测差值的大小，$p=(1+1)/(10000+1)$。在 $B=10000$ 时能得到的最小 $p$ 值是 $1/10001\approx0.0001$，要分辨更小的 $p$ 值需要更大的 $B$。
+  \item 差值的标准误：非配对 0.0284，配对 0.0122。如果错误地用非配对方法，$0.048/0.0284\approx1.7$ 个标准误，在 5\% 水平上\textbf{不}显著；配对后约 3.9 个标准误，结论完全不同。
+  \item 污染检查：第一道题有 5/12 个 8-gram 出现在训练语料中，被标为 \texttt{CONTAMINATED}；第二道题虽然意思和训练语料中的句子相同（光合作用），但用词顺序不同，0/6 个重叠，被标为 \texttt{clean}；第三道 0/7，\texttt{clean}。第二道题正好说明了字面 $n$-gram 方法会漏掉改写。
+\end{itemize}
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Wang, Singh, Michael, Hill, Levy \& Bowman (2019). GLUE: A Multi-Task Benchmark and Analysis Platform for Natural Language Understanding}]
+\textbf{问题}：当时的理解模型通常只在一两个数据集上评测，难以判断一个表示是否“通用”。
+
+\textbf{核心想法}：把九个已有的英文句子级理解任务放在统一平台上，用一个总分衡量模型的通用语言理解能力；另配一个人工构造的诊断集，按语言现象（如否定、量词、指代）细分分析。
+
+\textbf{怎么做}：任务覆盖单句分类、相似度/复述、推理三类，数据规模从几百到几十万不等；测试集标签不公开，在线提交评分；给出了多任务训练的 BiLSTM、ELMo、CoVe 等基线。
+
+\textbf{成果}：GLUE 成为 BERT 时代最主要的排行榜。它的诊断集也开创了“按语言现象分析”的评测风格。
+
+\textbf{局限与后续}：一年多以后模型就超过了论文中的人类基线，于是有了 SuperGLUE；部分数据集存在标注伪迹；单一平均分会掩盖不同任务上的差异，且各任务指标（准确率、F1、MCC、相关系数）不同却被直接平均。
+
+\textbf{阅读重点}：各任务的指标选择理由（为什么 CoLA 用 MCC、MRPC 同时报准确率和 F1）；诊断集的分类体系。
+
+链接：\href{https://arxiv.org/abs/1804.07461}{arXiv:1804.07461}
+\end{paperbox}
+
+\begin{paperbox}[title={Gururangan, Swayamdipta, Levy, Schwartz, Bowman \& Smith (2018). Annotation Artifacts in Natural Language Inference Data}]
+\textbf{问题}：NLI 模型的高分到底来自推理，还是来自数据里的表面规律？
+
+\textbf{核心想法}：如果只看假设句就能大致猜出标签，说明数据集在构造过程中留下了“伪迹”。
+
+\textbf{怎么做}：在 SNLI 和 MultiNLI 上训练只看假设句的文本分类器；用 PMI 列出与每个标签关联最强的词；按“只看假设句能否答对”把测试集分成“容易”和“困难”两部分，比较各种模型在两部分上的表现。
+
+\textbf{成果}：论文报告只看假设句的分类器在 SNLI 上约 67\%、在 MultiNLI 上约 53\% 的准确率，远高于三分之一的随机水平；否定词（如 “nobody”、“never”）与“矛盾”强相关，泛化性词汇与“蕴含”相关；当时的强模型在“困难”子集上的表现明显下降。
+
+\textbf{局限与后续}：去除一种伪迹不能保证没有其他伪迹；后续的对抗式数据收集（如 ANLI）、对比集、HANS 等工作从不同角度继续研究这个问题。它也推动了 SWAG 一类“对抗过滤”的数据构造方法。
+
+\textbf{阅读重点}：PMI 词表；“容易 / 困难”划分的思路，这是任何新数据集都应该做的检查。
+
+链接：\href{https://aclanthology.org/N18-2017/}{ACL Anthology N18-2017}
+\end{paperbox}
+
+\begin{paperbox}[title={Hendrycks, Burns, Basart, Zou, Mazeika, Song \& Steinhardt (2021). Measuring Massive Multitask Language Understanding (MMLU)}]
+\textbf{问题}：GLUE、SuperGLUE 很快饱和，而且它们主要考语言理解，不考大语言模型在预训练中学到的广泛知识。
+
+\textbf{核心想法}：收集覆盖 57 个学科、从初级到专业水平的四选一选择题，在零样本和少样本设定下评测，看模型的知识面和解题能力。
+
+\textbf{怎么做}：题目来自公开的练习题和考试；每个学科提供几道示例题作为少样本提示；按学科和大类（人文、社科、STEM、其他）报告准确率；还检查模型的校准程度（置信度与正确率是否匹配）。
+
+\textbf{成果}：论文报告当时最大的 GPT-3 平均准确率约 44\%，明显高于 25\% 的随机水平，但离专家水平很远，而且在法律、道德、物理计算等科目上尤其弱，模型的置信度也校准得不好。此后 MMLU 成为大语言模型发布时最常报告的指标之一。
+
+\textbf{局限与后续}：后来的研究发现部分题目的答案有误或有歧义；分数对提示格式、选项顺序敏感；题目可能出现在网页训练数据中（污染）；前沿模型分数接近饱和后，又出现了更难的版本（如 MMLU-Pro）。
+
+\textbf{阅读重点}：少样本提示的格式；按学科的分数分布图；校准分析。
+
+链接：\href{https://arxiv.org/abs/2009.03300}{arXiv:2009.03300}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+一个系统在某基准上的准确率约为 80\%。要让 95\% 置信区间的半宽不超过 1 个百分点，测试集至少要多少题？
+\end{exercise}
+\begin{solution}
+需要 $1.96\sqrt{0.8\times0.2/n}\le0.01$，即 $n\ge1.96^2\times0.16/0.0001=3.8416\times1600=6146.56$，所以至少 6147 题。许多常用测试集只有几百到几千题，这说明排行榜上 1 个点以内的差距通常不可靠。
+\end{solution}
+
+\begin{exercise}
+在实现的输出中，38 道不一致的题里 A 对 B 错的有 31 道，B 对 A 错的有 7 道。计算 McNemar 统计量 \eqref{eq:adv-12-mcnemar}，并与置换检验的结论比较。
+\end{exercise}
+\begin{solution}
+$\chi^2=(31-7)^2/(31+7)=576/38\approx15.16$。自由度为 1 的卡方分布在 $p=0.05$ 和 $p=0.001$ 时的临界值分别约为 3.84 和 10.83，所以 $p<0.001$。精确的二项检验：$2\times P(X\ge31)$，$X\sim\text{Binomial}(38,1/2)$，计算得约 $1.2\times10^{-4}$。置换检验给出 $p=0.0002$（受 $B=10000$ 的分辨率限制，与精确值处在同一量级），两种方法结论一致：差异显著。
+\end{solution}
+
+\begin{exercise}
+100 个样本中正类 90 个、负类 10 个。分类器的结果为 TP=85、FN=5、FP=8、TN=2。计算准确率和 MCC，并与“总是预测正类”的基线比较。
+\end{exercise}
+\begin{solution}
+准确率 $(85+2)/100=0.87$。MCC 的分子 $85\times2-8\times5=170-40=130$；分母 $\sqrt{(85+8)(85+5)(2+8)(2+5)}=\sqrt{93\times90\times10\times7}=\sqrt{585900}\approx765.4$；$\text{MCC}\approx0.170$。“总是预测正类”的基线为 TP=90、FN=0、FP=10、TN=0，准确率是 0.90，反而更高；但它的分母中 $(\text{TN}+\text{FN})=0$，按惯例 MCC=0。准确率说基线更好，MCC 说分类器只比瞎猜略好一点，后者更符合实际。
+\end{solution}
+
+\begin{exercise}
+证明公式 \eqref{eq:adv-12-mcc} 等于真实标签 $y$ 与预测 $\hat y$（都取 0/1）之间的皮尔逊相关系数。
+\end{exercise}
+\begin{solution}
+记总数 $n=\text{TP}+\text{TN}+\text{FP}+\text{FN}$。$\bar y=(\text{TP}+\text{FN})/n$，$\bar{\hat y}=(\text{TP}+\text{FP})/n$，$\frac1n\sum y_i\hat y_i=\text{TP}/n$。协方差
+$n^2\operatorname{Cov}=n\cdot\text{TP}-(\text{TP}+\text{FP})(\text{TP}+\text{FN})$。展开 $n\cdot\text{TP}=\text{TP}^2+\text{TP}\cdot\text{TN}+\text{TP}\cdot\text{FP}+\text{TP}\cdot\text{FN}$，减去 $\text{TP}^2+\text{TP}\cdot\text{FN}+\text{FP}\cdot\text{TP}+\text{FP}\cdot\text{FN}$，得 $\text{TP}\cdot\text{TN}-\text{FP}\cdot\text{FN}$。对 0/1 变量，$\operatorname{Var}(y)=\bar y(1-\bar y)$，所以 $n^2\operatorname{Var}(y)=(\text{TP}+\text{FN})(\text{TN}+\text{FP})$，同理 $n^2\operatorname{Var}(\hat y)=(\text{TP}+\text{FP})(\text{TN}+\text{FN})$。相关系数 $=\operatorname{Cov}/\sqrt{\operatorname{Var}(y)\operatorname{Var}(\hat y)}$，各项的 $n^2$ 约去，正好得到 \eqref{eq:adv-12-mcc}。
+\end{solution}
+
+\begin{exercise}
+（编程）阅读理解测试集中，每篇文章配有多道题，同一篇文章的题目并不独立。写出“簇自助法”的关键代码：按文章重抽，再计算两个系统的准确率差。
+\end{exercise}
+\begin{solution}
+设 \texttt{doc} 是每道题所属文章的编号（0 到 \texttt{D-1}）：
+\begin{lstlisting}
+docs = np.unique(doc)
+items_of = {k: np.where(doc == k)[0] for k in docs}
+diffs = []
+for _ in range(B):
+    pick = rng.choice(docs, size=len(docs), replace=True)    # resample documents
+    idx = np.concatenate([items_of[k] for k in pick])        # keep all their items
+    diffs.append(a[idx].mean() - b[idx].mean())
+lo, hi = np.percentile(diffs, [2.5, 97.5])
+\end{lstlisting}
+如果同一篇文章内的题目难度相关，簇自助法得到的区间会比按题重抽更宽，这才是诚实的不确定性。
+\end{solution}
+
+\begin{exercise}
+（开放题）你要为一个新的中文阅读理解数据集写评测报告。请列出至少四项你会做的检查，并说明每一项是在防范什么问题。
+\end{exercise}
+\begin{solution}
+参考答案（不唯一）：
+\begin{enumerate}
+  \item \textbf{只看问题（或只看选项）的基线}：防范标注伪迹，类似 NLI 中只看假设句的检查。
+  \item \textbf{与公开网页和常见预训练语料做 $n$-gram 重叠检查}，并报告“干净子集”上的分数：防范数据污染；同时说明字面重叠的局限。
+  \item \textbf{置信区间和配对显著性检验}（必要时按文章做簇自助法）：防范把随机波动当成进步。
+  \item \textbf{选项顺序打乱、提示格式变化后的稳定性}：防范模型利用位置偏好或对格式过于敏感。
+  \item \textbf{人工复核一部分题目，估计标注错误率和人类水平}：防范“标签本身错误”导致的天花板和误判。
+  \item \textbf{按题型、难度分组报告}，而不仅是一个总分：防范平均数掩盖系统性弱点。
+\end{enumerate}
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Dror, Baumer, Shlomov \& Reichart (2018). The Hitchhiker's Guide to Testing Statistical Significance in Natural Language Processing：\href{https://aclanthology.org/P18-1128/}{ACL Anthology P18-1128}
+  \item Jurafsky \& Martin，《Speech and Language Processing》第 3 版草稿中关于评测与统计显著性检验的小节：\url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item Poliak et al. (2018). Hypothesis Only Baselines in Natural Language Inference：\href{https://aclanthology.org/S18-2023/}{ACL Anthology S18-2023}
+\end{itemize}

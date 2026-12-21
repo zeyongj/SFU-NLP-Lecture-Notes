@@ -1,0 +1,260 @@
+\advsection{从 Bradley--Terry 到 DPO：偏好对齐的完整推导}
+\label{sec:adv-15}
+
+本节假设你熟悉多元微积分、基础概率（期望、最大似然）和 KL 散度的定义；后训练的整体流程和直观解释见本章前面的入门部分（第~\ref{ch:post}~章）。我们的主线是一条推导链：偏好数据的概率模型 $\to$ 奖励模型损失 $\to$ 带 KL 约束的强化学习目标 $\to$ 它的解析最优解 $\to$ DPO 损失。每一步都是可以亲手验证的。
+
+\subsection{完整推导}
+
+\subsubsection{Bradley--Terry 模型与奖励模型损失}
+
+对提示 $x$ 和两个回答 $y_1,y_2$，假设存在一个看不见的“质量分”$r^\ast(x,y)$，标注员偏好 $y_1$ 的概率为
+\begin{equation}
+P(y_1\succ y_2\mid x)=\frac{e^{r^\ast(x,y_1)}}{e^{r^\ast(x,y_1)}+e^{r^\ast(x,y_2)}}=\sigma\big(r^\ast(x,y_1)-r^\ast(x,y_2)\big).
+\label{eq:adv-15-bt}
+\end{equation}
+（分子分母同除以 $e^{r^\ast(x,y_1)}$ 即得第二个等号。）给定偏好数据集 $\mathcal D=\{(x,y_w,y_l)\}$，用参数化的 $r_\phi$ 代替 $r^\ast$，对数似然为 $\sum\log\sigma(r_\phi(x,y_w)-r_\phi(x,y_l))$。取负号就得到奖励模型的损失：
+\begin{equation}
+\mathcal L_{\text{RM}}(\phi)=-\mathbb E_{(x,y_w,y_l)\sim\mathcal D}\big[\log\sigma\big(r_\phi(x,y_w)-r_\phi(x,y_l)\big)\big].
+\label{eq:adv-15-rm}
+\end{equation}
+记 $\Delta=r_\phi(x,y_w)-r_\phi(x,y_l)$。由 $\frac{d}{d\Delta}\log\sigma(\Delta)=1-\sigma(\Delta)=\sigma(-\Delta)$，
+\[
+\frac{\partial\mathcal L_{\text{RM}}}{\partial r_\phi(x,y_w)}=-\sigma(-\Delta),\qquad
+\frac{\partial\mathcal L_{\text{RM}}}{\partial r_\phi(x,y_l)}=+\sigma(-\Delta).
+\]
+模型排错（$\Delta<0$）时 $\sigma(-\Delta)>1/2$，推力大；排对且很有把握时推力趋于 0。
+
+\paragraph{不可辨识性} 对任意只依赖提示的函数 $c(x)$，$r\to r+c(x)$ 不改变 \eqref{eq:adv-15-bt}。所以奖励只能确定到“每个提示一个常数”，实践中要做归一化（InstructGPT 在进入强化学习前把奖励平移，使标注员示范回答的平均分为 0）。
+
+\paragraph{多个回答的排序} InstructGPT 让标注员对同一提示的 $K$ 个回答（$4\le K\le9$）排序，得到 $\binom K2$ 对比较，并把同一提示的所有对放在一个批元素里：这样只需 $K$ 次前向计算，也避免了同一个回答在一轮中被反复使用导致过拟合。更一般的 Plackett--Luce 模型给出整个排序 $\tau$ 的概率 $\prod_{i=1}^{K}\exp(r_{\tau(i)})/\sum_{j\ge i}\exp(r_{\tau(j)})$，$K=2$ 时退化为 \eqref{eq:adv-15-bt}。
+
+\subsubsection{带 KL 约束的目标及其解析解}
+
+有了奖励 $r$，RLHF 的目标是（对每个提示 $x$ 分别考虑）：
+\begin{equation}
+\max_{\pi}\ J(\pi)=\mathbb E_{y\sim\pi(\cdot\mid x)}\big[r(x,y)\big]-\beta\,\mathrm{KL}\big(\pi(\cdot\mid x)\,\|\,\pi_{\text{ref}}(\cdot\mid x)\big).
+\label{eq:adv-15-klobj}
+\end{equation}
+定义配分函数 $Z(x)=\sum_y\pi_{\text{ref}}(y\mid x)\exp\big(r(x,y)/\beta\big)$ 和分布
+\begin{equation}
+\pi^\ast(y\mid x)=\frac{1}{Z(x)}\,\pi_{\text{ref}}(y\mid x)\exp\Big(\frac{r(x,y)}{\beta}\Big).
+\label{eq:adv-15-opt}
+\end{equation}
+\textbf{命题}：$\pi^\ast$ 是 \eqref{eq:adv-15-klobj} 的唯一最大值点。\par
+\textbf{证明}：把 KL 展开并提出 $-\beta$：
+\begin{align*}
+J(\pi)&=\sum_y\pi(y)\Big[r(y)-\beta\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}\Big]
+=-\beta\sum_y\pi(y)\Big[\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}-\frac{r(y)}{\beta}\Big]\\
+&=-\beta\sum_y\pi(y)\log\frac{\pi(y)}{\pi_{\text{ref}}(y)e^{r(y)/\beta}}
+=-\beta\sum_y\pi(y)\Big[\log\frac{\pi(y)}{\pi^\ast(y)}-\log Z\Big]\\
+&=\beta\log Z-\beta\,\mathrm{KL}(\pi\,\|\,\pi^\ast).
+\end{align*}
+（第二行用了 $\pi_{\text{ref}}e^{r/\beta}=Z\pi^\ast$，最后一步用了 $\sum_y\pi(y)=1$。）$\beta\log Z$ 与 $\pi$ 无关，而 $\mathrm{KL}\ge0$ 且仅当 $\pi=\pi^\ast$ 时为 0（吉布斯不等式）。所以最大值为 $\beta\log Z(x)$，在 $\pi=\pi^\ast$ 处唯一取到。$\square$
+
+这个结果说明：KL 约束下的最优策略就是把参考策略按 $e^{r/\beta}$ \textbf{重新加权}。$\beta\to\infty$ 时 $\pi^\ast\to\pi_{\text{ref}}$；$\beta\to0$ 时 $\pi^\ast$ 集中到奖励最高的回答上。但 \eqref{eq:adv-15-opt} 不能直接用：$Z(x)$ 要对所有可能的回答求和，回答的数量是词表大小的序列长度次方。这就是 RLHF 要用 PPO 去\textbf{近似}它的原因。（实践中序列级的 KL 可拆成逐词元的项：$\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}=\sum_t\log\frac{\pi(y_t\mid y_{<t})}{\pi_{\text{ref}}(y_t\mid y_{<t})}$，PPO 实现里通常把 $-\beta\log\frac{\pi}{\pi_{\text{ref}}}$ 当作每个词元的奖励，奖励模型的分数只加在最后一个词元上。）
+
+\subsubsection{DPO：把奖励消掉}
+
+关键一步是把 \eqref{eq:adv-15-opt} \textbf{反过来}读：给定最优策略，奖励可以表示为
+\begin{equation}
+r(x,y)=\beta\log\frac{\pi^\ast(y\mid x)}{\pi_{\text{ref}}(y\mid x)}+\beta\log Z(x).
+\label{eq:adv-15-inv}
+\end{equation}
+把它代入 Bradley--Terry 模型 \eqref{eq:adv-15-bt}。两个回答共享同一个提示，$\beta\log Z(x)$ 在相减时\textbf{抵消}：
+\begin{equation}
+P(y_w\succ y_l\mid x)=\sigma\Big(\beta\log\frac{\pi^\ast(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)}-\beta\log\frac{\pi^\ast(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)}\Big).
+\end{equation}
+现在偏好概率只依赖策略本身。用参数化的 $\pi_\theta$ 代替 $\pi^\ast$，对偏好数据做最大似然，就得到 DPO 损失：
+\begin{equation}
+\mathcal L_{\text{DPO}}(\theta)=-\mathbb E_{(x,y_w,y_l)\sim\mathcal D}\Big[\log\sigma\Big(\beta\log\frac{\pi_\theta(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)}-\beta\log\frac{\pi_\theta(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)}\Big)\Big].
+\label{eq:adv-15-dpo}
+\end{equation}
+它和 \eqref{eq:adv-15-rm} 形式完全相同，只是“奖励模型”换成了 $\hat r_\theta(x,y):=\beta\log\frac{\pi_\theta(y\mid x)}{\pi_{\text{ref}}(y\mid x)}$，即 DPO 论文副标题说的“你的语言模型其实是一个奖励模型”。
+
+\paragraph{为什么不损失一般性} 只差一个 $c(x)$ 的奖励属于同一等价类，它们诱导出相同的偏好分布和相同的最优策略。对任意奖励 $r$，令 $\pi_r$ 为 \eqref{eq:adv-15-opt} 给出的策略，则 $\beta\log\frac{\pi_r}{\pi_{\text{ref}}}=r-\beta\log Z(x)$，与 $r$ 在同一等价类中。所以“奖励 $=\beta\log\pi/\pi_{\text{ref}}$”这种参数化可以表示\textbf{每一个}等价类，在 Bradley--Terry 假设下没有丢失任何表达能力。
+
+\paragraph{梯度与自适应加权} 记 $\hat r_w=\hat r_\theta(x,y_w)$，$\hat r_l=\hat r_\theta(x,y_l)$。与奖励模型的推导相同，
+\begin{equation}
+\nabla_\theta\mathcal L_{\text{DPO}}=-\beta\,\mathbb E\Big[\underbrace{\sigma(\hat r_l-\hat r_w)}_{\text{排错的程度}}\big(\nabla_\theta\log\pi_\theta(y_w\mid x)-\nabla_\theta\log\pi_\theta(y_l\mid x)\big)\Big].
+\label{eq:adv-15-grad}
+\end{equation}
+梯度下降沿 $-\nabla\mathcal L$ 走：提高好回答的对数概率、降低坏回答的；隐式奖励排错得越严重，权重 $\sigma(\hat r_l-\hat r_w)$ 越大。DPO 论文的消融实验表明，去掉这个权重（对所有样本一视同仁地推）会让模型退化。由于 $\log\pi_\theta(y\mid x)=\sum_t\log\pi_\theta(y_t\mid x,y_{<t})$，每个样本只需对两条序列各做一次前向和反向，和监督微调一样简单。
+
+\paragraph{玩具情形的精确解} 设只有一个提示、$K$ 个候选回答，偏好数据来自真实奖励 $r^\ast$ 的 BT 模型，且数据量无限（每个有序对 $(i,j)$ 的权重为 $p_{ij}=\sigma(r^\ast_i-r^\ast_j)$）。令 $h_i=\log\frac{\pi(i)}{\pi_{\text{ref}}(i)}$，对无序对 $\{i,j\}$ 的期望损失是 $-[p_{ij}\log\sigma(\Delta)+p_{ji}\log\sigma(-\Delta)]$，$\Delta=\beta(h_i-h_j)$。这是关于 $\sigma(\Delta)$ 的交叉熵，最小值在 $\sigma(\Delta)=p_{ij}$，即 $\beta(h_i-h_j)=r^\ast_i-r^\ast_j$。取 $h=r^\ast/\beta+\text{常数}$ 能同时满足所有的对，所以全局最优就是 $\pi\propto\pi_{\text{ref}}e^{r^\ast/\beta}=\pi^\ast$，最小损失等于各对的二元熵 $H(p_{ij})$ 的平均值。下面的代码会验证这一点。
+
+\subsection{复杂度分析}
+
+记 $N$ 为策略模型的参数量，$T$ 为回答长度。一次前向约 $2NT$ 次浮点运算，前向加反向约 $6NT$。
+
+\begin{center}
+\begin{tabular}{p{2.3cm}p{6.3cm}p{6.3cm}}
+\toprule
+& RLHF（PPO） & DPO\\
+\midrule
+显存中的模型 & 策略、参考、奖励模型、价值网络 & 策略（+ 参考，或预先算好其对数概率）\\
+是否需要采样 & 是：每步自回归生成 $T$ 个词元 & 否：只用固定的偏好数据\\
+每个样本的计算 & 生成 $\approx2NT$（串行，受带宽限制） & 两条序列：$2\times6NT$\\
+& + 参考/奖励前向 + 价值与策略的多轮更新 & + 参考前向 $2\times2NT$（可预算）\\
+数据 & 在线：当前策略的新样本 & 离线：固定数据集\\
+超参数 & 多（裁剪、GAE、KL 系数、轮数……） & 少（主要是 $\beta$、学习率）\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+奖励模型训练：每个提示 $K$ 个回答产生 $\binom K2$ 对，但只需 $K$ 次前向，比较本身是 $O(K^2)$ 次标量运算，可以忽略。DPO 便宜的代价是离线：它只能在数据覆盖的回答之间分配概率，数据之外的区域不受控制；在线方法每一轮都用当前策略的新样本，上限更高但贵得多。
+
+\subsection{PyTorch 实现}
+
+一个最小但完整的 DPO：一个提示、4 个候选回答，策略是 4 维 logits 上的 softmax。偏好数据由隐藏的真实奖励 $r^\ast=(2,1,0,-1)$ 按 BT 模型生成（这里直接用期望权重，相当于无限多的比较）。参考策略故意偏爱第 3 个回答，看 DPO 能否把概率搬到真正最好的第 1 个回答上，并与解析解 \eqref{eq:adv-15-opt} 对比。
+
+\begin{lstlisting}
+import torch
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+K, beta = 4, 0.5                                   # 4 candidate responses to one prompt
+r_true = torch.tensor([2.0, 1.0, 0.0, -1.0])       # hidden "human" reward (unknown to learner)
+ref_logits = torch.tensor([0.0, 0.5, 1.0, 0.5])    # reference (SFT) policy prefers response 2
+logp_ref = F.log_softmax(ref_logits, -1)
+
+# Preference data: all ordered pairs (i, j), weighted by the Bradley-Terry
+# probability that a labeler prefers i over j. This is the expected DPO loss.
+pairs = [(i, j) for i in range(K) for j in range(K) if i != j]
+w = torch.tensor([torch.sigmoid(r_true[i] - r_true[j]).item() for i, j in pairs])
+win = torch.tensor([i for i, _ in pairs]); lose = torch.tensor([j for _, j in pairs])
+
+def dpo_loss(logits):
+    logp = F.log_softmax(logits, -1)
+    h = logp - logp_ref                            # log pi / pi_ref per response
+    margin = beta * (h[win] - h[lose])
+    return -(w * F.logsigmoid(margin)).sum() / w.sum()
+
+logits = ref_logits.clone().requires_grad_(True)   # policy starts at the reference
+opt = torch.optim.Adam([logits], lr=0.05)
+for step in range(2001):
+    loss = dpo_loss(logits)
+    if step in (0, 50, 200, 500, 2000):
+        p = F.softmax(logits, -1).detach()
+        print("step %4d  loss %.4f  pi =" % (step, loss.item()), p.numpy().round(3))
+    opt.zero_grad(); loss.backward(); opt.step()
+
+# Theory: the optimum is pi* proportional to pi_ref * exp(r / beta).
+pi_star = F.softmax(logp_ref + r_true / beta, -1)
+print("closed-form pi* =", pi_star.numpy().round(3))
+implied = beta * (F.log_softmax(logits, -1) - logp_ref).detach()
+print("implied reward (centered):", (implied - implied.mean()).numpy().round(3))
+print("true reward    (centered):", (r_true - r_true.mean()).numpy().round(3))
+\end{lstlisting}
+
+实际运行得到的输出：
+\begin{lstlisting}
+step    0  loss 0.6931  pi = [0.143 0.235 0.387 0.235]
+step   50  loss 0.4616  pi = [0.595 0.299 0.09  0.017]
+step  200  loss 0.4447  pi = [0.783 0.175 0.039 0.003]
+step  500  loss 0.4447  pi = [0.783 0.175 0.039 0.003]
+step 2000  loss 0.4447  pi = [0.783 0.175 0.039 0.003]
+closed-form pi* = [0.783 0.175 0.039 0.003]
+implied reward (centered): [ 1.5  0.5 -0.5 -1.5]
+true reward    (centered): [ 1.5  0.5 -0.5 -1.5]
+\end{lstlisting}
+解读：(1) 起点 $\pi=\pi_{\text{ref}}$，所有间隔为 0，损失正好是 $\log2\approx0.6931$。(2) 最好回答的概率从 0.143 升到 0.783，参考策略偏爱的第 3 个回答从 0.387 降到 0.039。(3) 收敛后的策略与解析解 $\pi^\ast$ 逐位一致；隐式奖励 $\beta\log\pi/\pi_{\text{ref}}$ 去掉均值后精确还原了真实奖励（只差一个常数，正是不可辨识性）。(4) 最小损失 0.4447 可以手算：6 个无序对中，奖励差为 1、2、3 的分别有 3、2、1 对，二元熵分别约为 0.5822、0.3653、0.1909，平均值为 $(3\times0.5822+2\times0.3653+0.1909)/6\approx0.4447$。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Christiano et al. (2017). Deep Reinforcement Learning from Human Preferences}]
+\textbf{链接}：\href{https://arxiv.org/abs/1706.03741}{arXiv:1706.03741}（NeurIPS 2017）\par
+\textbf{问题}：很多任务的目标难以写成奖励函数（比如“做一个漂亮的后空翻”），而让人给每一步打分又太贵。\par
+\textbf{核心想法}：让人比较两段很短的行为片段，选出更好的一段；用这些比较按 Bradley--Terry 模型训练一个奖励预测器，再用强化学习优化这个学到的奖励。\par
+\textbf{怎么做}：策略、奖励预测器和人的标注三者异步进行；在 Atari 游戏和 MuJoCo 模拟机器人任务上实验，并挑选最“不确定”的片段对去问人。\par
+\textbf{结果}：论文报告，只需要对智能体极少一部分交互（不到 1\%）给出反馈，就能在许多任务上接近用真实奖励训练的效果，还能教会智能体难以手写奖励的新行为（如后空翻）。\par
+\textbf{局限与后续}：奖励预测器会被策略钻空子，需要持续收集新标注；人类比较本身有噪声和不一致。它奠定了后来语言模型 RLHF（Stiennon 等 2020 的摘要、InstructGPT）的基本框架。\par
+\textbf{阅读重点}：第 2 节奖励预测器的损失（就是本节的 \eqref{eq:adv-15-rm}）以及“离线学到的奖励会被利用”的讨论。
+\end{paperbox}
+
+\begin{paperbox}[title={Ouyang et al. (2022). Training Language Models to Follow Instructions with Human Feedback}]
+\textbf{链接}：\href{https://arxiv.org/abs/2203.02155}{arXiv:2203.02155}（NeurIPS 2022）\par
+\textbf{问题}：更大的语言模型不一定更听话：它们会编造事实、输出有害内容、不按用户意图回答。\par
+\textbf{核心想法}：三步流程：监督微调（SFT）$\to$ 用排序数据训练奖励模型 $\to$ 用 PPO 优化带 KL 惩罚的目标；并在 PPO 中混入预训练梯度（PPO-ptx），减少公开基准上的性能退步（“对齐税”）。\par
+\textbf{怎么做}：提示主要来自 OpenAI 接口的真实用户请求和标注员撰写的提示；约 40 名标注员；奖励模型用 6B 规模（论文提到 175B 的奖励模型训练不稳定）。\par
+\textbf{结果}：论文报告，标注员更偏好 1.3B 参数的 InstructGPT，而不是 175B 的 GPT-3；在 TruthfulQA 上更真实，有害输出有所减少，但在偏见类基准上没有明显改进。\par
+\textbf{局限与后续}：模型“对齐”到的是一小群标注员和研究者的偏好；仍会犯简单错误、被诱导输出有害内容。之后 DPO 等方法试图简化它的强化学习部分。\par
+\textbf{阅读重点}：第 3 节的三步流程与损失函数；附录中的标注指南；关于“对齐到谁”的讨论。
+\end{paperbox}
+
+\begin{paperbox}[title={Rafailov et al. (2023). Direct Preference Optimization: Your Language Model is Secretly a Reward Model}]
+\textbf{链接}：\href{https://arxiv.org/abs/2305.18290}{arXiv:2305.18290}（NeurIPS 2023）\par
+\textbf{问题}：RLHF 需要单独训练奖励模型、在训练中采样、调 PPO，既复杂又不稳定。\par
+\textbf{核心想法}：利用 KL 约束目标的解析解 \eqref{eq:adv-15-opt} 做变量替换，把奖励写成策略的对数概率比，代入 Bradley--Terry 模型后得到只依赖策略的分类式损失 \eqref{eq:adv-15-dpo}。\par
+\textbf{怎么做}：在可控情感生成（IMDb）、摘要（TL;DR）和单轮对话（Anthropic HH）上，与 PPO 等方法比较；用 GPT-4 评判胜率，并用人工评测检验 GPT-4 判断的可靠性。\par
+\textbf{结果}：论文报告，在情感生成任务上 DPO 的“奖励--KL”前沿优于 PPO；在摘要和对话上胜率与 PPO 相当或更好，同时实现简单得多。\par
+\textbf{局限与后续}：DPO 是离线的，只能利用数据覆盖到的回答；当偏好几乎是确定性的时候会过度拉大间隔（IPO 针对此问题）；训练中经常观察到好回答的对数概率也在下降。有研究（如 Xu 等 2024）报告，调好的 PPO 在一些任务上仍能超过 DPO。\par
+\textbf{阅读重点}：第 4 节推导与第 5 节的理论分析（等价类与“奖励模型”的解释）；梯度中的加权项及其消融。
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（计算）奖励模型给好回答打 $r_w=1$，坏回答 $r_l=0$。(a) 求 \eqref{eq:adv-15-rm} 中这一对的损失和 $\partial\mathcal L/\partial r_w$。(b) 如果两个分数都加 5，结果如何？说明了什么？
+\end{exercise}
+\begin{solution}
+(a) $\sigma(1)\approx0.7311$，损失 $-\ln0.7311\approx0.3133$；$\partial\mathcal L/\partial r_w=-\sigma(-1)\approx-0.2689$（梯度下降会继续提高 $r_w$）。(b) 差值不变，损失和梯度都不变：奖励只确定到一个与回答无关的常数，这就是不可辨识性。
+\end{solution}
+
+\begin{exercise}
+（推导）对有限个回答，用拉格朗日乘子法直接求解 \eqref{eq:adv-15-klobj}（约束 $\sum_y\pi(y)=1$），得到 \eqref{eq:adv-15-opt}。
+\end{exercise}
+\begin{solution}
+拉格朗日函数 $\mathcal F=\sum_y\pi(y)r(y)-\beta\sum_y\pi(y)\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}+\lambda(\sum_y\pi(y)-1)$。对 $\pi(y)$ 求偏导并令其为 0：$r(y)-\beta\log\frac{\pi(y)}{\pi_{\text{ref}}(y)}-\beta+\lambda=0$，得 $\pi(y)=\pi_{\text{ref}}(y)\exp\big(r(y)/\beta\big)\exp\big((\lambda-\beta)/\beta\big)$。最后一个因子与 $y$ 无关，由归一化确定为 $1/Z$。目标函数关于 $\pi$ 是严格凹的（$-\pi\log\pi$ 严格凹），所以驻点就是唯一最大值点。$\pi(y)>0$ 的约束自动满足。
+\end{solution}
+
+\begin{exercise}
+（计算）三个回答，$\pi_{\text{ref}}$ 均匀，$r=(1,0,-1)$。(a) 分别求 $\beta=1$ 和 $\beta=0.5$ 时的 $\pi^\ast$。(b) 对 $\beta=1$，计算期望奖励、$\mathrm{KL}(\pi^\ast\|\pi_{\text{ref}})$ 和目标值 $J(\pi^\ast)$，并验证 $J(\pi^\ast)=\beta\log Z$。
+\end{exercise}
+\begin{solution}
+(a) $\beta=1$：权重 $e^{1},e^{0},e^{-1}=2.7183,1,0.3679$，和为 4.0862，$\pi^\ast\approx(0.665,0.245,0.090)$。$\beta=0.5$：权重 $e^2,1,e^{-2}=7.3891,1,0.1353$，和为 8.5244，$\pi^\ast\approx(0.867,0.117,0.016)$。$\beta$ 越小越接近“只选最好的”。(b) 期望奖励 $0.665-0.090=0.575$。$\log(\pi^\ast/\pi_{\text{ref}})=r-\log Z$，其中 $Z=4.0862/3=1.3621$，$\log Z\approx0.3090$，三项分别为 $0.691,-0.309,-1.309$；$\mathrm{KL}=0.665\times0.691+0.245\times(-0.309)+0.090\times(-1.309)\approx0.266$。$J=0.575-0.266=0.309\approx\log Z$，验证成立。
+\end{solution}
+
+\begin{exercise}
+（推导与讨论）假设数据集中某一对 $(y_w,y_l)$ 出现多次，且标注员每次都选 $y_w$（偏好是确定性的）。(a) 证明此时 DPO 损失的下确界为 0 但取不到，最优化会让 $\pi_\theta(y_l\mid x)/\pi_{\text{ref}}(y_l\mid x)\to0$，且与 $\beta$ 无关。(b) 这与 \eqref{eq:adv-15-klobj} 中 KL 约束的初衷有什么矛盾？
+\end{exercise}
+\begin{solution}
+(a) 这一对的损失是 $-\log\sigma(\beta(h_w-h_l))$，它随间隔单调递减并在间隔 $\to\infty$ 时趋于 0，任何有限间隔都不是最小值。增大间隔最直接的方式是让 $h_l=\log\frac{\pi_\theta(y_l)}{\pi_{\text{ref}}(y_l)}\to-\infty$；$\beta$ 只改变速度，不改变极限。(b) 在 RLHF 中，KL 项会把策略拉回参考策略附近，奖励的有限差值只导致有限的概率比。而 DPO 中的 KL 只是\textbf{隐式}地通过 BT 似然体现：经验胜率为 1 相当于“奖励差无穷大”，KL 约束失去作用，容易过拟合。IPO 等方法把间隔回归到一个有限的目标值来解决这个问题；实践中也常用早停、标签平滑或较大的 $\beta$。
+\end{solution}
+
+\begin{exercise}
+（推导）由 \eqref{eq:adv-15-dpo} 推出梯度 \eqref{eq:adv-15-grad}。在训练开始时 $\pi_\theta=\pi_{\text{ref}}$，权重 $\sigma(\hat r_l-\hat r_w)$ 等于多少？
+\end{exercise}
+\begin{solution}
+令 $u=\hat r_w-\hat r_l$，$\mathcal L=-\log\sigma(u)$，$d\mathcal L/du=-\sigma(-u)$。又 $\nabla_\theta u=\beta(\nabla_\theta\log\pi_\theta(y_w)-\nabla_\theta\log\pi_\theta(y_l))$（$\pi_{\text{ref}}$ 与 $\theta$ 无关）。链式法则给出 $\nabla_\theta\mathcal L=-\beta\sigma(-u)(\nabla\log\pi_\theta(y_w)-\nabla\log\pi_\theta(y_l))$，而 $\sigma(-u)=\sigma(\hat r_l-\hat r_w)$。开始时 $\hat r_w=\hat r_l=0$，权重为 $\sigma(0)=1/2$，所有样本被同等对待；之后排对的样本权重下降，排错的上升。
+\end{solution}
+
+\begin{exercise}
+（编程）实现序列级的 DPO 损失和 SimPO 损失。输入是好、坏回答的逐词元 logits 和标签，以及只在回答部分为 1 的掩码。SimPO 不用参考模型，用长度归一化的对数概率，并减去间隔 $\gamma$。
+\end{exercise}
+\begin{solution}
+先把逐词元对数概率在回答部分求和，再套公式：
+\begin{lstlisting}
+def seq_logp(logits, labels, mask):
+    # logits: (B, T, V); labels, mask: (B, T); mask = 1 on response tokens
+    lp = torch.gather(F.log_softmax(logits, -1), 2, labels[..., None])[..., 0]
+    return (lp * mask).sum(-1), mask.sum(-1)
+
+def dpo_loss(pw, pl, rw, rl, beta=0.1):
+    # pw, pl: policy log-probs; rw, rl: reference log-probs (precomputed)
+    return -F.logsigmoid(beta * ((pw - rw) - (pl - rl))).mean()
+
+def simpo_loss(pw, nw, pl, nl, beta=2.0, gamma=1.0):
+    # nw, nl: response lengths; no reference model needed
+    return -F.logsigmoid(beta * (pw / nw - pl / nl) - gamma).mean()
+\end{lstlisting}
+这里 $\beta,\gamma$ 只是示例取值。注意：标签要相对 logits 错开一位（第 $t$ 个位置的 logits 预测第 $t+1$ 个词元），提示部分的掩码为 0。我们用随机张量做了检查：当策略与参考相同时 \texttt{dpo\_loss} 正好等于 $\log2\approx0.6931$。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Schulman 等（2017），PPO：\href{https://arxiv.org/abs/1707.06347}{arXiv:1707.06347}。
+  \item Azar 等（2023），IPO 与偏好学习的统一视角：\href{https://arxiv.org/abs/2310.12036}{arXiv:2310.12036}。
+  \item Meng 等（2024），SimPO：\href{https://arxiv.org/abs/2405.14734}{arXiv:2405.14734}。
+  \item Sutton \& Barto，《强化学习导论》第 2 版（作者主页免费提供）：\href{http://incompleteideas.net/book/the-book-2nd.html}{incompleteideas.net}。
+  \item Hugging Face TRL 库文档（含 DPO、PPO 实现）：\href{https://huggingface.co/docs/trl}{huggingface.co/docs/trl}。
+\end{itemize}

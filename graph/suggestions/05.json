@@ -1,0 +1,2 @@
+{"nodes": [["init", "参数初始化 (Xavier/He)", "Initialization (Xavier/He)", "repr"]],
+ "edges": [["init", "ffnn", "训练前提", "enables training"], ["init", "vanish", "缓解", "mitigates"]]}

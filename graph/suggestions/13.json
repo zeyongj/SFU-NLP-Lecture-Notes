@@ -1,0 +1,3 @@
+{"nodes": [["selfcons", "自洽性", "Self-consistency", "use"]],
+ "edges": [["cot", "selfcons", "改进", "improves"],
+           ["tts", "selfcons", "实例", "instance"]]}

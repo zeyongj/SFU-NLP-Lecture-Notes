@@ -1,0 +1,301 @@
+\advsection{The Probability Behind Naive Bayes, and Rigorous Evaluation}
+\label{sec:adv-04}
+
+This section assumes you are comfortable with linear algebra, multivariable calculus and basic probability (conditional probability, expectation, Lagrange multipliers). If a symbol looks unfamiliar, go back to the beginner part of this chapter first. Our job is to turn the beginner part's claims, ``training is just counting'', ``add-one smoothing'' and ``macro- versus micro-averaging'', into results with proofs.
+
+\subsection{Derivations}
+
+\subsubsection{The generative model of multinomial Naive Bayes}
+
+Let $V$ be the vocabulary and $C$ the set of classes. A document $d$ is represented by a count vector $\bm x\in\mathbb{N}^{|V|}$, where $x_w$ is the number of times word $w$ appears in $d$, and the document length is $L=\sum_w x_w$. \textbf{Multinomial Naive Bayes} assumes that a document is ``generated'' like this:
+\begin{enumerate}
+  \item first draw a class $c$ from the class distribution $\pi_c=P(c)$;
+  \item then draw $L$ words independently from the class-specific word distribution $\bm\theta_c=(\theta_{c,w})_{w\in V}$.
+\end{enumerate}
+Therefore
+\begin{equation}
+P(\bm x\mid c)=\frac{L!}{\prod_w x_w!}\prod_{w\in V}\theta_{c,w}^{\,x_w}.
+\label{eq:adv-04-multinomial}
+\end{equation}
+The multinomial coefficient in front does not depend on $c$, so it can be dropped when classifying. This is the exact mathematical form of the beginner part's ``bag of words + conditional independence''.
+
+\subsubsection{Maximum likelihood estimation with Lagrange multipliers}
+
+The training set is $\{(\bm x^{(i)},y_i)\}_{i=1}^{D}$. Let $D_c$ be the number of documents in class $c$, $N_{c,w}=\sum_{i:y_i=c}x^{(i)}_w$ the total number of times word $w$ occurs in class $c$, and $N_c=\sum_w N_{c,w}$. Dropping constants that do not depend on the parameters, the joint log-likelihood is
+\begin{equation}
+\ell(\bm\pi,\bm\theta)=\sum_{c}D_c\log\pi_c+\sum_{c}\sum_{w}N_{c,w}\log\theta_{c,w}.
+\label{eq:adv-04-loglik}
+\end{equation}
+The constraints are $\sum_c\pi_c=1$ and, for every $c$, $\sum_w\theta_{c,w}=1$. Notice that $\ell$ \textbf{separates} into a part for $\bm\pi$ and one part for each $\bm\theta_c$, so we can optimize block by block. For $\bm\theta_c$, write the Lagrangian
+\[
+\mathcal L=\sum_w N_{c,w}\log\theta_{c,w}-\lambda_c\Big(\sum_w\theta_{c,w}-1\Big).
+\]
+Take the partial derivative with respect to $\theta_{c,w}$ and set it to zero: $N_{c,w}/\theta_{c,w}-\lambda_c=0$, so $\theta_{c,w}=N_{c,w}/\lambda_c$. Substituting into the constraint $\sum_w\theta_{c,w}=1$ gives $\lambda_c=N_c$. Treat $\bm\pi$ the same way. The result:
+\begin{equation}
+\hat\pi_c=\frac{D_c}{D},\qquad \hat\theta_{c,w}=\frac{N_{c,w}}{N_c}.
+\label{eq:adv-04-mle}
+\end{equation}
+Why is this a maximum and not some other stationary point? Because $\log$ is concave, $\ell$ is a non-negative weighted sum of concave functions, and a stationary point of a concave function on a convex set (the probability simplex) is the global maximum. So ``training is just counting'' is not a shortcut: it is exactly the maximum-likelihood solution.
+
+\subsubsection{Smoothing is a Dirichlet prior}
+
+The weakness of maximum likelihood: whenever $N_{c,w}=0$ we get $\hat\theta_{c,w}=0$, and a single unseen word at test time can make the whole product zero. The Bayesian remedy is to put a prior on $\bm\theta_c$. The most convenient prior on the probability simplex is the \textbf{Dirichlet distribution}:
+\[
+p(\bm\theta_c)=\mathrm{Dir}(\bm\theta_c;\beta)\propto\prod_w\theta_{c,w}^{\,\beta-1},\qquad \beta>0 .
+\]
+It is \textbf{conjugate} to the multinomial likelihood: the posterior is proportional to likelihood times prior,
+\[
+p(\bm\theta_c\mid\text{data})\propto\prod_w\theta_{c,w}^{\,N_{c,w}}\cdot\prod_w\theta_{c,w}^{\,\beta-1}=\prod_w\theta_{c,w}^{\,N_{c,w}+\beta-1},
+\]
+which is again a Dirichlet distribution, with parameters $N_{c,w}+\beta$. Two point estimates follow:
+\begin{align}
+\text{posterior mode (MAP):}\quad &\hat\theta^{\text{MAP}}_{c,w}=\frac{N_{c,w}+\beta-1}{N_c+|V|(\beta-1)}\quad(\beta\ge1),\label{eq:adv-04-map}\\
+\text{posterior mean:}\quad &\hat\theta^{\text{mean}}_{c,w}=\frac{N_{c,w}+\beta}{N_c+|V|\beta}.\label{eq:adv-04-postmean}
+\end{align}
+The MAP derivation is exactly the one in the previous subsection with $N_{c,w}$ replaced by $N_{c,w}+\beta-1$. Compare with the beginner part's add-$\alpha$ smoothing $\frac{N_{c,w}+\alpha}{N_c+\alpha|V|}$: it is both the MAP estimate with $\beta=\alpha+1$ and the posterior mean with $\beta=\alpha$. In particular, Laplace smoothing ($\alpha=1$) is ``the posterior mean under the uniform prior $\beta=1$''. The smoothing constant $\alpha$ now has a clear meaning: before seeing any data, pretend every word has already appeared $\alpha$ times in every class.
+
+\subsubsection{Naive Bayes is really a linear classifier}
+
+After taking logs, the prediction rule becomes
+\begin{equation}
+\hat c=\argmax_c\Big(\underbrace{\log\pi_c}_{b_c}+\sum_w x_w\underbrace{\log\theta_{c,w}}_{(\bm w_c)_w}\Big)=\argmax_c\big(\bm w_c\cdot\bm x+b_c\big).
+\label{eq:adv-04-linear}
+\end{equation}
+This has \textbf{exactly the same form} as the softmax regression of the next chapter: one weight vector plus one bias per class. In the binary case, the posterior log-odds are
+\begin{equation}
+\log\frac{P(1\mid\bm x)}{P(0\mid\bm x)}=\sum_w x_w\log\frac{\theta_{1,w}}{\theta_{0,w}}+\log\frac{\pi_1}{\pi_0},
+\label{eq:adv-04-logodds}
+\end{equation}
+which is also a linear function of $\bm x$. So the difference between Naive Bayes and logistic regression is \textbf{not the shape of the decision boundary} but \textbf{how the weights are set}: Naive Bayes maximizes the joint likelihood $P(\bm x,y)$, and each weight is fixed by its own counts; logistic regression maximizes the conditional likelihood $P(y\mid\bm x)$, and all weights are adjusted together. The quantity $r_w=\log(\theta_{1,w}/\theta_{0,w})$ in Eq.~\eqref{eq:adv-04-logodds} is called the \textbf{log-count ratio}; the NBSVM paper below uses it directly.
+
+This view also explains why Naive Bayes is \textbf{overconfident}: if two features always occur together (say ``New'' and ``York''), each of their $r_w$ is added to the log-odds, so the evidence is counted twice; logistic regression notices this during training and shrinks both weights together.
+
+\subsubsection{Some exact facts about the evaluation metrics}
+
+For a single class, $P=\frac{TP}{TP+FP}$ and $R=\frac{TP}{TP+FN}$. Substituting into the harmonic mean gives a very handy identity:
+\begin{equation}
+F_1=\frac{2PR}{P+R}=\frac{2\,TP}{2\,TP+FP+FN}.
+\label{eq:adv-04-f1}
+\end{equation}
+It shows that F1 ignores $TN$ completely. More generally, if we take a weighted harmonic mean of $P$ and $R$, $F=\big(\frac{a}{P}+\frac{1-a}{R}\big)^{-1}$, and set $a=\frac{1}{1+\beta^2}$, simplifying gives the beginner part's $F_\beta=\frac{(1+\beta^2)PR}{\beta^2P+R}$.
+
+With many classes ($K$ classes, class $k$ having counts $TP_k,FP_k,FN_k$):
+\begin{align}
+\text{Macro-}F_1&=\frac1K\sum_{k=1}^{K}F_{1,k},\label{eq:adv-04-macro}\\
+\text{Micro-}F_1&=\frac{2\sum_kTP_k}{2\sum_kTP_k+\sum_kFP_k+\sum_kFN_k}.\label{eq:adv-04-micro}
+\end{align}
+\textbf{Proposition}: in single-label multi-class classification (every example has exactly one gold class and exactly one predicted class), Micro-$F_1$ equals accuracy. \textbf{Proof}: a misclassified example contributes exactly one $FP$ to the class it was predicted as, and exactly one $FN$ to its gold class; a correctly classified example contributes only one $TP$. So $\sum_kFP_k=\sum_kFN_k=$ the number of errors $E$, and $\sum_kTP_k=n-E$. Substituting into Eq.~\eqref{eq:adv-04-micro}: $\frac{2(n-E)}{2(n-E)+2E}=\frac{n-E}{n}$, which is accuracy. $\square$
+
+One more trap: some papers and tools define Macro-$F_1$ as ``the harmonic mean of macro-averaged $P$ and macro-averaged $R$'', which in general is not equal to Eq.~\eqref{eq:adv-04-macro}. When you report results, say which one you used.
+
+\subsection{Complexity}
+
+Let $T$ be the total number of words in the training set, $D$ the number of documents, $|V|$ the vocabulary size, $|C|$ the number of classes, $L$ the length of one test document, and $E$ the number of epochs of an iterative trainer.
+\begin{itemize}
+  \item \textbf{Training}: one pass over the corpus to accumulate $N_{c,w}$ costs $O(T)$; normalizing and taking logs for each class costs $O(|C||V|)$. Total $O(T+|C||V|)$, a single pass with no iterations.
+  \item \textbf{Memory}: the parameter table, $O(|C||V|)$.
+  \item \textbf{Prediction}: sum $\log\theta_{c,w}$ over the words present in the document, $O(L|C|)$.
+\end{itemize}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Method & Training time & Notes\\
+\midrule
+Multinomial NB & $O(T+|C||V|)$ & one counting pass, closed form\\
+Binarized NB & $O(T+|C||V|)$ & each word counted once per document\\
+Logistic regression (SGD) & $O(E\,T\,|C|)$ & iterative, needs a tuned learning rate\\
+NBSVM & $O(T)+$ SVM training & compute $r_w$ first, then train a linear SVM\\
+\bottomrule
+\end{tabular}
+\end{center}
+The training cost of Naive Bayes is essentially ``read the data once'', which is why it is still useful for huge corpora and streaming data.
+
+\subsection{PyTorch implementation}
+
+The code below implements multinomial Naive Bayes with add-$\alpha$ smoothing, predicts with the matrix product of Eq.~\eqref{eq:adv-04-linear}, and computes per-class $P/R/F_1$ together with macro and micro averages. Part 1 reproduces the beginner part's 4-review example, and part 2 is a three-class toy task (sports, tech, food) in which the ``food'' class has only one training document.
+
+\begin{lstlisting}
+# Multinomial Naive Bayes with add-alpha smoothing, plus P/R/F1 (macro and micro).
+import math
+import torch
+torch.set_num_threads(1)
+
+def build_vocab(docs):
+    vocab = sorted({w for d in docs for w in d.split()})
+    return {w: i for i, w in enumerate(vocab)}
+
+def featurize(docs, vocab):
+    X = torch.zeros(len(docs), len(vocab))
+    for i, d in enumerate(docs):
+        for w in d.split():
+            if w in vocab:              # unseen test words are ignored
+                X[i, vocab[w]] += 1
+    return X
+
+def train_nb(X, y, n_classes, alpha=1.0):
+    log_prior = torch.zeros(n_classes)
+    log_lik = torch.zeros(n_classes, X.shape[1])
+    for c in range(n_classes):
+        Xc = X[y == c]
+        log_prior[c] = math.log(Xc.shape[0] / X.shape[0])
+        counts = Xc.sum(0) + alpha                      # count(w,c) + alpha
+        log_lik[c] = torch.log(counts / counts.sum())   # / (N_c + alpha*|V|)
+    return log_prior, log_lik
+
+def predict(X, log_prior, log_lik):
+    scores = X @ log_lik.T + log_prior   # NB is linear in log space
+    return scores.argmax(1), scores
+
+def prf(y_true, y_pred, n_classes):
+    tp = torch.zeros(n_classes); fp = torch.zeros(n_classes); fn = torch.zeros(n_classes)
+    for c in range(n_classes):
+        tp[c] = ((y_pred == c) & (y_true == c)).sum()
+        fp[c] = ((y_pred == c) & (y_true != c)).sum()
+        fn[c] = ((y_pred != c) & (y_true == c)).sum()
+    p = tp / (tp + fp).clamp(min=1); r = tp / (tp + fn).clamp(min=1)
+    f1 = torch.where(p + r > 0, 2 * p * r / (p + r), torch.zeros_like(p))
+    P, R = tp.sum() / (tp + fp).sum(), tp.sum() / (tp + fn).sum()
+    return p, r, f1, f1.mean().item(), (2 * P * R / (P + R)).item()
+
+# Part 1: the 4-review example from the beginner part (pos=0, neg=1)
+docs = ["good great good", "great good", "boring awful", "boring good"]
+y = torch.tensor([0, 0, 1, 0])
+V = build_vocab(docs)
+lp, ll = train_nb(featurize(docs, V), y, 2)
+_, s = predict(featurize(["boring awful good"], V), lp, ll)
+print("unnormalized P(c,d):", [round(math.exp(v), 4) for v in s[0].tolist()])
+
+# Part 2: a 3-class toy task (0=sports, 1=tech, 2=food)
+train = [("goal match team win", 0), ("team coach match", 0), ("player goal score", 0),
+         ("win team season", 0), ("code python bug", 1), ("chip phone code", 1),
+         ("python model data", 1), ("soup noodle spicy", 2)]
+test = [("team goal", 0), ("match score win", 0), ("coach player", 0), ("season win", 0),
+        ("phone chip data", 1), ("python code", 1), ("model bug team", 1),
+        ("spicy noodle", 2), ("soup data", 2), ("noodle team", 2)]
+V = build_vocab([d for d, _ in train])
+Xtr = featurize([d for d, _ in train], V); ytr = torch.tensor([c for _, c in train])
+Xte = featurize([d for d, _ in test], V); yte = torch.tensor([c for _, c in test])
+lp, ll = train_nb(Xtr, ytr, 3, alpha=1.0)
+pred, _ = predict(Xte, lp, ll)
+print("gold:", yte.tolist()); print("pred:", pred.tolist())
+p, r, f1, macro, micro = prf(yte, pred, 3)
+print("per-class P:", [round(v, 3) for v in p.tolist()])
+print("per-class R:", [round(v, 3) for v in r.tolist()])
+print("per-class F1:", [round(v, 3) for v in f1.tolist()])
+print("macro-F1 = %.3f  micro-F1 = %.3f  accuracy = %.3f"
+      % (macro, micro, (pred == yte).float().mean().item()))
+\end{lstlisting}
+
+Running \texttt{python3 nb.py} (about one second on a CPU) printed exactly:
+\begin{lstlisting}
+unnormalized P(c,d): [0.0056, 0.0046]
+gold: [0, 0, 0, 0, 1, 1, 1, 2, 2, 2]
+pred: [0, 0, 0, 0, 1, 1, 1, 2, 1, 0]
+per-class P: [0.8, 0.75, 1.0]
+per-class R: [1.0, 1.0, 0.333]
+per-class F1: [0.889, 0.857, 0.5]
+macro-F1 = 0.749  micro-F1 = 0.800  accuracy = 0.800
+\end{lstlisting}
+Observations: (1) the $0.0056$ and $0.0046$ on the first line match the beginner part's hand calculation. (2) The ``food'' class has a prior of only $1/8$ and very little training data, so only one of its three test documents is right: recall $1/3$. (3) Because the minority class does badly, macro-$F_1=0.749$ is clearly below micro-$F_1=0.800$; and micro-$F_1$ equals the accuracy $0.800$, confirming the proposition above.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Pang, Lee \& Vaithyanathan (2002). Thumbs up? Sentiment Classification using Machine Learning Techniques}]
+\textbf{Problem}: can sentiment classification (is a movie review positive or negative?) be solved by simply reusing the machine-learning methods that work for topic classification?\\
+\textbf{Key idea}: on movie-review data, systematically compare Naive Bayes, maximum entropy (that is, logistic regression) and support vector machines, together with many feature choices (unigrams, bigrams, part of speech, position, presence vs.\ frequency).\\
+\textbf{Result}: the paper reports that all three methods clearly beat baselines built from human-chosen keyword lists, with SVMs best overall; a well-known finding is that ``does the word occur'' (binary features) works better than word frequency, which echoes the binarized Naive Bayes mentioned in the beginner part. The paper also points out that sentiment is harder than topic, for example reviews that praise at length and then reverse in the last sentence.\\
+\textbf{Limitations and later work}: the dataset is small and the features are shallow bags of words; later work (including NBSVM below and later neural models) kept improving on this kind of data.\\
+\textbf{What to focus on}: the experimental design (cross-validation, changing one thing at a time) and the discussion of error cases are worth more than the exact numbers.\\
+Link: \href{https://aclanthology.org/W02-1011/}{ACL Anthology W02-1011}
+\end{paperbox}
+
+\begin{paperbox}[title={Ng \& Jordan (2001). On Discriminative vs.\ Generative Classifiers: A comparison of logistic regression and naive Bayes}]
+\textbf{Problem}: people often say ``discriminative models beat generative ones''. Is that always true?\\
+\textbf{Key idea}: treat Naive Bayes and logistic regression as a ``generative--discriminative pair'' (their decision boundaries have the same form, as Eq.~\eqref{eq:adv-04-logodds} shows) and compare, theoretically, their \textbf{asymptotic error} and \textbf{how many examples each needs to approach it}.\\
+\textbf{Result}: the paper concludes that the asymptotic error of logistic regression is no higher than that of Naive Bayes; but Naive Bayes converges much faster, needing a number of examples that grows only roughly with the logarithm of the feature dimension $n$, while logistic regression needs roughly linear in $n$. This often gives two regimes: Naive Bayes is better with little data, and logistic regression overtakes it with more. The paper shows such crossing learning curves on several UCI datasets.\\
+\textbf{Limitations and later work}: the conclusion depends on the model assumptions and the data; later commentary pointed out that the ``crossing'' is not a universal law.\\
+\textbf{What to focus on}: the learning-curve plots, and the idea of ``the same family of decision boundaries, fitted with different objectives''.\\
+Link: \href{https://papers.nips.cc/paper_files/paper/2001}{NeurIPS 2001 proceedings (search by title)}
+\end{paperbox}
+
+\begin{paperbox}[title={Wang \& Manning (2012). Baselines and Bigrams: Simple, Good Sentiment and Topic Classification}]
+\textbf{Problem}: how strong are simple baselines on many sentiment and topic classification datasets, and when is Naive Bayes better than an SVM?\\
+\textbf{Key idea}: NBSVM. First compute Naive Bayes log-count ratios $\bm r$ from binarized features (the $r_w$ of Eq.~\eqref{eq:adv-04-logodds}, with smoothing), scale each feature by $\bm r$, then train a linear SVM, interpolating between the SVM weights and their average magnitude.\\
+\textbf{Result}: the paper reports that on short texts (such as one-sentence review snippets) Naive Bayes often beats the SVM, while on long documents the SVM is better; adding bigrams almost always helps; and NBSVM is a strong baseline across many datasets, even matching more complex models of the time.\\
+\textbf{Limitations and later work}: it is still a bag-of-words model that does not understand word order or compositional meaning; but it became a standard comparison in later neural sentiment papers.\\
+\textbf{What to focus on}: the paper is short; focus on the NBSVM feature-scaling formula and the attitude that ``a well-tuned baseline can be very strong''.\\
+Link: \href{https://aclanthology.org/P12-2018/}{ACL Anthology P12-2018}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Derivation) \textbf{Bernoulli Naive Bayes} represents a document as $\bm b\in\{0,1\}^{|V|}$, where $b_w=1$ means word $w$ occurs, and assumes $P(\bm b\mid c)=\prod_{w\in V}\phi_{c,w}^{b_w}(1-\phi_{c,w})^{1-b_w}$. Find the maximum-likelihood estimate of $\phi_{c,w}$. How does it differ from the multinomial model?
+\end{exercise}
+\begin{solution}
+Let $M_{c,w}$ be the number of documents in class $c$ that contain word $w$. The part of the log-likelihood involving $\phi_{c,w}$ is $M_{c,w}\log\phi_{c,w}+(D_c-M_{c,w})\log(1-\phi_{c,w})$. Setting the derivative $\frac{M_{c,w}}{\phi}-\frac{D_c-M_{c,w}}{1-\phi}$ to zero gives $\hat\phi_{c,w}=M_{c,w}/D_c$. There is no constraint across words; each $\phi_{c,w}$ is independent. Differences: (1) the Bernoulli model ignores counts; (2) it explicitly penalizes words that are \emph{absent} (the factor $1-\phi_{c,w}$), whereas the multinomial model multiplies nothing for absent words. Note that the beginner part's ``binarized multinomial NB'' is still a multinomial model with counts clipped to 0/1; it is not the Bernoulli model.
+\end{solution}
+
+\begin{exercise}
+(Calculation) A three-class task has 100 examples with the confusion matrix below (rows are gold classes, columns are predicted classes). Compute the $F_1$ of each class, the macro-averaged $F_1$ and the micro-averaged $F_1$.
+\begin{center}
+\begin{tabular}{l|ccc}
+ & predicted A & predicted B & predicted C\\
+\hline
+gold A & 75 & 3 & 2\\
+gold B & 5 & 9 & 1\\
+gold C & 3 & 1 & 1\\
+\end{tabular}
+\end{center}
+\end{exercise}
+\begin{solution}
+Use Eq.~\eqref{eq:adv-04-f1}, $F_1=\frac{2TP}{2TP+FP+FN}$. A: $TP=75$, $FP=5+3=8$, $FN=3+2=5$, $F_1=150/163\approx0.920$. B: $TP=9$, $FP=3+1=4$, $FN=5+1=6$, $F_1=18/28\approx0.643$. C: $TP=1$, $FP=2+1=3$, $FN=3+1=4$, $F_1=2/9\approx0.222$. Macro-$F_1=(0.920+0.643+0.222)/3\approx0.595$. Micro-$F_1$ equals accuracy, $(75+9+1)/100=0.85$. The gap shows that the model is nearly useless on the minority class C, which accuracy and micro-averaging hide.
+\end{solution}
+
+\begin{exercise}
+(Calculation and reflection) In the beginner part's example, the new review ``boring awful good'' is classified as positive, with $P(\text{pos},d)\approx0.00563$ and $P(\text{neg},d)\approx0.00463$. Now copy the review once, giving ``boring awful good boring awful good''. What are the two class scores and the posterior $P(\text{pos}\mid d)$? What does this show?
+\end{exercise}
+\begin{solution}
+The likelihood part is squared while the prior stays the same. Positive: $\frac34\big(\frac{10}{1331}\big)^2\approx4.23\times10^{-5}$; negative: $\frac14\big(\frac1{54}\big)^2\approx8.57\times10^{-5}$. Before, $P(\text{pos}\mid d)=\frac{0.005635}{0.005635+0.004630}\approx0.549$; after copying it is $\approx\frac{4.23}{4.23+8.57}\approx0.331$, so the prediction \textbf{flips} from positive to negative. Reason: by Eq.~\eqref{eq:adv-04-logodds}, the log likelihood ratio grows linearly with document length while the log prior is a constant; the longer the document, the more the evidence is ``counted again'', the smaller the role of the prior, and the more extreme the posterior. This is a concrete case of the overconfidence caused by the independence assumption.
+\end{solution}
+
+\begin{exercise}
+(Derivation) Show that in single-label multi-class classification, macro-averaged recall equals the average of the per-class accuracies (``balanced accuracy''), but macro-averaged precision in general does not.
+\end{exercise}
+\begin{solution}
+The recall of class $k$ is $R_k=\frac{TP_k}{TP_k+FN_k}$, and the denominator is the number $n_k$ of examples whose gold class is $k$; so $R_k$ is ``the fraction of gold-$k$ examples predicted correctly'', the within-class accuracy of class $k$. Hence $\frac1K\sum_kR_k$ is balanced accuracy. The denominator of precision is ``the number of examples predicted as $k$'', which depends on the model's predictions rather than on a fixed class size, so macro-averaged precision has no such reading. With the data of Exercise 2: macro recall $=(0.9375+0.6+0.2)/3\approx0.579$, macro precision $=(0.904+0.692+0.25)/3\approx0.615$; they differ.
+\end{solution}
+
+\begin{exercise}
+(Coding) Modify the code above to (a) implement binarized multinomial NB; (b) for a binary task, compute the log-count ratios $\bm r$ and print the 5 words with the largest $|r_w|$.
+\end{exercise}
+\begin{solution}
+(a) Clip counts to 0/1 before training and prediction:
+\begin{lstlisting}
+Xb = (X > 0).float()          # binarize: each word counted once per document
+lp, ll = train_nb(Xb, y, n_classes, alpha=1.0)
+pred, _ = predict((Xte > 0).float(), lp, ll)
+\end{lstlisting}
+(b) For two classes, $\bm r$ is simply the difference of the two rows of log-likelihoods:
+\begin{lstlisting}
+r = ll[1] - ll[0]                       # log(theta_1w / theta_0w)
+inv = {i: w for w, i in V.items()}
+top = r.abs().topk(5).indices.tolist()
+print([(inv[i], round(r[i].item(), 2)) for i in top])
+\end{lstlisting}
+Words with $r_w>0$ support class 1 and words with $r_w<0$ support class 0; NBSVM feeds $\bm r\odot\bm b$ to the SVM as its features.
+\end{solution}
+
+\begin{exercise}
+(Open question) You have only 200 labelled customer-service tickets to sort into 12 intent classes, and several classes have only three or four examples. Would you start with Naive Bayes or logistic regression? Which metric would you report? Justify your answer with Ng \& Jordan's result.
+\end{exercise}
+\begin{solution}
+A reasonable line of thought: the data are tiny and the feature space is high-dimensional, which is exactly the regime where, per Ng \& Jordan, the generative model converges faster; so Naive Bayes (smoothed, perhaps binarized) is an excellent first baseline. Train a strongly L2-regularized logistic regression alongside it for comparison, and compare with cross-validation rather than a single split. Report macro-$F_1$ (and per-class $P/R$), because the minority classes are the hard part and micro-$F_1$ (which equals accuracy) is dominated by the large classes. Choose the smoothing constant $\alpha$ and the regularization strength on validation folds, never on the test set. If you can get more unlabelled data or use representations from a pretrained model, you will usually gain a lot; that is the subject of later chapters.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Jurafsky \& Martin, \textit{Speech and Language Processing} (3rd ed.\ draft), the chapter on Naive Bayes, text classification and sentiment: \url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item Manning, Raghavan \& Sch\"utze, \textit{Introduction to Information Retrieval}, Chapter 13 (text classification and Naive Bayes): \url{https://nlp.stanford.edu/IR-book/}
+\end{itemize}

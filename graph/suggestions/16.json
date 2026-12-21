@@ -1,0 +1,6 @@
+{"nodes": [["policygrad", "策略梯度（REINFORCE）", "Policy gradient (REINFORCE)", "post"],
+           ["ppo", "PPO 截断目标", "PPO clipped objective", "post"]],
+ "edges": [["policygrad", "ppo", "改进", "improves"],
+           ["ppo", "rlhf", "算法", "algorithm"],
+           ["ppo", "grpo", "去掉评论家", "drops critic"],
+           ["policygrad", "rlvr", "算法", "algorithm"]]}

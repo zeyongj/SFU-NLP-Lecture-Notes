@@ -1,0 +1,3 @@
+{"nodes": [["kn", "Kneser-Ney 平滑", "Kneser-Ney smoothing", "classic"]],
+ "edges": [["smooth", "kn", "最佳方法", "best method"],
+           ["kn", "ppl", "降低", "lowers"]]}

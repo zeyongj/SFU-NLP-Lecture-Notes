@@ -1,0 +1,5 @@
+{"nodes": [["sigtest", "显著性检验（McNemar/自助法/置换）", "Significance testing (McNemar/bootstrap/permutation)", "eval"],
+           ["ablation", "消融与析因设计", "Ablation & factorial design", "eval"]],
+ "edges": [["prob", "sigtest", "基础", "foundation"],
+           ["sigtest", "analysis", "配合", "works with"],
+           ["ablation", "analysis", "组成", "part of"]]}

@@ -1,0 +1,279 @@
+\advsection{状态空间模型、线性注意力与量化的数学}
+\label{sec:adv-24}
+
+本节假设你熟悉线性代数（矩阵指数、特征值）、常微分方程的基本解法和概率论，并读过本章入门部分对 S4/Mamba、线性注意力（LoLCATs）和量化的介绍。CMPT 839 的网页没有讲义，所以本节不是课堂内容的复述，而是对阅读材料背后数学的独立推导：从连续系统出发推出离散 SSM，证明“递推 = 卷积”，说明选择性扫描为什么能并行，把线性注意力写成 RNN，最后算清 int8 量化的误差。
+
+\subsection{完整推导}
+
+\paragraph{1. 从连续系统到离散系统：零阶保持（ZOH）}
+连续时间的线性状态空间模型是
+\begin{equation}
+\dot{\bm h}(t)=A\bm h(t)+Bx(t),\qquad y(t)=C\bm h(t),\qquad A\in\R^{N\times N},\ B\in\R^{N\times1},\ C\in\R^{1\times N}.
+\label{eq:adv-24-ct}
+\end{equation}
+\textbf{第一步：积分因子。}两边左乘 $e^{-At}$：$e^{-At}\dot{\bm h}-e^{-At}A\bm h=e^{-At}Bx$，左边正是 $\frac{d}{dt}\big(e^{-At}\bm h(t)\big)$（因为 $\frac{d}{dt}e^{-At}=-Ae^{-At}$，且 $A$ 与 $e^{-At}$ 可交换）。
+
+\textbf{第二步：在一个步长 $\Delta$ 上积分。}从 $t_k$ 积到 $t_k+\Delta$ 并整理：
+\[
+\bm h(t_k+\Delta)=e^{A\Delta}\bm h(t_k)+\int_0^{\Delta}e^{A(\Delta-s)}B\,x(t_k+s)\,ds .
+\]
+\textbf{第三步：零阶保持假设。}假设输入在这一小段内保持常数 $x(t_k+s)=x_k$（就像数模转换器那样“保持”采样值），则积分变为
+$\big(\int_0^{\Delta}e^{A\sigma}d\sigma\big)Bx_k$（换元 $\sigma=\Delta-s$）。若 $A$ 可逆，$\int_0^{\Delta}e^{A\sigma}d\sigma=A^{-1}(e^{A\Delta}-I)$（对级数 $e^{A\sigma}=\sum_k A^k\sigma^k/k!$ 逐项积分即可验证）。于是得到离散系统
+\begin{equation}
+\bm h_k=\bar A\bm h_{k-1}+\bar Bx_k,\quad y_k=C\bm h_k,\qquad \bar A=e^{\Delta A},\quad \bar B=(\Delta A)^{-1}\big(e^{\Delta A}-I\big)\Delta B .
+\label{eq:adv-24-zoh}
+\end{equation}
+当 $A=\mathrm{diag}(\lambda_1,\dots,\lambda_N)$ 是对角矩阵时，一切都按元素进行：$\bar A_n=e^{\Delta\lambda_n}$，$\bar B_n=\frac{e^{\Delta\lambda_n}-1}{\lambda_n}B_n$。
+
+\textbf{三点推论。}(a) \textbf{稳定性}：若 $\mathrm{Re}\,\lambda_n<0$，则 $|\bar A_n|=e^{\Delta\mathrm{Re}\lambda_n}<1$，记忆按指数衰减，不会爆炸——这与第 8 章 RNN 梯度爆炸的问题形成对比。(b) \textbf{步长的含义}：$\Delta\to0$ 时 $\bar A\approx I+\Delta A$、$\bar B\approx\Delta B$，状态几乎不变、新输入几乎不进来（“保持记忆”）；$\Delta$ 很大时 $\bar A\to0$，旧状态被清空、只看当前输入（“重置”）。(c) \textbf{一阶近似}：$\bar B\approx\Delta B$ 是 $\Delta$ 的一阶展开；Mamba 的参考实现对 $\bar B$ 就采用这个简化，而对 $\bar A$ 仍用精确的指数。S4 原论文则使用另一种离散化——双线性（Tustin）变换 $\bar A=(I-\tfrac{\Delta}{2}A)^{-1}(I+\tfrac{\Delta}{2}A)$，$\bar B=(I-\tfrac{\Delta}{2}A)^{-1}\Delta B$。
+
+\paragraph{2. 离散化就是门控}
+取最简单的标量情形 $N=1$，$A=-1$，$B=1$，由式~\eqref{eq:adv-24-zoh}：$\bar A=e^{-\Delta}$，$\bar B=1-e^{-\Delta}$。令 $g=1-e^{-\Delta}$，递推变成
+\begin{equation}
+h_k=(1-g)\,h_{k-1}+g\,x_k ,
+\label{eq:adv-24-gate}
+\end{equation}
+这正是 GRU 式的凸组合门控！如果再让步长依赖输入，$\Delta_k=\mathrm{softplus}(z_k)=\log(1+e^{z_k})$，则 $e^{-\Delta_k}=\frac{1}{1+e^{z_k}}$，所以 $g_k=1-\frac{1}{1+e^{z_k}}=\sigma(z_k)$——恰好是 sigmoid 门。Mamba 论文把这一联系作为一个定理给出：\textbf{选择性 SSM 的输入相关步长，就是 RNN 门控在连续时间下的推广}。
+
+\paragraph{3. 递推与卷积等价（线性时不变情形）}
+\textbf{命题}：若 $\bar A,\bar B,C$ 不随时间变化且 $\bm h_{-1}=\bm 0$，则对所有 $k\ge0$，
+\begin{equation}
+\bm h_k=\sum_{j=0}^{k}\bar A^{j}\bar Bx_{k-j},\qquad y_k=\sum_{j=0}^{k}K_j\,x_{k-j},\qquad K_j=C\bar A^{j}\bar B .
+\label{eq:adv-24-conv}
+\end{equation}
+\textbf{证明（数学归纳法）}：$k=0$ 时 $\bm h_0=\bar A\bm 0+\bar Bx_0=\bar A^0\bar Bx_0$，成立。设对 $k-1$ 成立，则
+$\bm h_k=\bar A\bm h_{k-1}+\bar Bx_k=\bar A\sum_{j=0}^{k-1}\bar A^{j}\bar Bx_{k-1-j}+\bar Bx_k=\sum_{j'=1}^{k}\bar A^{j'}\bar Bx_{k-j'}+\bar A^0\bar Bx_k$（令 $j'=j+1$），即对 $k$ 成立。左乘 $C$ 得 $y_k$。$\square$
+
+所以整条输出序列 $\bm y=\bm K*\bm x$ 是输入与核 $\bm K=(K_0,\dots,K_{L-1})$ 的因果卷积。长卷积可以用 FFT 在 $O(L\log L)$ 内算完：把两个序列补零到长度 $\ge2L$（避免循环卷积的“绕回”），逐频率相乘再逆变换。对角 $A$ 时 $K_j=\sum_n C_n\bar B_n\bar A_n^{\,j}$，计算核只需 $O(NL)$。S4 的大部分技术难点在于：对它采用的非对角（正规矩阵加低秩）结构，怎样高效且数值稳定地算出这个核。
+
+\paragraph{4. 选择性扫描是并行前缀和}
+Mamba 让 $\bar A_k,\bar B_k$ 随输入变化（选择性），卷积形式不再成立（核不再平移不变）。但对对角 $\bar A_k$，每一维仍是标量递推 $h_k=a_kh_{k-1}+b_k$（$b_k=\bar B_kx_k$）。把第 $k$ 步看成一个\textbf{仿射映射} $f_k(h)=a_kh+b_k$，用二元组 $(a_k,b_k)$ 表示。先做 $f_1$ 再做 $f_2$：
+\[
+f_2(f_1(h))=a_2(a_1h+b_1)+b_2=(a_1a_2)\,h+(a_2b_1+b_2),
+\]
+于是定义运算
+\begin{equation}
+(a_1,b_1)\bullet(a_2,b_2)=(a_1a_2,\ a_2b_1+b_2).
+\label{eq:adv-24-scanop}
+\end{equation}
+因为它表示的是\textbf{函数复合}，而函数复合满足结合律，所以 $\bullet$ 满足结合律（也可以直接展开验证，见练习 3）。$h_k$ 就是前缀积 $(a_1,b_1)\bullet\cdots\bullet(a_k,b_k)$ 的第二个分量（初值 $h_0=0$）。任何结合运算的所有前缀都可以用\textbf{并行扫描}求出：Hillis--Steele 算法需 $\lceil\log_2L\rceil$ 轮、总工作量 $O(L\log L)$；Blelloch 算法工作量 $O(L)$、深度 $O(\log L)$。Mamba 再配合“在 GPU 片上高速内存中完成扫描、反向传播时重算中间状态”来节省显存带宽。
+
+\paragraph{5. 线性注意力就是 RNN}
+因果 softmax 注意力的第 $i$ 个输出是\[\bm o_i=\frac{\sum_{j\le i}\mathrm{sim}(\bm q_i,\bm k_j)\bm v_j}{\sum_{j\le i}\mathrm{sim}(\bm q_i,\bm k_j)},\]其中 $\mathrm{sim}(\bm q,\bm k)=\exp(\bm q^\top\bm k/\sqrt d)$。若换成一个可分解的核 $\mathrm{sim}(\bm q,\bm k)=\phi(\bm q)^\top\phi(\bm k)$（$\phi$ 输出非负向量，如 Katharopoulos 等用的 $\phi(x)=\mathrm{elu}(x)+1$），利用矩阵乘法结合律把 $\phi(\bm q_i)$ 提出求和号：
+\begin{equation}
+\bm o_i^\top=\frac{\phi(\bm q_i)^\top\sum_{j\le i}\phi(\bm k_j)\bm v_j^\top}{\phi(\bm q_i)^\top\sum_{j\le i}\phi(\bm k_j)}=\frac{\phi(\bm q_i)^\top S_i}{\phi(\bm q_i)^\top\bm z_i},\quad
+S_i=S_{i-1}+\phi(\bm k_i)\bm v_i^\top,\quad \bm z_i=\bm z_{i-1}+\phi(\bm k_i).
+\label{eq:adv-24-linattn}
+\end{equation}
+这是一个以 $d\times d_v$ 矩阵 $S_i$ 为状态的 RNN：每步计算量和内存都与序列长度无关。对照 SSM，它的“状态转移”是单位矩阵（$S_i=I\cdot S_{i-1}+\dots$），即\textbf{永不遗忘}；在 $S_{i-1}$ 前乘一个衰减因子 $\gamma\in(0,1)$ 就得到 RetNet 一类模型，让衰减依赖输入则得到门控线性注意力，与 Mamba-2 的“状态空间对偶”在同一个框架里。训练时可以用并行形式 $\big((\Phi_Q\Phi_K^\top)\odot M\big)V$（$M$ 是下三角掩码）一次算完，推理时用递推形式。
+
+\paragraph{6. 对称 int8 量化的尺度与误差}
+对一组权重 $\bm w$，对称（absmax）量化取尺度 $s=\max_i|w_i|/127$，量化与反量化为
+\begin{equation}
+q_i=\mathrm{clamp}\big(\mathrm{round}(w_i/s),-127,127\big)\in\mathbb Z,\qquad \hat w_i=s\,q_i .
+\label{eq:adv-24-quant}
+\end{equation}
+因为 $|w_i/s|\le127$，不会被截断，而四舍五入的误差不超过半个单位：$|w_i-\hat w_i|=s\,|w_i/s-\mathrm{round}(w_i/s)|\le s/2$。若把舍入误差看成在 $[-s/2,s/2]$ 上均匀分布，则均方误差为 $\frac1s\int_{-s/2}^{s/2}e^2de=s^2/12$，均方根误差为 $s/\sqrt{12}$。\textbf{关键后果}：误差正比于 $s$，而 $s$ 由\textbf{最大的}那个数决定。只要出现一个比其他大 100 倍的离群值，$s$ 就扩大约 100 倍，其余所有数的误差也随之扩大——这就是入门部分提到 LLM.int8()、SmoothQuant 要专门处理离群值的数学原因。常见的缓解办法是按通道或按小组（如每 64 或 128 个数）各用一个尺度。矩阵乘法 $\bm y=W\bm x$ 量化后变成 $y_i\approx s_Ws_x\sum_j q^W_{ij}q^x_j$：内层求和全部是整数乘加（用 int32 累加），最后乘一次浮点尺度。非对称量化另设零点 $z$：$s=(\max-\min)/255$，$q=\mathrm{round}(w/s)+z$，适合分布不以 0 为中心的激活值。
+
+\subsection{复杂度分析}
+
+记序列长度 $L$，模型宽度 $D$，SSM 状态维 $N$，注意力头维 $d$（$d_v$ 同阶），层数 $\ell$。
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+模型 & 训练（每层） & 推理（每个新词元） & 状态 / 缓存\\
+\midrule
+softmax 注意力 & $O(L^2D)$ & $O(LD)$ & $O(LD)$，随 $L$ 增长\\
+线性注意力 & $O(L^2d)$ 或分块 $O(Ld^2)$ & $O(d\,d_v)$ / 头 & $O(d\,d_v)$/头，与 $L$ 无关\\
+S4（线性时不变） & FFT 卷积 $O(DL\log L)$ & $O(DN)$ & $O(DN)$\\
+Mamba（选择性） & 扫描 $O(LDN)$，深度 $O(\log L)$ & $O(DN)$ & $O(DN)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{一个具体的数字}：32 层、每层 32 个头、头维 128、上下文 32768、fp16（2 字节）的模型，KV 缓存为 $2\times32768\times128\times32\times32\times2$ 字节 $=16$ GiB；而线性注意力每个头只需存 $128\times128$ 的 $S$（外加长度 128 的 $\bm z$），全部状态约 $128\times128\times32\times32\times2$ 字节 $=32$ MiB，且不随上下文增长。
+
+\textbf{量化的显存账}：70 亿参数的模型，fp16 权重约 14 GB，int8 约 7 GB，int4 约 3.5 GB（不计尺度等额外开销）。
+
+\subsection{PyTorch 实现：四个数值验证}
+
+下面的脚本（双精度，CPU 上 1 秒左右）把上面的推导逐一“跑一遍”：(a) 用 ZOH 离散化一个对角 SSM，分别用递推、直接卷积和 FFT 卷积计算输出，并用很细的欧拉积分检查 ZOH 公式本身；(b) 用 Hillis--Steele 并行扫描计算输入相关的递推；(c) 比较因果线性注意力的并行形式与递推形式；(d) 验证 int8 量化的误差界，并观察一个离群值的影响。
+
+\begin{lstlisting}
+import math, torch, torch.nn.functional as F
+
+torch.manual_seed(0); torch.set_default_dtype(torch.float64)
+
+# ---------- (a) S4-style diagonal SSM: ZOH discretization, recurrence vs convolution ----------
+N, L, dt = 4, 64, 0.1
+A = -torch.rand(N) - 0.5                  # continuous diagonal A, stable (negative real)
+Bc, C = torch.randn(N), torch.randn(N)
+Ab = torch.exp(dt * A)                    # A_bar = exp(dt A)
+Bb = (Ab - 1.0) / A * Bc                  # B_bar = A^{-1}(exp(dt A) - I) B  (diagonal case)
+x = torch.randn(L)
+
+h, y_rec = torch.zeros(N), []
+for t in range(L):                        # recurrent mode: O(L N), constant memory
+    h = Ab * h + Bb * x[t]
+    y_rec.append((C * h).sum())
+y_rec = torch.stack(y_rec)
+
+K = torch.stack([(C * Ab ** k * Bb).sum() for k in range(L)])   # kernel K_k = C A_bar^k B_bar
+y_conv = torch.stack([(K[:t + 1].flip(0) * x[:t + 1]).sum() for t in range(L)])
+n_fft = 2 * L                                                    # zero-pad: linear, not circular
+y_fft = torch.fft.irfft(torch.fft.rfft(K, n_fft) * torch.fft.rfft(x, n_fft), n_fft)[:L]
+print("(a) max|rec - conv| = %.2e, max|rec - fft| = %.2e"
+      % ((y_rec - y_conv).abs().max(), (y_rec - y_fft).abs().max()))
+
+# sanity check of ZOH: integrate dh/dt = A h + B x with tiny Euler steps, x held constant
+h_ode, sub = torch.zeros(N), 10000
+for t in range(5):
+    for _ in range(sub):
+        h_ode = h_ode + (dt / sub) * (A * h_ode + Bc * x[t])
+print("    ZOH vs fine ODE integration after 5 steps: %.2e"
+      % ((C * h_ode).sum() - y_rec[4]).abs())
+
+# ---------- (b) selective scan h_t = a_t * h_{t-1} + b_t as a parallel prefix scan ----------
+a, b = torch.rand(L, N), torch.randn(L, N)          # input-dependent a_t, b_t (as in Mamba)
+h, h_seq = torch.zeros(N), []
+for t in range(L):
+    h = a[t] * h + b[t]; h_seq.append(h)
+h_seq = torch.stack(h_seq)
+# Hillis-Steele scan with the associative operator (a1,b1)o(a2,b2) = (a1*a2, a2*b1 + b2)
+P, Q, step = a.clone(), b.clone(), 1
+while step < L:                                     # log2(L) rounds, each fully parallel
+    P_prev = torch.cat([torch.ones(step, N), P[:-step]])
+    Q_prev = torch.cat([torch.zeros(step, N), Q[:-step]])
+    P, Q = P_prev * P, P * Q_prev + Q
+    step *= 2
+print("(b) max|sequential - parallel scan| = %.2e  (%d rounds for L=%d)"
+      % ((h_seq - Q).abs().max(), math.ceil(math.log2(L)), L))
+
+# ---------- (c) causal linear attention: parallel form vs recurrent (RNN) form ----------
+T, d, dv = 32, 8, 6
+q, k, v = torch.randn(T, d), torch.randn(T, d), torch.randn(T, dv)
+phi = lambda z: F.elu(z) + 1.0                      # positive feature map (Katharopoulos et al.)
+Aq = phi(q) @ phi(k).t()                            # (T, T)
+Aq = Aq * torch.tril(torch.ones(T, T))              # causal mask
+out_par = (Aq @ v) / Aq.sum(1, keepdim=True)        # O(T^2 d)
+S, z, out_rec = torch.zeros(d, dv), torch.zeros(d), []
+for t in range(T):                                  # O(T d dv), state size d*dv
+    S = S + torch.outer(phi(k[t]), v[t]); z = z + phi(k[t])
+    out_rec.append(phi(q[t]) @ S / (phi(q[t]) @ z))
+print("(c) max|parallel - recurrent| = %.2e" % (out_par - torch.stack(out_rec)).abs().max())
+
+# ---------- (d) symmetric absmax int8 quantization ----------
+w = torch.randn(4096)
+s = w.abs().max() / 127                             # scale
+w_hat = torch.clamp(torch.round(w / s), -127, 127) * s
+print("(d) scale %.4f, max err %.4f <= s/2 = %.4f, RMS err %.4f vs s/sqrt(12) = %.4f"
+      % (s, (w - w_hat).abs().max(), s / 2, (w - w_hat).pow(2).mean().sqrt(), s / math.sqrt(12)))
+w[0] = 40.0                                         # one outlier blows up the scale
+s2 = w.abs().max() / 127
+w_hat2 = torch.clamp(torch.round(w / s2), -127, 127) * s2
+print("    with one outlier: scale %.4f, RMS err %.4f" % (s2, (w - w_hat2).pow(2).mean().sqrt()))
+\end{lstlisting}
+
+\paragraph{实际运行结果}：
+\begin{lstlisting}
+(a) max|rec - conv| = 1.11e-16, max|rec - fft| = 1.67e-16
+    ZOH vs fine ODE integration after 5 steps: 2.64e-07
+(b) max|sequential - parallel scan| = 8.88e-16  (6 rounds for L=64)
+(c) max|parallel - recurrent| = 2.22e-16
+(d) scale 0.0306, max err 0.0153 <= s/2 = 0.0153, RMS err 0.0089 vs s/sqrt(12) = 0.0088
+    with one outlier: scale 0.3150, RMS err 0.0922
+\end{lstlisting}
+解读：(a)--(c) 中两种算法的差别都在 $10^{-16}$ 量级，也就是双精度的舍入误差，说明式~\eqref{eq:adv-24-conv}、\eqref{eq:adv-24-scanop}、\eqref{eq:adv-24-linattn} 的等价是精确的；ZOH 与细粒度数值积分的差约 $2.6\times10^{-7}$，来自欧拉法本身的离散误差（子步数越多越小），说明式~\eqref{eq:adv-24-zoh} 确实给出了连续系统在采样点上的精确解。并行扫描只用了 $\log_2 64=6$ 轮。(d) 中最大误差恰好等于 $s/2$，均方根误差 0.0089 与 $s/\sqrt{12}=0.0088$ 吻合；加入一个值为 40 的离群值后，尺度扩大约 10 倍，所有权重的均方根误差也从 0.0089 涨到 0.0922。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Gu, Goel, R\'e (2022). Efficiently Modeling Long Sequences with Structured State Spaces（S4）}]
+\textbf{问题}：RNN、CNN、Transformer 都难以处理上万步的长程依赖。线性 SSM 理论上很合适，但直接实现时计算核 $K$ 又慢又不稳定。\\
+\textbf{核心想法}：用来自 HiPPO 理论的特殊矩阵初始化 $A$（使状态能“在线记住”输入历史的多项式逼近），并把 $A$ 写成“正规矩阵 + 低秩”结构，从而可以通过频域的生成函数和 Cauchy 核快速、稳定地计算卷积核。\\
+\textbf{怎么做}：训练时用卷积模式（FFT），推理时用递推模式；每个通道一个独立的 SSM，通道之间用线性层混合。\\
+\textbf{代表性结果}：论文报告在 Long Range Arena 基准上大幅领先，并且是第一个在长度 16384 的 Path-X 任务上明显好于随机猜测的模型。\\
+\textbf{后续}：之后的工作（如 DSS、S4D）发现，用合适初始化的\textbf{对角} $A$ 就能取得相近的效果，实现简单得多——本节代码用的正是对角形式。S4 是线性时不变的，不能根据内容选择记什么，这正是 Mamba 要解决的问题。\\
+\textbf{阅读重点}：第 2 节对“连续时间—递推—卷积”三种视角的介绍；不必在第一遍深究 Cauchy 核的细节。\\
+链接：\href{https://arxiv.org/abs/2111.00396}{arXiv:2111.00396}
+\end{paperbox}
+
+\begin{paperbox}[title={Gu \& Dao (2023). Mamba: Linear-Time Sequence Modeling with Selective State Spaces}]
+\textbf{问题}：线性时不变模型（S4、长卷积）在语言这类“信息密集”的离散数据上不如注意力，因为它们无法根据内容决定记住或忽略哪个词元。\\
+\textbf{核心想法}：\textbf{选择性}——让 $\Delta$、$B$、$C$ 成为当前输入的函数。代价是失去卷积形式，于是作者设计了硬件感知的并行扫描：在 GPU 片上内存中完成离散化和扫描，不把巨大的中间状态写回显存，反向传播时重新计算。\\
+\textbf{怎么做}：把 SSM 与门控 MLP 合并成一种统一的 Mamba 块，堆叠成不含注意力的网络。用“选择性复制”“归纳头”等合成任务说明选择性的必要。\\
+\textbf{代表性结果}：论文报告推理吞吐量约为同等规模 Transformer 的 5 倍，Mamba-3B 在语言建模上与两倍大小的 Transformer 相当，并在 DNA 和音频序列上表现良好。\\
+\textbf{局限与后续}：固定大小的状态难以逐字记住很长的上下文，后续研究发现纯 SSM 在复制、检索类任务上弱于注意力；因此出现了把少量注意力层与 SSM 层混合的混合架构。Mamba-2（Dao \& Gu 2024）提出“状态空间对偶”，把选择性 SSM 与一类线性注意力统一起来。\\
+\textbf{阅读重点}：第 3 节的选择机制与它和 RNN 门控的关系（本节式~\eqref{eq:adv-24-gate}），以及算法 1 与算法 2 的对比（时不变 vs.\ 选择性）。\\
+链接：\href{https://arxiv.org/abs/2312.00752}{arXiv:2312.00752}
+\end{paperbox}
+
+\begin{paperbox}[title={Katharopoulos, Vyas, Pappas, Fleuret (2020). Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention}]
+\textbf{问题}：softmax 注意力的时间和内存随序列长度平方增长，自回归生成时每一步都要看全部历史。\\
+\textbf{核心想法}：把相似度写成特征映射的内积 $\phi(\bm q)^\top\phi(\bm k)$，再利用矩阵乘法结合律改变计算顺序，得到线性复杂度；因果情形下它正好是一个 RNN（式~\eqref{eq:adv-24-linattn}）。\\
+\textbf{怎么做}：使用 $\phi(x)=\mathrm{elu}(x)+1$ 保证非负；训练用并行形式，生成用递推形式；为因果情形推导了内存高效的梯度计算。\\
+\textbf{代表性结果}：论文报告在图像生成和语音识别上，效果与 softmax 注意力接近，而对长序列的自回归生成快了几个数量级。\\
+\textbf{局限与后续}：简单的特征映射无法表达 softmax 那种“尖锐”的注意力，质量常有差距；不带遗忘的状态 $S$ 会无限累积。后续工作引入随机特征（Performer）、衰减（RetNet）和数据相关门控（GLA、Mamba-2）；入门部分的 LoLCATs 则是把训练好的 softmax 注意力“蒸馏”成线性注意力。\\
+\textbf{阅读重点}：线性化注意力的推导只有几行，值得逐行推一遍；然后看作者怎样把因果情形写成 RNN，以及为节省内存而专门推导的梯度计算。\\
+链接：\href{https://arxiv.org/abs/2006.16236}{arXiv:2006.16236}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（推导与计算）对标量 SSM $A=-1$，$B=1$：(a) 用式~\eqref{eq:adv-24-zoh} 求 $\bar A,\bar B$，并验证 $\bar A+\bar B=1$；(b) 当 $\Delta=0.5$ 时算出数值；(c) 证明当 $\Delta=\mathrm{softplus}(z)$ 时 $\bar B=\sigma(z)$。
+\end{exercise}
+\begin{solution}
+(a) $\bar A=e^{-\Delta}$，$\bar B=\frac{e^{-\Delta}-1}{-1}\cdot1=1-e^{-\Delta}$，所以 $\bar A+\bar B=1$：每一步都是旧状态与新输入的凸组合。(b) $\bar A=e^{-0.5}=0.6065$，$\bar B=0.3935$。(c) $e^{-\mathrm{softplus}(z)}=e^{-\log(1+e^z)}=\frac1{1+e^z}$，所以 $\bar B=1-\frac{1}{1+e^z}=\frac{e^z}{1+e^z}=\sigma(z)$。（例如 $z=0.7$ 时两边都等于 $0.6682$。）
+\end{solution}
+
+\begin{exercise}
+（计算）标量 SSM 的 $\bar A=0.9$，$\bar B=C=1$。(a) 写出卷积核 $K_j$；(b) 至少过多少步后，一个输入对输出的影响降到原来的 1\% 以下？(c) 想让模型“记住”约 1000 步，$\bar A$ 大约应取多少？
+\end{exercise}
+\begin{solution}
+(a) $K_j=0.9^j$。(b) 需要 $0.9^j<0.01$，即 $j>\ln0.01/\ln0.9=43.7$，所以至少 44 步。(c) 要求 $\bar A^{1000}\approx0.01$，$\bar A\approx e^{\ln0.01/1000}=e^{-0.004605}\approx0.9954$。由 $\bar A=e^{\Delta\lambda}$ 可见，长记忆要求 $\Delta|\lambda|$ 很小——这也是 S4 在多个时间尺度上初始化 $\Delta$ 的原因。
+\end{solution}
+
+\begin{exercise}
+（推导与计算）(a) 直接展开验证式~\eqref{eq:adv-24-scanop} 的运算满足结合律。(b) 对 $a=(0.5,0.5,0.5)$，$b=(1,2,3)$，用串行递推求 $h_1,h_2,h_3$，再用 $\bullet$ 先算 $(a_2,b_2)\bullet(a_3,b_3)$、再与 $(a_1,b_1)$ 组合，验证得到同样的 $h_3$。
+\end{exercise}
+\begin{solution}
+(a) 左结合：$[(a_1,b_1)\bullet(a_2,b_2)]\bullet(a_3,b_3)=(a_1a_2,\,a_2b_1+b_2)\bullet(a_3,b_3)=(a_1a_2a_3,\ a_3a_2b_1+a_3b_2+b_3)$。右结合：$(a_1,b_1)\bullet(a_2a_3,\ a_3b_2+b_3)=(a_1a_2a_3,\ a_2a_3b_1+a_3b_2+b_3)$。两者相同。\\
+(b) 串行：$h_1=1$，$h_2=0.5\cdot1+2=2.5$，$h_3=0.5\cdot2.5+3=4.25$。并行：$(0.5,2)\bullet(0.5,3)=(0.25,\ 0.5\cdot2+3)=(0.25,4)$；$(0.5,1)\bullet(0.25,4)=(0.125,\ 0.25\cdot1+4)=(0.125,4.25)$，第二个分量 $4.25$，一致。
+\end{solution}
+
+\begin{exercise}
+（计算）一个模型有 32 层、每层 32 个头、头维 $d=d_v=128$，用 fp16 存储。(a) 上下文 32768 时 KV 缓存多大？(b) 改用线性注意力，每层每头的状态 $S$ 多大？全部加起来多大？(c) 上下文翻倍时两者各怎样变化？
+\end{exercise}
+\begin{solution}
+(a) $2\ (\text{K 和 V})\times32768\times128\times32\times32\times2$ 字节 $=17{,}179{,}869{,}184$ 字节 $=16$ GiB。(b) 每头 $128\times128\times2=32{,}768$ 字节；乘以 $32\times32$ 个头得 $33{,}554{,}432$ 字节 $=32$ MiB（$\bm z$ 只多 $128$ 个数，可忽略）。(c) KV 缓存翻倍到 32 GiB；线性注意力的状态不变。代价是：固定大小的状态是对历史的有损压缩，无法逐字召回任意早期的词元。
+\end{solution}
+
+\begin{exercise}
+（计算）对权重 $\bm w=(0.3,\,-1.2,\,2.54,\,0.007)$ 做对称 int8 量化：求 $s$、$q$、$\hat{\bm w}$ 和每个元素的误差，验证误差都不超过 $s/2$。哪个元素的\textbf{相对}误差最大？
+\end{exercise}
+\begin{solution}
+$s=2.54/127=0.02$。$\bm w/s=(15,\,-60,\,127,\,0.35)$，四舍五入得 $q=(15,-60,127,0)$，$\hat{\bm w}=(0.3,-1.2,2.54,0)$。误差 $(0,0,0,0.007)$，都 $\le s/2=0.01$。相对误差最大的是 $0.007$：它被量化成 0，相对误差 100\%。小数值被“抹掉”正是低比特量化的主要风险；按组设尺度能缓解。
+\end{solution}
+
+\begin{exercise}
+（编程）给本节 (c) 部分的线性注意力加上 RetNet 式的固定衰减 $\gamma=0.9$：递推形式改为 $S_i=\gamma S_{i-1}+\phi(\bm k_i)\bm v_i^\top$、$\bm z_i=\gamma\bm z_{i-1}+\phi(\bm k_i)$。并行形式应该怎样改？写代码验证两者一致。
+\end{exercise}
+\begin{solution}
+展开递推得 $S_i=\sum_{j\le i}\gamma^{i-j}\phi(\bm k_j)\bm v_j^\top$，所以并行形式只需把下三角掩码换成衰减掩码 $D_{ij}=\gamma^{i-j}$（$i\ge j$），否则为 0：
+\begin{lstlisting}
+i = torch.arange(T)
+D = torch.where(i[:, None] >= i[None, :],
+                g ** (i[:, None] - i[None, :]).double(), torch.zeros(()))
+A = (phi(q) @ phi(k).t()) * D
+out_par = (A @ v) / A.sum(1, keepdim=True)
+# recurrent form: S = g * S + outer(phi(k_t), v_t); z = g * z + phi(k_t)
+\end{lstlisting}
+我们用 $T=16$、$d=4$、$d_v=3$、$\gamma=0.9$ 实际运行，两种形式的最大差为 $2.2\times10^{-16}$。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Stanford CS324《大语言模型》课程网站（\url{https://stanford-cs324.github.io/winter2022/}），本章入门部分已引用其导论。
+  \item Goodfellow, Bengio, Courville,《Deep Learning》（\url{https://www.deeplearningbook.org/}）第 10 章：循环网络，可与本节的 SSM 视角对照。
+\end{itemize}

@@ -1,0 +1,326 @@
+\advsection{RoPE、归一化、门控、KV 缓存与混合专家的数学}
+\label{sec:adv-14}
+
+本节假设你熟悉线性代数（正交矩阵、分块矩阵）、多元微积分（雅可比矩阵）和基础概率；各个零件的直观介绍见本章前面的入门部分（第~\ref{ch:modern}~章）。我们把这些“零件”逐个推导清楚，再用具体数字算一算它们省下了多少内存和计算。
+
+\subsection{完整推导}
+
+\subsubsection{RoPE：从“只依赖相对位置”的要求推出旋转}
+
+\paragraph{要求} 我们想找一个函数 $f(\bm q,m)$，把位置 $m$ 注入查询（或键）向量，使得注意力分数只依赖内容和相对位置：
+\[
+\langle f(\bm q,m),\,f(\bm k,n)\rangle=g(\bm q,\bm k,m-n).
+\]
+
+\paragraph{二维情形的推导} 把二维向量看成复数，$\bm q\leftrightarrow q=|q|e^{i\Theta(q)}$。我们要求更强的条件：复数乘积 $f(q,m)\overline{f(k,n)}=G(q,k,m-n)$ 只依赖 $m-n$（它的实部正是点积）。并约定 $f(q,0)=q$。写成极坐标 $f(q,m)=R(q,m)e^{i\Phi(q,m)}$，得到两组方程：
+\begin{align}
+R(q,m)R(k,n)&=R_G(q,k,m-n),\label{eq:adv-14-mod}\\
+\Phi(q,m)-\Phi(k,n)&=\Phi_G(q,k,m-n).\label{eq:adv-14-ang}
+\end{align}
+在 \eqref{eq:adv-14-mod} 中令 $n=m$：$R(q,m)R(k,m)=R_G(q,k,0)=R(q,0)R(k,0)=|q||k|$；再取 $k=q$，得 $R(q,m)=|q|$，即\textbf{旋转不改变长度}。在 \eqref{eq:adv-14-ang} 中令 $n=m$：$\Phi(q,m)-\Phi(k,m)=\Theta(q)-\Theta(k)$，所以 $\varphi(m):=\Phi(q,m)-\Theta(q)$ 与向量本身无关。再令 $n=m-1$：$\varphi(m)-\varphi(m-1)=\Phi_G(q,k,1)+\Theta(k)-\Theta(q)$，右边与 $m$ 无关，所以 $\varphi$ 是等差数列，$\varphi(m)=m\theta$。合起来：
+\begin{equation}
+f(q,m)=|q|e^{i(\Theta(q)+m\theta)}=q\,e^{im\theta},
+\label{eq:adv-14-rope2d}
+\end{equation}
+也就是把向量逆时针旋转角度 $m\theta$。
+
+\paragraph{推广到 $d$ 维} 把 $d$ 维向量切成 $d/2$ 对，第 $i$ 对用频率 $\theta_i=b^{-2(i-1)/d}$（$b$ 为基数，常取 $10^4$）。整体变换是块对角矩阵 $R_m=\operatorname{diag}\big(R(m\theta_1),\dots,R(m\theta_{d/2})\big)$，其中 $R(\phi)$ 是二维旋转矩阵。二维旋转满足 $R(a)^\top R(b)=R(-a)R(b)=R(b-a)$，块对角矩阵逐块相乘，于是
+\begin{equation}
+(R_m\bm q)^\top(R_n\bm k)=\bm q^\top R_m^\top R_n\bm k=\bm q^\top R_{n-m}\bm k,
+\label{eq:adv-14-rel}
+\end{equation}
+只依赖 $n-m$。$R_m$ 是正交矩阵，所以 RoPE 不改变向量长度。
+
+\paragraph{频率与波长} 第 $i$ 对的波长是 $2\pi/\theta_i$，从 $2\pi$（最快的一对）到 $2\pi b^{(d-2)/d}$（最慢的一对）。$d=128$、$b=10^4$ 时最长波长约为 $5.4\times10^4$ 个位置。快的维度区分相邻词，慢的维度编码远距离。若 $\bm q=\bm k=\bm 1$，分数为 $\sum_i2\cos((m-n)\theta_i)$：距离为 0 时等于 $d$，随距离增大整体变小（但不是严格单调），这就是入门部分说的“远程衰减”。要把上下文从训练长度 $L$ 扩展到 $L'$，\textbf{位置插值}把位置 $m$ 换成 $mL/L'$，让所有角度落回训练时见过的范围；另一类做法是增大基数 $b$，拉长慢维度的波长。
+
+\subsubsection{RMSNorm 与 LayerNorm}
+
+对 $\bm x\in\R^d$，记均值 $\mu$、标准差 $\sigma$、均方根 $\rho=\sqrt{\tfrac1d\sum_ix_i^2}$。
+\[
+\text{LN}(\bm x)=\bm g\odot\frac{\bm x-\mu\bm 1}{\sigma}+\bm b,\qquad
+\text{RMSNorm}(\bm x)=\bm g\odot\frac{\bm x}{\rho}.
+\]
+当 $\mu=0$ 时 $\sigma=\rho$，两者（在 $\bm b=0$ 时）相同。不变性：LN 对整体平移 $\bm x\to\bm x+c\bm 1$ 和缩放 $\bm x\to a\bm x\ (a>0)$ 都不变；RMSNorm 只对缩放不变。RMSNorm 少了一次求均值、少了偏置参数，计算更省。
+
+\paragraph{雅可比矩阵} 取 $\bm g=\bm 1$，$\bm y=\bm x/\rho$。由 $\rho^2=\bm x^\top\bm x/d$ 得 $\partial\rho/\partial\bm x=\bm x/(d\rho)$，所以
+\begin{equation}
+\frac{\partial y_i}{\partial x_j}=\frac{\delta_{ij}}{\rho}-\frac{x_ix_j}{d\rho^3},\qquad
+J=\frac1\rho\Big(I-\frac{\bm x\bm x^\top}{d\rho^2}\Big)=\frac1\rho\Big(I-\frac{\bm x\bm x^\top}{\|\bm x\|^2}\Big).
+\label{eq:adv-14-rmsjac}
+\end{equation}
+$J$ 是 $1/\rho$ 乘以“投影到与 $\bm x$ 正交的子空间”的投影矩阵，所以 $J\bm x=0$：沿 $\bm x$ 方向的扰动（即缩放）不改变输出，这正是缩放不变性的微分形式。反向传播时 $\partial\mathcal L/\partial\bm x=J^\top\partial\mathcal L/\partial\bm y$，梯度也与 $\bm x$ 正交。
+
+\paragraph{前置归一化为什么好训练} 前置时 $\bm z_{\ell+1}=\bm z_\ell+f_\ell(\text{Norm}(\bm z_\ell))$，展开得 $\bm z_L=\bm z_0+\sum_{\ell}f_\ell(\cdot)$，因此 $\partial\bm z_L/\partial\bm z_0=I+(\text{其他项})$：总有一条恒等的梯度通路。后置时每层输出都要经过一次归一化，恒等通路被打断，深层网络初期的梯度更不稳定，需要学习率预热。
+
+\subsubsection{SwiGLU}
+
+\[
+\text{FFN}_{\text{SwiGLU}}(\bm x)=\big(\text{Swish}(\bm xW_1)\odot\bm xV\big)W_2,\qquad \text{Swish}(z)=z\,\sigma(z).
+\]
+$\text{Swish}'(z)=\sigma(z)+z\sigma(z)(1-\sigma(z))=\sigma(z)\big(1+z(1-\sigma(z))\big)$，它在 $z<0$ 时可以取小的负值、处处光滑。门控的作用：$\bm xV$ 提供“内容”，$\text{Swish}(\bm xW_1)$ 逐元素决定放行多少，输出是两个线性函数的（近似）乘积，比单个 ReLU 表达更丰富。
+
+\paragraph{参数对齐} 普通 FFN 有两个矩阵，隐藏维 $4d$，参数 $2\cdot d\cdot4d=8d^2$；SwiGLU 有三个矩阵，隐藏维 $h$，参数 $3dh$。令二者相等得 $h=8d/3$。LLaMA 把它向上取整到 256 的倍数：$d=4096$ 时 $8d/3\approx10923$，取 $11008=43\times256$。
+
+\subsubsection{KV 缓存的内存公式}
+
+自回归生成时，每一层都要保存所有已生成词元的键和值。缓存大小（字节）为
+\begin{equation}
+M_{\text{KV}}=2\times L\times n_{kv}\times d_h\times T\times B\times b_{\text{elem}},
+\label{eq:adv-14-kv}
+\end{equation}
+其中 2 表示 K 和 V，$L$ 是层数，$n_{kv}$ 是键值头数，$d_h$ 是每个头的维度，$T$ 是序列长度，$B$ 是批大小，$b_{\text{elem}}$ 是每个元素的字节数（fp16/bf16 为 2）。
+
+\begin{example}
+以 70B 级模型的典型配置为例：$L=80$，64 个查询头，$d_h=128$，bf16。
+\begin{itemize}
+  \item 标准多头（MHA，$n_{kv}=64$）：每个词元 $2\times80\times64\times128\times2=2{,}621{,}440$ 字节 $=2.5$\,MiB；4096 个词元就是 10\,GiB（一条序列！）。
+  \item GQA（$n_{kv}=8$）：每个词元 320\,KiB；4096 个词元 1.25\,GiB，缩小 8 倍。
+  \item MQA（$n_{kv}=1$）：每个词元 40\,KiB；4096 个词元 160\,MiB，缩小 64 倍。
+\end{itemize}
+\end{example}
+
+为什么内存这么重要？解码一个新词元时，每层要读完整的 KV 缓存，但只做 $O(Td)$ 次乘加，算术强度很低，速度主要受显存带宽限制。缓存越小，能放下的批次越大、每步读的数据越少。MLA 走得更远：每层每词元只缓存一个 $d_c$ 维的潜在向量和一个很小的 RoPE 键。DeepSeek-V2 论文中 $d_c=4d_h$、RoPE 键维度 $d_h/2$，每词元每层只缓存 $4.5d_h$ 个元素，论文称这相当于只有 2.25 组的 GQA。
+
+\subsubsection{混合专家：top-$k$ 路由与负载均衡}
+
+\paragraph{路由} 有 $E$ 个专家 $\{F_e\}$（各是一个 FFN）和路由矩阵 $W_r\in\R^{d\times E}$。对词元表示 $\bm x$，打分 $\bm s=\bm xW_r$，取最大的 $k$ 个下标组成 $\mathcal T$，
+\begin{equation}
+\bm y=\sum_{e\in\mathcal T}g_e\,F_e(\bm x),\qquad g_e=\frac{\exp(s_e)}{\sum_{e'\in\mathcal T}\exp(s_{e'})}.
+\label{eq:adv-14-moe}
+\end{equation}
+（Mixtral 这样在选中的 $k$ 个里做 softmax；Switch Transformer 取 $k=1$，直接用全体 softmax 的概率 $p_e$ 当门控。）选择 top-$k$ 不可导，但 $g_e$ 对 $\bm s$ 可导，路由器通过它得到梯度。
+
+\paragraph{负载均衡损失} 如果路由器总是偏爱少数专家，其他专家学不到东西，硬件也闲着。Switch Transformer 的辅助损失为
+\begin{equation}
+\mathcal L_{\text{aux}}=\alpha\,E\sum_{e=1}^{E}f_e\,P_e,
+\label{eq:adv-14-aux}
+\end{equation}
+其中 $f_e$ 是一批词元中被分到专家 $e$ 的比例（离散计数，不可导），$P_e$ 是这批词元对专家 $e$ 的平均路由概率（可导）。论文中 $\alpha$ 取 0.01。梯度只经过 $P_e$：$\partial\mathcal L_{\text{aux}}/\partial P_e=\alpha Ef_e$，负载越重的专家，其概率被压得越狠。为什么最小值在均匀分布？若路由器自洽，$f_e\approx P_e$，则 $E\sum_ef_e^2\ge E\cdot\frac{(\sum_ef_e)^2}{E}=1$（柯西--施瓦茨），当且仅当 $f_e=1/E$ 时取等号，此时 $\mathcal L_{\text{aux}}=\alpha$。
+
+\paragraph{容量} 每个专家每批最多处理 $C=\text{CF}\times kN_{\text{tok}}/E$ 个词元（CF 为容量因子，略大于 1）；超出的词元被丢弃，只走残差连接。DeepSeek-V3 改用“无辅助损失”的做法：给每个专家一个只用于选择 top-$k$ 的偏置，负载过高就调低、过低就调高，避免辅助损失干扰主目标。
+
+\subsection{复杂度分析}
+
+记 $T$ 为序列长度，$d$ 为模型维度，$L$ 为层数，$w$ 为滑动窗口大小。
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+组件 & 时间（每层） & 说明\\
+\midrule
+RoPE & $O(Td)$ & 逐元素乘加，可忽略\\
+LayerNorm / RMSNorm & $O(Td)$ & RMSNorm 少一次归约\\
+FFN / SwiGLU & $O(Td\,h)$ & 参数对齐后相同\\
+注意力（预填充） & $O(T^2d+Td^2)$ & 整段提示一次算完\\
+注意力（解码一步） & $O(Td+d^2)$ & 受显存带宽限制\\
+滑动窗口注意力 & $O(Twd)$ & 每个词只看 $w$ 个邻居\\
+MoE（$E$ 个专家选 $k$ 个） & $O(Tkdh)$ & 参数量 $\propto E$，计算量 $\propto k$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+注意力类型 & 每词元每层缓存的元素数 & 例：$n_h=64,d_h=128$\\
+\midrule
+MHA & $2n_hd_h$ & 16384\\
+GQA（$n_g$ 组） & $2n_gd_h$ & 2048（$n_g=8$）\\
+MQA & $2d_h$ & 256\\
+MLA & $d_c+d_h^R$ & 576（$d_c=512,d_h^R=64$）\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+MoE 的账要分开算：总参数随 $E$ 增长（需要放进显存），每个词元的计算随 $k$ 增长。以 Mixtral 8$\times$7B 为例，论文称总参数约 47B，每个词元只用约 13B（习题 5 会验算）。
+
+\subsection{PyTorch 实现}
+
+下面实现 RoPE、RMSNorm 和 SwiGLU，并做四个数值检验：(1) 旋转后的 $\bm q\cdot\bm k$ 只依赖位置差；(2) RoPE 保持长度，并观察远程衰减；(3) RMSNorm 输出的均方根为 1；(4) 隐藏维 $8d/3$ 的 SwiGLU 与隐藏维 $4d$ 的 ReLU MLP 参数量相同。
+
+\begin{lstlisting}
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+
+def rope(x, pos, base=10000.0):
+    """Rotate pairs (x[2i], x[2i+1]) by angle pos * base^(-2i/d). x: (..., T, d)."""
+    d = x.shape[-1]
+    inv_freq = base ** (-torch.arange(0, d, 2, dtype=torch.float64) / d)   # (d/2,)
+    ang = pos.to(torch.float64)[:, None] * inv_freq[None, :]                # (T, d/2)
+    cos, sin = ang.cos(), ang.sin()
+    x1, x2 = x[..., 0::2], x[..., 1::2]
+    out = torch.empty_like(x)
+    out[..., 0::2] = x1 * cos - x2 * sin
+    out[..., 1::2] = x1 * sin + x2 * cos
+    return out
+
+class RMSNorm(nn.Module):
+    def __init__(self, d, eps=1e-6):
+        super().__init__()
+        self.g = nn.Parameter(torch.ones(d))
+        self.eps = eps
+    def forward(self, x):
+        return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + self.eps) * self.g
+
+class SwiGLU(nn.Module):
+    def __init__(self, d, hidden):
+        super().__init__()
+        self.w_gate = nn.Linear(d, hidden, bias=False)
+        self.w_up = nn.Linear(d, hidden, bias=False)
+        self.w_down = nn.Linear(hidden, d, bias=False)
+    def forward(self, x):
+        return self.w_down(F.silu(self.w_gate(x)) * self.w_up(x))
+
+# Test 1: after RoPE, q . k depends only on the offset m - n.
+d = 64
+q = torch.randn(d, dtype=torch.float64)
+k = torch.randn(d, dtype=torch.float64)
+def score(m, n):
+    qm = rope(q[None, :], torch.tensor([m]))[0]
+    kn = rope(k[None, :], torch.tensor([n]))[0]
+    return (qm @ kn).item()
+for m, n in [(5, 2), (103, 100), (1003, 1000)]:
+    print("m=%4d n=%4d  m-n=%d  score=%.10f" % (m, n, m - n, score(m, n)))
+print("offset 3 vs offset 4:", round(score(7, 4), 6), round(score(8, 4), 6))
+x = torch.randn(10, d, dtype=torch.float64)
+print("RoPE keeps norms:", torch.allclose(rope(x, torch.arange(10)).norm(dim=-1), x.norm(dim=-1)))
+
+# Test 2: long-range decay of the score for q = k = all-ones vector.
+ones = torch.ones(d, dtype=torch.float64)
+for dist in [0, 1, 4, 16, 64, 256]:
+    s = (rope(ones[None], torch.tensor([dist]))[0] @ ones).item()
+    print("distance %3d  score(ones, ones) = %7.3f" % (dist, s))
+
+# Test 3: RMSNorm output has root-mean-square 1 (gain g = 1).
+h = 5.0 * torch.randn(4, d)
+print("RMS after RMSNorm:", RMSNorm(d)(h).pow(2).mean(-1).sqrt().detach().numpy().round(4))
+
+# Test 4: SwiGLU with hidden = 8d/3 has the same parameter count as a 4d ReLU MLP.
+d_model = 96
+swiglu = SwiGLU(d_model, 8 * d_model // 3)
+relu_mlp = nn.Sequential(nn.Linear(d_model, 4 * d_model, bias=False), nn.ReLU(),
+                         nn.Linear(4 * d_model, d_model, bias=False))
+count = lambda m: sum(p.numel() for p in m.parameters())
+print("params SwiGLU(8d/3) =", count(swiglu), " ReLU MLP(4d) =", count(relu_mlp))
+print("SwiGLU output shape:", tuple(swiglu(torch.randn(2, 5, d_model)).shape))
+\end{lstlisting}
+
+实际运行得到的输出：
+\begin{lstlisting}
+m=   5 n=   2  m-n=3  score=2.7293522081
+m= 103 n= 100  m-n=3  score=2.7293522081
+m=1003 n=1000  m-n=3  score=2.7293522081
+offset 3 vs offset 4: 2.729352 5.617582
+RoPE keeps norms: True
+distance   0  score(ones, ones) =  64.000
+distance   1  score(ones, ones) =  61.834
+distance   4  score(ones, ones) =  47.869
+distance  16  score(ones, ones) =  38.746
+distance  64  score(ones, ones) =  27.812
+distance 256  score(ones, ones) =  22.636
+RMS after RMSNorm: [1. 1. 1. 1.]
+params SwiGLU(8d/3) = 73728  ReLU MLP(4d) = 73728
+SwiGLU output shape: (2, 5, 96)
+\end{lstlisting}
+三组绝对位置完全不同、但位置差都是 3 的分数，在小数点后 10 位一致，验证了 \eqref{eq:adv-14-rel}；位置差变成 4，分数就变了。全 1 向量的分数从 64 一路下降到约 23，体现了远程衰减（用 float64 是为了让位置 1000 附近的角度计算足够精确）。RMSNorm 把放大了 5 倍的输入准确地归一到均方根 1。最后，$3\times96\times256=2\times96\times384=73{,}728$，参数对齐成立。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Su et al. (2021). RoFormer: Enhanced Transformer with Rotary Position Embedding}]
+\textbf{链接}：\href{https://arxiv.org/abs/2104.09864}{arXiv:2104.09864}\par
+\textbf{问题}：绝对位置编码不能直接表达相对距离；相对位置编码（如 Shaw 等）要修改注意力的计算，和线性注意力等高效实现不好兼容。\par
+\textbf{核心想法}：对查询和键做与位置成正比的旋转，让点积自然只依赖相对位置，即上面的 \eqref{eq:adv-14-rope2d} 和 \eqref{eq:adv-14-rel}。\par
+\textbf{怎么做}：从“内积只依赖相对位置”的方程出发，在二维复数情形求解，再用块对角旋转推广到高维；给出逐元素乘加的高效实现，并说明它可以用于线性注意力。\par
+\textbf{结果}：论文在机器翻译、BERT 式预训练和中文长文本任务上报告了比基线更好的结果或更快的收敛。它的更大影响在于后来几乎所有主流开源大模型（如 LLaMA 系列）都采用了 RoPE。\par
+\textbf{局限与后续}：论文坦言对“为什么收敛更快”缺乏充分解释；超出训练长度的外推能力有限，催生了位置插值（Chen 等 2023）、调大基数、YaRN 等长上下文扩展方法。RoPE 最早由苏剑林在中文博客上提出。\par
+\textbf{阅读重点}：第 3.2 节的推导与第 3.3 节的远程衰减性质；对比本节从方程 \eqref{eq:adv-14-mod}--\eqref{eq:adv-14-ang} 出发的推导。
+\end{paperbox}
+
+\begin{paperbox}[title={Shazeer (2020). GLU Variants Improve Transformer}]
+\textbf{链接}：\href{https://arxiv.org/abs/2002.05202}{arXiv:2002.05202}\par
+\textbf{问题}：Transformer 的前馈层用 ReLU（或 GELU），有没有更好的选择？\par
+\textbf{核心想法}：把 Dauphin 等人的门控线性单元（GLU）用到 FFN 中，并尝试不同的门控激活：ReGLU、GEGLU、SwiGLU、以及不带激活的 Bilinear。\par
+\textbf{怎么做}：在 T5 的设置下替换 FFN，为保持参数量把隐藏维缩小到原来的 $2/3$，比较预训练困惑度以及 GLUE、SuperGLUE 等下游任务。\par
+\textbf{结果}：论文报告 GEGLU 和 SwiGLU 的预训练困惑度最好，下游任务也普遍提升。SwiGLU 后来被 PaLM、LLaMA 等采用。\par
+\textbf{局限与后续}：这是一篇简短的经验性论文，作者在结论里坦率地表示无法解释这些结构为什么有效，半开玩笑地把成功归于“神的仁慈”。为什么门控有效，至今仍是开放问题。\par
+\textbf{阅读重点}：参数对齐的做法（隐藏维缩小到 $2/3$）和实验表格；体会“同等参数下公平比较”的实验设计。
+\end{paperbox}
+
+\begin{paperbox}[title={Ainslie et al. (2023). GQA: Training Generalized Multi-Query Transformer Models from Multi-Head Checkpoints}]
+\textbf{链接}：\href{https://arxiv.org/abs/2305.13245}{arXiv:2305.13245}（EMNLP 2023）\par
+\textbf{问题}：多查询注意力（MQA，Shazeer 2019）把 KV 缓存缩小到 $1/n_h$，解码很快，但质量会下降、训练也可能不稳定；而且重新训练一个 MQA 模型很贵。\par
+\textbf{核心想法}：(1) 介于两者之间的分组查询注意力：$n_h$ 个查询头分成 $n_g$ 组，每组共享一对键值头；(2) “上训练”（uptraining）：把已有的多头模型转换过来，而不是从头训练。\par
+\textbf{怎么做}：把每组内各个头的键、值投影矩阵取平均，作为该组共享的投影；然后用原预训练计算量的一小部分（论文用约 5\%）继续训练。实验基于 T5。\par
+\textbf{结果}：论文报告 GQA 的质量接近多头注意力，速度接近 MQA。此后 LLaMA 2（70B）、Mistral 等模型都采用了 GQA。\par
+\textbf{局限与后续}：分组数 $n_g$ 是一个需要权衡的超参数；实验主要在编码器--解码器模型上。DeepSeek 的 MLA 进一步用低秩压缩代替“共享”，在更小的缓存下保持质量。\par
+\textbf{阅读重点}：转换方法（平均池化优于只取一个头或随机初始化）以及“上训练比例 vs 质量”的曲线。
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（推导）(a) 证明二维旋转矩阵满足 $R(a)^\top R(b)=R(b-a)$。(b) 由此证明 \eqref{eq:adv-14-rel}。(c) 为什么 RoPE 只作用在 $\bm q,\bm k$ 上，而不作用在 $\bm v$ 上？
+\end{exercise}
+\begin{solution}
+(a) $R(a)^\top=\begin{pmatrix}\cos a&\sin a\\-\sin a&\cos a\end{pmatrix}=R(-a)$；旋转角度相加：$R(-a)R(b)=R(b-a)$（展开用和角公式 $\cos(b-a)=\cos b\cos a+\sin b\sin a$ 等即可验证）。(b) $R_m^\top R_n$ 仍是块对角矩阵，第 $i$ 块为 $R(m\theta_i)^\top R(n\theta_i)=R((n-m)\theta_i)$，即 $R_{n-m}$。(c) 位置信息只需要影响“看谁、看多少”，也就是注意力权重；值向量承载的是被取用的内容。如果也旋转 $\bm v$，输出会混入被关注词元的\textbf{绝对}位置角度，破坏相对性，并且不同位置的值被旋转到不同方向后再加权求和，会互相干扰。
+\end{solution}
+
+\begin{exercise}
+（计算）一个模型有 32 层、32 个查询头、$d_h=128$，使用 8 组 GQA，bf16 存储。上下文长度 32768，批大小 4。KV 缓存共多大？若改用标准多头注意力呢？
+\end{exercise}
+\begin{solution}
+每词元：$2\times32\times8\times128\times2=131{,}072$ 字节 $=128$\,KiB。每条序列：$128\text{\,KiB}\times32768=4$\,GiB；批大小 4：16\,GiB。多头注意力的 $n_{kv}=32$，是 GQA 的 4 倍：64\,GiB，再加上约 15\,GB 的 bf16 权重，已超过一张 80\,GB 显卡。
+\end{solution}
+
+\begin{exercise}
+（计算与推导）取 $d=2$，$\bm x=(3,4)$，$\bm g=\bm 1$。(a) 求 RMSNorm 的输出。(b) 用 \eqref{eq:adv-14-rmsjac} 求雅可比矩阵，并验证 $J\bm x=0$。
+\end{exercise}
+\begin{solution}
+(a) $\rho=\sqrt{(9+16)/2}=\sqrt{12.5}\approx3.5355$，$\bm y\approx(0.8485,\,1.1314)$（均方根确为 1）。(b) $\bm x\bm x^\top/\|\bm x\|^2=\frac1{25}\begin{pmatrix}9&12\\12&16\end{pmatrix}$，$I-$ 它 $=\begin{pmatrix}0.64&-0.48\\-0.48&0.36\end{pmatrix}$，除以 $\rho$ 得 $J\approx\begin{pmatrix}0.1810&-0.1358\\-0.1358&0.1018\end{pmatrix}$。$J\bm x$：第一行 $0.64\times3-0.48\times4=0$，第二行 $-0.48\times3+0.36\times4=0$（再除以 $\rho$ 仍为 0）。
+\end{solution}
+
+\begin{exercise}
+（计算）LLaMA-13B 的 $d=5120$。(a) 按 $h=8d/3$ 并向上取整到 256 的倍数，隐藏维是多少？(b) 一个 SwiGLU 前馈层有多少参数？
+\end{exercise}
+\begin{solution}
+(a) $8\times5120/3\approx13653.3$，$13653.3/256\approx53.3$，向上取整为 $54\times256=13824$（与 LLaMA-13B 的配置一致）。(b) $3\times5120\times13824=212{,}336{,}640\approx2.1$ 亿。
+\end{solution}
+
+\begin{exercise}
+（计算）Mixtral 8$\times$7B：32 层，$d=4096$，每个专家是隐藏维 14336 的 SwiGLU，8 个专家选 2 个；注意力有 32 个查询头、8 个键值头、$d_h=128$；词表 32000，输入输出嵌入不共享。(a) 估算总参数和每词元激活的参数（忽略归一化和路由器）。(b) 某批中 4 个专家（简化为 $E=4$）的 $f=P=(0.4,0.3,0.2,0.1)$，求 \eqref{eq:adv-14-aux} 中的 $E\sum f_eP_e$。
+\end{exercise}
+\begin{solution}
+(a) 每个专家 $3\times4096\times14336=176{,}160{,}768$；每层 8 个共 $1.409\times10^9$，32 层共约 45.1B；激活 2 个，共约 11.3B。注意力每层：$W_q,W_o$ 各 $4096^2$，$W_k,W_v$ 各 $4096\times1024$，共约 41.9M，32 层约 1.34B。嵌入：$2\times32000\times4096\approx0.26$B。总计约 $45.1+1.34+0.26\approx46.7$B，激活约 $11.3+1.34+0.26\approx12.9$B，与“47B 总、13B 激活”吻合。(b) $4\times(0.16+0.09+0.04+0.01)=4\times0.30=1.2$，大于均匀分布时的 1。
+\end{solution}
+
+\begin{exercise}
+（编程）把多头注意力改成 GQA：给定 $\bm q$ 形状 $(B,H_q,T,d_h)$，$\bm k,\bm v$ 形状 $(B,H_{kv},T,d_h)$，写出因果注意力，并验证 $H_{kv}=H_q$ 时与 \texttt{F.scaled\_dot\_product\_attention(q, k, v, is\_causal=True)} 一致。
+\end{exercise}
+\begin{solution}
+关键是把每个键值头复制给组内的 $H_q/H_{kv}$ 个查询头（实际推理时缓存里只存 $H_{kv}$ 份）：
+\begin{lstlisting}
+def gqa(q, k, v):
+    # q: (B, Hq, T, dh); k, v: (B, Hkv, T, dh) with Hq % Hkv == 0
+    rep = q.shape[1] // k.shape[1]
+    k = k.repeat_interleave(rep, dim=1)      # each KV head serves `rep` query heads
+    v = v.repeat_interleave(rep, dim=1)
+    att = (q @ k.transpose(-1, -2)) / q.shape[-1] ** 0.5
+    T = q.shape[2]
+    mask = torch.ones(T, T, dtype=torch.bool).triu(1)
+    att = att.masked_fill(mask, float("-inf")).softmax(-1)
+    return att @ v
+\end{lstlisting}
+我们用 $B=2,H=8,T=5,d_h=16$ 的随机张量测试，与 PyTorch 内置实现的最大差异约为 $2\times10^{-7}$（fp32 舍入）。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Zhang \& Sennrich（2019），RMSNorm：\href{https://arxiv.org/abs/1910.07467}{arXiv:1910.07467}。
+  \item Shazeer（2019），多查询注意力：\href{https://arxiv.org/abs/1911.02150}{arXiv:1911.02150}。
+  \item Fedus 等（2021），Switch Transformer：\href{https://arxiv.org/abs/2101.03961}{arXiv:2101.03961}。
+  \item Jiang 等（2024），Mixtral of Experts：\href{https://arxiv.org/abs/2401.04088}{arXiv:2401.04088}。
+  \item Chen 等（2023），位置插值：\href{https://arxiv.org/abs/2306.15595}{arXiv:2306.15595}。
+\end{itemize}

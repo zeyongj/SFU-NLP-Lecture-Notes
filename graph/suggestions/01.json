@@ -1,0 +1,6 @@
+{"nodes": [["kl", "KL 散度", "KL divergence", "math"],
+           ["autodiff", "自动微分", "Automatic differentiation", "math"]],
+ "edges": [["entropy", "kl", "推广", "generalizes to"],
+           ["kl", "mle", "等价于", "equivalent to"],
+           ["deriv", "autodiff", "自动化", "automated as"],
+           ["autodiff", "backprop", "反向模式", "reverse mode"]]}

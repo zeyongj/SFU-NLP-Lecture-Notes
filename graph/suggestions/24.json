@@ -1,0 +1,36 @@
+{
+ "nodes": [
+  [
+   "zoh",
+   "离散化（零阶保持）",
+   "Discretization (ZOH)",
+   "adv"
+  ],
+  [
+   "scan",
+   "并行扫描",
+   "Parallel scan",
+   "adv"
+  ]
+ ],
+ "edges": [
+  [
+   "zoh",
+   "ssm",
+   "组件",
+   "component"
+  ],
+  [
+   "scan",
+   "ssm",
+   "加速",
+   "speeds up"
+  ],
+  [
+   "linattn",
+   "rnn",
+   "思想相近",
+   "similar idea"
+  ]
+ ]
+}

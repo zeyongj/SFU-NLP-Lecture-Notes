@@ -1,0 +1,6 @@
+{"nodes": [["bt", "Bradley-Terry 模型", "Bradley-Terry model", "post"],
+           ["klopt", "KL 约束下的最优策略", "KL-regularized optimal policy", "post"]],
+ "edges": [["bt", "rm", "基础", "foundation"],
+           ["bt", "dpo", "基础", "foundation"],
+           ["rlhf", "klopt", "最优解", "optimum"],
+           ["klopt", "dpo", "推导出", "derives"]]}

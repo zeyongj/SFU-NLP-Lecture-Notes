@@ -105,6 +105,43 @@
     <node id="selfevolve"><data key="zh">自我进化智能体</data><data key="en">Self-evolving agents</data><data key="group">adv</data></node>
     <node id="selfverify"><data key="zh">自我验证推理</data><data key="en">Self-verification</data><data key="group">adv</data></node>
     <node id="openmodel"><data key="zh">全开放模型</data><data key="en">Fully open models</data><data key="group">adv</data></node>
+    <node id="kl"><data key="zh">KL 散度</data><data key="en">KL divergence</data><data key="group">math</data></node>
+    <node id="autodiff"><data key="zh">自动微分</data><data key="en">Automatic differentiation</data><data key="group">math</data></node>
+    <node id="zipf"><data key="zh">Zipf 与 Heaps 定律</data><data key="en">Zipf's and Heaps' laws</data><data key="group">classic</data></node>
+    <node id="chomsky"><data key="zh">Chomsky 层级</data><data key="en">Chomsky hierarchy</data><data key="group">struct</data></node>
+    <node id="kn"><data key="zh">Kneser-Ney 平滑</data><data key="en">Kneser-Ney smoothing</data><data key="group">classic</data></node>
+    <node id="map"><data key="zh">MAP 与共轭先验</data><data key="en">MAP &amp; conjugate priors</data><data key="group">math</data></node>
+    <node id="init"><data key="zh">参数初始化 (Xavier/He)</data><data key="en">Initialization (Xavier/He)</data><data key="group">repr</data></node>
+    <node id="fwdbwd"><data key="zh">前向-后向算法</data><data key="en">Forward-backward</data><data key="group">seq</data></node>
+    <node id="em"><data key="zh">EM / Baum-Welch</data><data key="en">EM / Baum-Welch</data><data key="group">seq</data></node>
+    <node id="bptt"><data key="zh">随时间反向传播</data><data key="en">BPTT</data><data key="group">seq</data></node>
+    <node id="gradclip"><data key="zh">梯度裁剪</data><data key="en">Gradient clipping</data><data key="group">seq</data></node>
+    <node id="causalmask"><data key="zh">因果掩码</data><data key="en">Causal mask</data><data key="group">tfm</data></node>
+    <node id="kvcache"><data key="zh">KV 缓存</data><data key="en">KV cache</data><data key="group">tfm</data></node>
+    <node id="finetune"><data key="zh">微调</data><data key="en">Fine-tuning</data><data key="group">tfm</data></node>
+    <node id="sigtest"><data key="zh">显著性检验</data><data key="en">Significance testing (McNemar, bootstrap)</data><data key="group">eval</data></node>
+    <node id="contam"><data key="zh">数据污染</data><data key="en">Data contamination</data><data key="group">eval</data></node>
+    <node id="artifact"><data key="zh">标注伪迹</data><data key="en">Annotation artifacts</data><data key="group">eval</data></node>
+    <node id="selfcons"><data key="zh">自洽性</data><data key="en">Self-consistency</data><data key="group">use</data></node>
+    <node id="rmsnorm"><data key="zh">RMSNorm 与前置归一化</data><data key="en">RMSNorm &amp; pre-norm</data><data key="group">use</data></node>
+    <node id="swiglu"><data key="zh">门控激活 SwiGLU</data><data key="en">SwiGLU gating</data><data key="group">use</data></node>
+    <node id="bt"><data key="zh">Bradley-Terry 模型</data><data key="en">Bradley-Terry model</data><data key="group">post</data></node>
+    <node id="klopt"><data key="zh">KL 约束下的最优策略</data><data key="en">KL-regularized optimal policy</data><data key="group">post</data></node>
+    <node id="policygrad"><data key="zh">策略梯度 (REINFORCE)</data><data key="en">Policy gradient (REINFORCE)</data><data key="group">post</data></node>
+    <node id="ppo"><data key="zh">PPO 截断目标</data><data key="en">PPO clipped objective</data><data key="group">post</data></node>
+    <node id="computeopt"><data key="zh">计算最优分配</data><data key="en">Compute-optimal allocation</data><data key="group">scale</data></node>
+    <node id="bestofn"><data key="zh">best-of-N 与 pass@k</data><data key="en">Best-of-N &amp; pass@k</data><data key="group">scale</data></node>
+    <node id="ablation"><data key="zh">消融与析因设计</data><data key="en">Ablation &amp; factorial design</data><data key="group">eval</data></node>
+    <node id="insideout"><data key="zh">内向-外向算法</data><data key="en">Inside-outside algorithm</data><data key="group">struct</data></node>
+    <node id="mst"><data key="zh">最大生成树 (Chu-Liu/Edmonds)</data><data key="en">Maximum spanning tree (Chu-Liu/Edmonds)</data><data key="group">struct</data></node>
+    <node id="irmetric"><data key="zh">检索评测 (MRR/nDCG)</data><data key="en">Retrieval metrics (MRR/nDCG)</data><data key="group">rag</data></node>
+    <node id="smoothing"><data key="zh">随机平滑防御</data><data key="en">Randomized smoothing (SmoothLLM)</data><data key="group">eval</data></node>
+    <node id="verifsearch"><data key="zh">验证器引导的搜索</data><data key="en">Verifier-guided search</data><data key="group">post</data></node>
+    <node id="zeroshot"><data key="zh">零样本分类</data><data key="en">Zero-shot classification</data><data key="group">ground</data></node>
+    <node id="fusion"><data key="zh">多模态融合</data><data key="en">Multimodal fusion</data><data key="group">ground</data></node>
+    <node id="semiring"><data key="zh">半环动态规划</data><data key="en">Semiring DP</data><data key="group">seq</data></node>
+    <node id="zoh"><data key="zh">离散化（零阶保持）</data><data key="en">Discretization (ZOH)</data><data key="group">adv</data></node>
+    <node id="scan"><data key="zh">并行扫描</data><data key="en">Parallel scan</data><data key="group">adv</data></node>
     <edge id="e0" source="prob" target="bayes"><data key="rel">基础</data></edge>
     <edge id="e1" source="prob" target="lm"><data key="rel">基础</data></edge>
     <edge id="e2" source="prob" target="mle"><data key="rel">基础</data></edge>
@@ -223,5 +260,79 @@
     <edge id="e115" source="modern" target="openmodel"><data key="rel">实例</data></edge>
     <edge id="e116" source="lora" target="linattn"><data key="rel">LoLCATs</data></edge>
     <edge id="e117" source="data" target="openmodel"><data key="rel">公开</data></edge>
+    <edge id="e118" source="entropy" target="kl"><data key="rel">推广</data></edge>
+    <edge id="e119" source="kl" target="mle"><data key="rel">等价于</data></edge>
+    <edge id="e120" source="deriv" target="autodiff"><data key="rel">自动化</data></edge>
+    <edge id="e121" source="autodiff" target="backprop"><data key="rel">反向模式</data></edge>
+    <edge id="e122" source="zipf" target="smooth"><data key="rel">导致稀疏</data></edge>
+    <edge id="e123" source="zipf" target="bpe"><data key="rel">词表增长</data></edge>
+    <edge id="e124" source="chomsky" target="cfg"><data key="rel">包含</data></edge>
+    <edge id="e125" source="chomsky" target="ngram"><data key="rel">有限状态</data></edge>
+    <edge id="e126" source="smooth" target="kn"><data key="rel">最佳方法</data></edge>
+    <edge id="e127" source="kn" target="ppl"><data key="rel">降低</data></edge>
+    <edge id="e128" source="mle" target="map"><data key="rel">加先验</data></edge>
+    <edge id="e129" source="map" target="smooth"><data key="rel">解释</data></edge>
+    <edge id="e130" source="map" target="reg"><data key="rel">解释</data></edge>
+    <edge id="e131" source="init" target="ffnn"><data key="rel">训练前提</data></edge>
+    <edge id="e132" source="init" target="vanish"><data key="rel">缓解</data></edge>
+    <edge id="e133" source="w2v" target="ppmi"><data key="rel">隐式分解</data></edge>
+    <edge id="e134" source="hmm" target="fwdbwd"><data key="rel">算法</data></edge>
+    <edge id="e135" source="viterbi" target="fwdbwd"><data key="rel">同为 DP</data></edge>
+    <edge id="e136" source="fwdbwd" target="em"><data key="rel">用于</data></edge>
+    <edge id="e137" source="mle" target="em"><data key="rel">推广</data></edge>
+    <edge id="e138" source="em" target="hmm"><data key="rel">训练</data></edge>
+    <edge id="e139" source="fwdbwd" target="crf"><data key="rel">用于</data></edge>
+    <edge id="e140" source="backprop" target="bptt"><data key="rel">推广</data></edge>
+    <edge id="e141" source="bptt" target="rnn"><data key="rel">训练</data></edge>
+    <edge id="e142" source="bptt" target="vanish"><data key="rel">问题</data></edge>
+    <edge id="e143" source="gradclip" target="vanish"><data key="rel">缓解爆炸</data></edge>
+    <edge id="e144" source="causalmask" target="selfattn"><data key="rel">用于</data></edge>
+    <edge id="e145" source="causalmask" target="gpt"><data key="rel">组件</data></edge>
+    <edge id="e146" source="kvcache" target="gpt"><data key="rel">加速</data></edge>
+    <edge id="e147" source="gqa" target="kvcache"><data key="rel">降复杂度</data></edge>
+    <edge id="e148" source="pretrain" target="finetune"><data key="rel">下一步</data></edge>
+    <edge id="e149" source="finetune" target="bert"><data key="rel">适配</data></edge>
+    <edge id="e150" source="peft" target="finetune"><data key="rel">改进</data></edge>
+    <edge id="e151" source="bench" target="sigtest"><data key="rel">需要</data></edge>
+    <edge id="e152" source="contam" target="bench"><data key="rel">问题</data></edge>
+    <edge id="e153" source="contam" target="data"><data key="rel">解决</data></edge>
+    <edge id="e154" source="artifact" target="bench"><data key="rel">问题</data></edge>
+    <edge id="e155" source="cot" target="selfcons"><data key="rel">改进</data></edge>
+    <edge id="e156" source="tts" target="selfcons"><data key="rel">实例</data></edge>
+    <edge id="e157" source="modern" target="rmsnorm"><data key="rel">组件</data></edge>
+    <edge id="e158" source="modern" target="swiglu"><data key="rel">组件</data></edge>
+    <edge id="e159" source="ffnn" target="swiglu"><data key="rel">改进</data></edge>
+    <edge id="e160" source="bt" target="rm"><data key="rel">基础</data></edge>
+    <edge id="e161" source="bt" target="dpo"><data key="rel">基础</data></edge>
+    <edge id="e162" source="rlhf" target="klopt"><data key="rel">最优解</data></edge>
+    <edge id="e163" source="klopt" target="dpo"><data key="rel">推导出</data></edge>
+    <edge id="e164" source="policygrad" target="ppo"><data key="rel">改进</data></edge>
+    <edge id="e165" source="ppo" target="rlhf"><data key="rel">算法</data></edge>
+    <edge id="e166" source="ppo" target="grpo"><data key="rel">去掉评论家</data></edge>
+    <edge id="e167" source="policygrad" target="rlvr"><data key="rel">算法</data></edge>
+    <edge id="e168" source="scaling" target="computeopt"><data key="rel">推导出</data></edge>
+    <edge id="e169" source="computeopt" target="chinchilla"><data key="rel">实例</data></edge>
+    <edge id="e170" source="bestofn" target="tts"><data key="rel">基础</data></edge>
+    <edge id="e171" source="prob" target="sigtest"><data key="rel">基础</data></edge>
+    <edge id="e172" source="sigtest" target="analysis"><data key="rel">配合</data></edge>
+    <edge id="e173" source="ablation" target="analysis"><data key="rel">组成</data></edge>
+    <edge id="e174" source="cky" target="insideout"><data key="rel">max 换成 sum</data></edge>
+    <edge id="e175" source="insideout" target="cfg"><data key="rel">估计</data></edge>
+    <edge id="e176" source="dep" target="mst"><data key="rel">方法</data></edge>
+    <edge id="e177" source="irmetric" target="bm25"><data key="rel">评测</data></edge>
+    <edge id="e178" source="irmetric" target="dense"><data key="rel">评测</data></edge>
+    <edge id="e179" source="softmax" target="contrast"><data key="rel">损失</data></edge>
+    <edge id="e180" source="smoothing" target="jailbreak"><data key="rel">防御</data></edge>
+    <edge id="e181" source="formal" target="verifsearch"><data key="rel">提供</data></edge>
+    <edge id="e182" source="verifsearch" target="tts"><data key="rel">用于</data></edge>
+    <edge id="e183" source="clip" target="zeroshot"><data key="rel">用于</data></edge>
+    <edge id="e184" source="logreg" target="zeroshot"><data key="rel">思想相近</data></edge>
+    <edge id="e185" source="fusion" target="vlm"><data key="rel">组件</data></edge>
+    <edge id="e186" source="viterbi" target="semiring"><data key="rel">推广</data></edge>
+    <edge id="e187" source="cky" target="semiring"><data key="rel">推广</data></edge>
+    <edge id="e188" source="zoh" target="ssm"><data key="rel">组件</data></edge>
+    <edge id="e189" source="scan" target="ssm"><data key="rel">加速</data></edge>
+    <edge id="e190" source="linattn" target="rnn"><data key="rel">思想相近</data></edge>
+    <edge id="e191" source="mle" target="policygrad"><data key="rel">加权版本</data></edge>
   </graph>
 </graphml>

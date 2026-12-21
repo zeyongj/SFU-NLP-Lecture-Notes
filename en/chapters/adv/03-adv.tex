@@ -1,0 +1,314 @@
+\advsection{Maximum Likelihood for n-grams, Perplexity and Kneser--Ney Smoothing}
+\label{sec:adv-03}
+
+This section assumes multivariable calculus (including Lagrange multipliers) and probability, and that you have read the beginner part of this chapter as well as the derivations of cross-entropy and KL divergence in the advanced part of Chapter 1. The beginner part stated that ``counting is maximum likelihood,'' that ``lower perplexity is better,'' and that ``Kneser--Ney works best''; here we derive each of these and implement an interpolated Kneser--Ney bigram model by hand.
+
+\subsection{Derivations}
+
+\paragraph{1. Maximum likelihood for n-grams (Lagrange multipliers).}
+Take the bigram model. The parameters are the conditional probabilities $\theta_{w\mid v}=P(w\mid v)$, which satisfy $\sum_w\theta_{w\mid v}=1$ and $\theta_{w\mid v}\ge0$ for every context $v$. The bigram $(v,w)$ occurs $c(v,w)$ times in the training corpus; write $c(v)=\sum_wc(v,w)$ (the number of times $v$ occurs as a context). The log-likelihood of the corpus is
+\[
+\ell(\theta)=\sum_{v,w}c(v,w)\log\theta_{w\mid v}.
+\]
+Introduce one multiplier $\lambda_v$ per context $v$; the Lagrangian is
+\[
+\mathcal L(\theta,\lambda)=\sum_{v,w}c(v,w)\log\theta_{w\mid v}-\sum_v\lambda_v\Big(\sum_w\theta_{w\mid v}-1\Big).
+\]
+Setting the partial derivative with respect to $\theta_{w\mid v}$ to zero:
+\[
+\frac{c(v,w)}{\theta_{w\mid v}}-\lambda_v=0\quad\Longrightarrow\quad\theta_{w\mid v}=\frac{c(v,w)}{\lambda_v}.
+\]
+Substituting into the constraint $\sum_w\theta_{w\mid v}=1$ gives $\lambda_v=\sum_wc(v,w)=c(v)$, so
+\begin{equation}
+\hat\theta_{w\mid v}=\frac{c(v,w)}{c(v)} .
+\label{eq:adv-03-mle}
+\end{equation}
+This is the global maximum, not just a stationary point: $\log$ is concave, a sum with non-negative coefficients is still concave, the constraints are linear, and a stationary point of a concave function on a convex set is a maximizer. Note that the parameters of different contexts are not coupled, so the problem splits into $|V|$ independent small problems. When $c(v,w)=0$ we get $\hat\theta_{w\mid v}=0$, which is the root of the zero probability of the unseen sentence in the beginner part: maximum likelihood gives all the probability to events it has seen. In the language of Chapter 1's advanced part, \eqref{eq:adv-03-mle} makes the KL divergence between the empirical distribution and the model zero, so it ``overfits'' the training data to the extreme.
+
+\paragraph{2. Perplexity is $2^{\text{cross-entropy}}$.}
+Let the test text contain $M$ predicted words (including \texttt{</s>}), and let the model assign the $t$-th word probability $q_t=q(w_t\mid\text{history})$. The per-word cross-entropy (in bits) is
+\[
+H=-\frac1M\sum_{t=1}^M\log_2q_t ,
+\]
+and the perplexity is defined as
+\begin{equation}
+\mathrm{PPL}=2^{H}=\Big(\prod_{t=1}^Mq_t\Big)^{-1/M}.
+\label{eq:adv-03-ppl}
+\end{equation}
+The second equality just writes $2^{-\frac1M\sum\log_2q_t}$ back as a product. So perplexity is the geometric mean of the inverse probabilities of the words. Some consequences: (i) for the uniform model over the vocabulary, $q_t=1/|V|$, we get $\mathrm{PPL}=|V|$, so perplexity can be read as an ``effective branching factor''; (ii) $\mathrm{PPL}\ge1$, with equality if and only if every word is predicted with probability 1; (iii) with natural logs, $\mathrm{PPL}=e^{H_{\text{nats}}}$, the very same number, so the base does not matter; (iv) by the advanced part of Chapter 2, with a large enough test set the cross-entropy is an upper bound on the entropy rate, so $\log_2\mathrm{PPL}$ estimates an upper bound on ``how many bits per word this language needs at least.'' A single $q_t=0$ makes the product 0 and the perplexity infinite, which is why smoothing is a must.
+
+\paragraph{3. Good--Turing: the leave-one-out intuition.}
+Suppose the sample has $N$ tokens, and let $N_c$ be the number of word types that occur exactly $c$ times (so $\sum_ccN_c=N$). Question: what is the probability that the next word is ``a word never seen before''?
+
+The \textbf{leave-one-out} argument: take each token in turn as the ``next word'' and use the other $N-1$ as training data. The held-out token is ``unseen'' in the rest of the data if and only if it originally occurred once; there are $N_1$ such tokens. Hence
+\begin{equation}
+P(\text{unseen})\approx\frac{N_1}{N}.
+\label{eq:adv-03-gt0}
+\end{equation}
+Likewise, the held-out token was seen exactly $c$ times in the rest of the data if and only if it originally occurred $c+1$ times, and there are $(c+1)N_{c+1}$ such tokens; this probability mass $(c+1)N_{c+1}/N$ should be shared among the $N_c$ types ``seen $c$ times.'' So each type seen $c$ times should be treated as if it had occurred
+\begin{equation}
+c^*=(c+1)\frac{N_{c+1}}{N_c}
+\label{eq:adv-03-gt}
+\end{equation}
+times, with probability $c^*/N$. This is the \textbf{Good--Turing estimate}. Its weakness is that $N_c$ is very noisy for larger $c$ and can even be 0 (making $c^*$ zero), so in practice $N_c$ is first smoothed as a function of $c$ (Gale and Sampson's Simple Good--Turing). An important empirical lesson of Good--Turing is that the ``discount'' $c-c^*$ is roughly constant for medium and high counts. Church and Gale (1991) likewise observed, using held-out estimation on newswire text, that bigrams occurring 2 or more times occur in held-out data on average about 0.75 fewer times than in training. This inspired \textbf{absolute discounting}, below.
+
+\paragraph{4. The interpolated Kneser--Ney bigram model.}
+Absolute discounting subtracts a fixed $d\in(0,1]$ from every seen bigram count and distributes the saved mass according to some lower-order distribution $\beta(\cdot)$:
+\begin{equation}
+P_{\mathrm{KN}}(w\mid v)=\frac{\max\big(c(v,w)-d,0\big)}{c(v)}+\frac{d\,N_{1+}(v\,\bullet)}{c(v)}\;\beta(w),
+\label{eq:adv-03-kn}
+\end{equation}
+where $N_{1+}(v\,\bullet)=|\{w:c(v,w)>0\}|$ is the number of distinct words seen after $v$.
+
+\emph{Normalization.} Since $d\le1\le c(v,w)$ for every seen bigram, $\sum_w\max(c(v,w)-d,0)=c(v)-d\,N_{1+}(v\,\bullet)$. If $\sum_w\beta(w)=1$, then
+\[
+\sum_wP_{\mathrm{KN}}(w\mid v)=\frac{c(v)-dN_{1+}(v\,\bullet)}{c(v)}+\frac{dN_{1+}(v\,\bullet)}{c(v)}=1 .
+\]
+
+\emph{Where the lower-order distribution comes from.} The naive choice is the unigram frequency $\beta(w)=c(w)/N$. Kneser and Ney's insight was that $\beta$ only matters when the higher-order evidence is insufficient, and should be designed specifically for that situation. They require the model to preserve the unigram marginals of the data:
+\[
+\sum_v\hat p(v)\,P_{\mathrm{KN}}(w\mid v)=\hat p(w),\qquad \hat p(v)=\frac{c(v)}{T},\ \ \hat p(w)=\frac{c(\bullet\,w)}{T},
+\]
+where $T$ is the total number of bigrams and $c(\bullet\,w)=\sum_vc(v,w)$. Substituting \eqref{eq:adv-03-kn} and multiplying by $T$:
+\[
+\sum_{v:\,c(v,w)>0}\big(c(v,w)-d\big)+d\,\beta(w)\sum_vN_{1+}(v\,\bullet)=c(\bullet\,w).
+\]
+The first term on the left equals $c(\bullet\,w)-d\,N_{1+}(\bullet\,w)$, where $N_{1+}(\bullet\,w)=|\{v:c(v,w)>0\}|$; and $\sum_vN_{1+}(v\,\bullet)=N_{1+}(\bullet\,\bullet)$ is the total number of distinct bigrams. Cancelling $c(\bullet\,w)$ gives
+\begin{equation}
+\beta(w)=P_{\mathrm{cont}}(w)=\frac{N_{1+}(\bullet\,w)}{N_{1+}(\bullet\,\bullet)} .
+\label{eq:adv-03-cont}
+\end{equation}
+This is what the beginner part meant by ``allocate probability by how many different words it has followed,'' and it is called the \textbf{continuation probability}. ``Francisco'' is frequent, but $N_{1+}(\bullet\,\text{Francisco})$ is tiny (it almost only follows San), so it gets low probability in unfamiliar contexts. The derivation is this clean because we used the interpolated form; Kneser and Ney's 1995 paper used the backoff form, and the interpolated version was found to be better in Chen and Goodman's systematic comparison.
+
+\emph{Handling out-of-vocabulary words.} If a test word was never seen in training, $P_{\mathrm{cont}}(w)=0$. A principled fix is to apply the same interpolation once more at the lowest level, with the uniform distribution as the floor:
+\[
+P_{\mathrm{cont}}(w)=\frac{\max(N_{1+}(\bullet\,w)-d,0)}{N_{1+}(\bullet\,\bullet)}+\frac{d\,|\{w':N_{1+}(\bullet\,w')>0\}|}{N_{1+}(\bullet\,\bullet)}\cdot\frac1{|V|}.
+\]
+The code below implements exactly this, with \texttt{<unk>} included in $V$.
+
+\emph{Choosing the discount.} A common choice is Ney et al.'s estimate $d=\frac{n_1}{n_1+2n_2}$, where $n_1,n_2$ are the numbers of bigram \emph{types} occurring exactly once and exactly twice. Chen and Goodman's \textbf{modified Kneser--Ney} uses three different discounts for n-grams with counts 1, 2 and $\ge3$: with $Y=\frac{n_1}{n_1+2n_2}$, $D_1=1-2Y\frac{n_2}{n_1}$, $D_2=2-3Y\frac{n_3}{n_2}$ and $D_{3+}=3-4Y\frac{n_4}{n_3}$. Higher-order models (trigram and above) recursively replace $\beta$ in \eqref{eq:adv-03-kn} by the KN model one order lower; only the highest order uses raw counts, and all lower orders use continuation counts.
+
+\subsection{Complexity}
+
+Let the training corpus have $N$ tokens, the test set $M$ tokens, the n-gram order be $n$, the number of distinct n-grams be $G\le\min(|V|^n,N)$, the embedding dimension $d_e$ and the hidden width $h$.
+
+\begin{center}\small
+\begin{tabular}{p{2.5cm}p{3.5cm}p{2.6cm}p{3.2cm}p{2.2cm}}
+\toprule
+Method & Training & Query per word & Memory & Unseen events\\
+\midrule
+MLE & $O(nN)$ & $O(n)$ & $O(G)$ & probability 0\\
+Add-$k$ & $O(nN)$ & $O(n)$ & $O(G)$ & yes, but crude\\
+Linear interpolation & $O(nN)$ + tune $\lambda$ on dev set & $O(n)$ & $O(G)$ & yes\\
+Interpolated KN & $O(nN)$ (plus continuation counts) & $O(n)$ & $O(G)$ & yes, and well allocated\\
+Neural LM (Bengio 2003) & $O(nd_eh+h|V|)$ per word, many epochs & $O(nd_eh+h|V|)$ & $O(|V|d_e+nd_eh+h|V|)$ & generalizes naturally\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Notes: an n-gram ``query'' is expected $O(1)$ in a hash table; the factor $n$ comes from backing off or interpolating level by level, and the perplexity of a whole test set costs $O(nM)$. The bottleneck of n-grams is memory $O(G)$, which can reach billions of entries on web-scale corpora and requires pruning, quantization or simplifications like Stupid Backoff. The bottleneck of the neural language model is the $O(h|V|)$ output softmax, which motivated later work on hierarchical softmax, negative sampling (Chapter 6) and subword vocabularies (Chapter 10).
+
+\subsection{Implementation: an interpolated Kneser--Ney bigram model}
+
+The program trains on a 10-sentence toy corpus and measures perplexity on 4 held-out sentences (one of which contains \texttt{bird}, a word absent from training); it also checks that probabilities sum to 1 in each context, and compares with add-one smoothing. It uses only the Python standard library.
+
+\begin{lstlisting}
+# Interpolated Kneser-Ney bigram LM vs. add-one, with held-out perplexity.
+import math
+from collections import Counter, defaultdict
+
+train = """the cat sat on the mat
+the dog sat on the rug
+a cat ate the fish
+the dog ate a bone
+my cat likes the mat
+a dog likes the park
+the cat saw a dog
+the dog saw the cat in the park
+my dog sat in the park
+a cat sat on my rug""".split("\n")
+test = """the cat sat in the park
+a dog ate the fish
+my cat saw the bone
+the bird sat on the mat""".split("\n")   # 'bird' never seen in training
+
+def pad(s):
+    return ["<s>"] + s.split() + ["</s>"]
+
+vocab = sorted({w for s in train for w in pad(s)} - {"<s>"}) + ["<unk>"]
+V = len(vocab)
+def norm(w):
+    return w if w in vocab or w == "<s>" else "<unk>"
+
+big = Counter((u, v) for s in train for u, v in zip(pad(s), pad(s)[1:]))
+ctx = Counter()                      # c(u) as a context
+follow = Counter()                   # N1+(u .)
+cont = Counter()                     # N1+(. w)
+for (u, w), c in big.items():
+    ctx[u] += c; follow[u] += 1; cont[w] += 1
+n_types = len(big)                   # N1+(. .)
+n1 = sum(1 for c in big.values() if c == 1)
+n2 = sum(1 for c in big.values() if c == 2)
+D = n1 / (n1 + 2 * n2)               # Ney et al. estimate of the discount
+
+def p_cont(w):
+    # lowest level: discounted continuation counts, interpolated with uniform
+    return max(cont[w] - D, 0) / n_types + D * len(cont) / n_types / V
+
+def p_kn(w, u):
+    if ctx[u] == 0:
+        return p_cont(w)
+    return max(big[(u, w)] - D, 0) / ctx[u] + D * follow[u] / ctx[u] * p_cont(w)
+
+def p_add1(w, u):
+    return (big[(u, w)] + 1) / (ctx[u] + V)
+
+def perplexity(p, sents):
+    logp, M = 0.0, 0
+    for s in sents:
+        toks = [norm(w) for w in pad(s)]
+        for u, w in zip(toks, toks[1:]):
+            logp += math.log2(p(w, u)); M += 1
+    return 2 ** (-logp / M), M
+
+print("V = %d, bigram types = %d, n1 = %d, n2 = %d, D = %.3f" % (V, n_types, n1, n2, D))
+for u in ["the", "cat", "<s>"]:
+    print("sum_w P_KN(w|%s) = %.6f" % (u, sum(p_kn(w, u) for w in vocab)))
+for w in ["mat", "park", "dog"]:
+    print("P_KN(%s|the) = %.4f   P_add1(%s|the) = %.4f" % (w, p_kn(w, "the"), w, p_add1(w, "the")))
+for name, p in [("add-one", p_add1), ("interp. KN", p_kn)]:
+    ppl, M = perplexity(p, test)
+    print("%-10s test perplexity = %.2f  (M = %d predicted tokens)" % (name, ppl, M))
+\end{lstlisting}
+
+The actual output of a run (under 0.1 seconds) was:
+\begin{lstlisting}[language={},numbers=none]
+V = 18, bigram types = 40, n1 = 22, n2 = 11, D = 0.500
+sum_w P_KN(w|the) = 1.000000
+sum_w P_KN(w|cat) = 1.000000
+sum_w P_KN(w|<s>) = 1.000000
+P_KN(mat|the) = 0.1210   P_add1(mat|the) = 0.0968
+P_KN(park|the) = 0.1979   P_add1(park|the) = 0.1290
+P_KN(dog|the) = 0.2095   P_add1(dog|the) = 0.1290
+add-one    test perplexity = 9.39  (M = 26 predicted tokens)
+interp. KN test perplexity = 5.19  (M = 26 predicted tokens)
+\end{lstlisting}
+
+Some observations:
+\begin{itemize}
+  \item In all three contexts the probabilities sum to 1, confirming the normalization argument (including the uniform floor at the lowest level).
+  \item The discount from Ney's formula comes out as exactly $22/(22+22)=0.5$.
+  \item ``the dog'' and ``the park'' both occur 3 times in training, and add-one smoothing gives them the same probability 0.1290; KN gives dog more (0.2095 vs.\ 0.1979), because dog has followed several different words (the, a, my), so its continuation count is larger, whereas park only ever follows the. This is \eqref{eq:adv-03-cont} at work.
+  \item On the held-out set, KN's perplexity of 5.19 is clearly lower than add-one's 9.39. Even with a vocabulary this small (18 words), add-one takes too much probability away from seen events. The sentence containing \texttt{bird} does not get zero probability, thanks to \texttt{<unk>} and the uniform floor.
+\end{itemize}
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Chen \& Goodman (1996/1998). An Empirical Study of Smoothing Techniques for Language Modeling}]
+\textbf{Problem}: there are many smoothing methods, but papers differ in data, scale and implementation details. Which method is actually best?\par
+\textbf{Key idea}: compare them systematically with uniform, careful implementations across several corpora, several training sizes, and bigram and trigram models, improving the methods along the way.\par
+\textbf{How it works}: it compares additive smoothing, Good--Turing, Katz backoff, Jelinek--Mercer interpolation, Witten--Bell, absolute discounting, Kneser--Ney and others; parameters are optimized on held-out data, and evaluation uses test-set cross-entropy.\par
+\textbf{Known for}: clear conclusions: the Kneser--Ney family is consistently best; interpolated forms usually beat backoff forms; and their modified Kneser--Ney (three discounts) improves further. This work made ``modified interpolated KN'' the default n-gram language model for many years afterwards (for example, a common configuration in toolkits such as SRILM and KenLM).\par
+\textbf{Limitations}: it only compares n-gram methods with each other; since neural language models arrived, n-gram smoothing matters less, but it remains the best textbook on ``how to assign probability to unseen events.''\par
+\textbf{What to focus on}: the comparison after writing every method in a common ``interpolation/backoff'' form; why KN's lower-order distribution uses continuation counts; how training size affects the ranking of methods in the experiments.\par
+Link: \href{https://aclanthology.org/P96-1041/}{ACL 1996 conference version} (the extended version is Harvard technical report TR-10-98, 1998, later published in Computer Speech \& Language, 1999)
+\end{paperbox}
+
+\begin{paperbox}[title={Kneser \& Ney (1995). Improved backing-off for M-gram language modeling}]
+\textbf{Problem}: in a backoff model, the lower-order distribution is usually just the lower-order frequency estimate. Is that the most appropriate choice?\par
+\textbf{Key idea}: the lower-order distribution is only used when the higher-order count is zero or unreliable, so it should estimate the probability of a word ``in that situation,'' not its frequency in general. Starting from marginal constraints, one can derive that the lower-order distribution should be proportional to ``how many different contexts the word has followed.''\par
+\textbf{How it works}: it puts this idea into a backoff framework with absolute discounting and derives the new lower-order distribution (equation \eqref{eq:adv-03-cont} here is its interpolated version); the paper reports clear perplexity improvements over conventional backoff.\par
+\textbf{Known for}: ``Kneser--Ney smoothing'' has since become almost synonymous with n-gram language modeling; later Bayesian work (the hierarchical Pitman--Yor process, Teh 2006) also showed that it can be viewed as an approximation to a principled probabilistic model.\par
+\textbf{Limitations}: the original paper uses the backoff form and a single constant discount; the interpolated form and the multi-discount version were developed in later work (Chen \& Goodman).\par
+\textbf{What to focus on}: the derivation from marginal constraints (compare with Derivation 4 here); the intuition behind continuation counts.\par
+Link: \href{https://doi.org/10.1109/ICASSP.1995.479394}{ICASSP 1995}
+\end{paperbox}
+
+\begin{paperbox}[title={Bengio, Ducharme, Vincent \& Jauvin (2003). A Neural Probabilistic Language Model}]
+\textbf{Problem}: an n-gram model does not know that ``cat'' and ``dog'' are similar; having seen ``the cat sat on the mat'' it cannot generalize to ``the dog sat on the mat.'' This is the curse of dimensionality showing up in language modeling.\par
+\textbf{Key idea}: learn a continuous vector (a distributed representation) for each word, and use a neural network to map the vectors of the previous $n-1$ words to a probability distribution over the next word; the word vectors and the network are trained jointly, end to end. Similar words get similar vectors, so probability is naturally shared between similar contexts.\par
+\textbf{How it works}: look up and concatenate the vectors of the previous $n-1$ words, pass them through a tanh hidden layer, and output a $|V|$-dimensional distribution with softmax; train by maximum likelihood (cross-entropy) with stochastic gradient descent.\par
+\textbf{Known for}: the paper reports perplexities on the Brown and AP News corpora that are clearly lower than the best smoothed n-grams of the time, with a further gain from mixing with an n-gram model. It is the founding work on word vectors and neural language models; everything in Chapters 6, 8 and 10 builds on this idea.\par
+\textbf{Limitations}: the $O(|V|)$ output softmax was very expensive at the time and training needed a lot of computation; the context window is still fixed at $n-1$ words, a limitation later removed by RNNs and Transformers.\par
+\textbf{What to focus on}: the curse-of-dimensionality argument; the architecture diagram and parameter count; why shared word vectors lead to generalization.\par
+Link: \href{https://www.jmlr.org/papers/v3/bengio03a.html}{JMLR 3 (2003)}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(a) Use Lagrange multipliers to find the maximum likelihood estimate $\hat\theta_w$ of a unigram model. (b) Assume a symmetric Dirichlet prior on the parameters, $p(\bm\theta)\propto\prod_w\theta_w^{\alpha-1}$. Find the maximum a posteriori (MAP) estimate and say which $\alpha$ corresponds to add-$k$ smoothing.
+\end{exercise}
+\begin{solution}
+(a) Maximize $\sum_wc(w)\log\theta_w$ subject to $\sum_w\theta_w=1$. Taking $\partial/\partial\theta_w$: $c(w)/\theta_w=\lambda$, so $\theta_w=c(w)/\lambda$, and the constraint gives $\lambda=N$; hence $\hat\theta_w=c(w)/N$.\\
+(b) The posterior is $\propto\prod_w\theta_w^{c(w)+\alpha-1}$. The same derivation gives $\theta_w=\frac{c(w)+\alpha-1}{N+|V|(\alpha-1)}$ (requiring $\alpha\ge1$ for non-negativity). Taking $\alpha=k+1$ yields add-$k$ smoothing $\frac{c(w)+k}{N+k|V|}$; add-one (Laplace) smoothing corresponds to $\alpha=2$.
+\end{solution}
+
+\begin{exercise}
+Using the three-sentence corpus of the beginner part (\texttt{<s> I love cats </s>}, \texttt{<s> I love dogs </s>}, \texttt{<s> you love cats </s>}) and $d=0.5$, compute $P_{\mathrm{KN}}(\text{cats}\mid\text{love})$, $P_{\mathrm{KN}}(\text{dogs}\mid\text{love})$ and $P_{\mathrm{KN}}(\text{love}\mid\text{love})$ with \eqref{eq:adv-03-kn} and \eqref{eq:adv-03-cont} (no uniform floor), and check that all probabilities in the context ``love'' sum to 1.
+\end{exercise}
+\begin{solution}
+There are 8 distinct bigrams: (\texttt{<s>},I), (I,love), (love,cats), (cats,\texttt{</s>}), (love,dogs), (dogs,\texttt{</s>}), (\texttt{<s>},you), (you,love), so $N_{1+}(\bullet\bullet)=8$. Continuation counts: love 2 (preceded by ``I'' and ``you''), \texttt{</s>} 2, and cats, dogs, I, you 1 each.\\
+Context ``love'': $c(\text{love})=3$, $N_{1+}(\text{love}\,\bullet)=2$, so the leftover-mass coefficient is $0.5\times2/3=1/3$.
+\[
+P(\text{cats}\mid\text{love})=\tfrac{2-0.5}{3}+\tfrac13\cdot\tfrac18=\tfrac12+\tfrac1{24}=\tfrac{13}{24}\approx0.542,\quad
+P(\text{dogs}\mid\text{love})=\tfrac{0.5}{3}+\tfrac1{24}=\tfrac5{24}\approx0.208,
+\]
+\[
+P(\text{love}\mid\text{love})=0+\tfrac13\cdot\tfrac28=\tfrac1{12}.
+\]
+Also $P(\text{I}\mid\text{love})=P(\text{you}\mid\text{love})=\tfrac1{24}$ and $P(\texttt{</s>}\mid\text{love})=\tfrac1{12}$. The total is $\tfrac{13+5+2+1+1+2}{24}=1$. Note that ``we'' is not in the training data, so its continuation probability is 0 and ``we love cats'' still gets probability 0: this is why \texttt{<unk>} and a uniform floor are needed.
+\end{solution}
+
+\begin{exercise}
+In a corpus, 10 word types occur once each, 4 occur twice each, 2 occur three times each, and 1 occurs 12 times. (a) What is the total number of tokens $N$? (b) Use Good--Turing to estimate the probability that the next word is new. (c) Find $c^*(1)$ and $c^*(2)$, and point out the problem with $c^*(3)$.
+\end{exercise}
+\begin{solution}
+(a) $N=10\times1+4\times2+2\times3+1\times12=36$.\\
+(b) $N_1/N=10/36\approx0.278$.\\
+(c) $c^*(1)=2N_2/N_1=2\times4/10=0.8$ and $c^*(2)=3N_3/N_2=3\times2/4=1.5$; the discounts are $0.2$ and $0.5$. $c^*(3)=4N_4/N_3=4\times0/2=0$: since no type occurs exactly 4 times, words seen 3 times are estimated to occur 0 times, which is absurd. This shows that $N_c$ must be smoothed in the high-count region first (Simple Good--Turing), or Good--Turing used only for small $c$.
+\end{solution}
+
+\begin{exercise}
+The same test text has 1000 words and 5500 characters. Model A works on words and has perplexity 100; model B works on subwords, splits the text into 1300 tokens, and has perplexity 40. Which model is better? Why can the perplexities not be compared directly?
+\end{exercise}
+\begin{solution}
+Perplexity is a ``per unit'' quantity, so different units are not comparable; convert to total bits for the whole text, or to bits per character (bpc).\\
+A: total bits $=1000\times\log_2100=1000\times6.644=6644$, bpc $=6644/5500\approx1.208$.\\
+B: total bits $=1300\times\log_240=1300\times5.322=6919$, bpc $=6919/5500\approx1.258$.\\
+A gives the whole text higher probability (fewer total bits), so A is better, even though its perplexity number is larger. (This assumes both are proper probability distributions over the same text.)
+\end{solution}
+
+\begin{exercise}
+Prove that \eqref{eq:adv-03-kn} is normalized in every context when $0<d\le1$. What goes wrong if $d>1$? Give a numerical example.
+\end{exercise}
+\begin{solution}
+The normalization proof is in Derivation 4; the key step is that $\max(c-d,0)=c-d$ for every seen bigram, which requires $c\ge d$, and since the smallest count is 1 we need $d\le1$.\\
+If $d>1$, a bigram with count 1 loses only 1 (it is clipped at 0), but the second term still reserves mass $d$ per type, so the total exceeds 1. Example: $c(v)=1$, only one word $w$ ever follows $v$, and $d=1.5$. The first term sums to $\max(1-1.5,0)/1=0$, the second term is $1.5\times1/1=1.5$, and the total is $1.5>1$: not a valid distribution.
+\end{solution}
+
+\begin{exercise}
+(Coding) (a) Modify the code: split the 4 held-out sentences in half, using the first 2 as a development set and the last 2 as the final test set (in a real project, hold out a development set from the training data instead), grid-search $d\in\{0.1,0.2,\dots,1.0\}$ for the discount that minimizes development-set perplexity, and then report test perplexity. (b) Extend the model to an interpolated trigram KN: the highest order uses raw counts, and the bigram level switches to continuation counts.
+\end{exercise}
+\begin{solution}
+(a) Since \texttt{p\_kn} in the code reads the global variable \texttt{D}, the key lines are:
+\begin{lstlisting}
+dev, test_final = test[:2], test[2:]
+best = None
+for D in [i / 10 for i in range(1, 11)]:
+    ppl, _ = perplexity(p_kn, dev)
+    if best is None or ppl < best[0]:
+        best = (ppl, D)
+D = best[1]
+print("chosen D = %.1f, test ppl = %.2f" % (D, perplexity(p_kn, test_final)[0]))
+\end{lstlisting}
+Note: choose $d$ on the development set only and use the test set once; otherwise the measured perplexity is optimistic.\\
+(b) Trigram level: $P_3(w\mid u,v)=\frac{\max(c(u,v,w)-d,0)}{c(u,v)}+\frac{d\,N_{1+}(u,v,\bullet)}{c(u,v)}P_2(w\mid v)$; if the context $(u,v)$ was never seen, use $P_2(w\mid v)$ directly. The bigram level $P_2$ has the same form as \eqref{eq:adv-03-kn}, but with $c(v,w)$ replaced by the continuation count $N_{1+}(\bullet,v,w)$ (how many different words have preceded $(v,w)$) and $c(v)$ replaced by $\sum_wN_{1+}(\bullet,v,w)$. The lowest level is still $P_{\mathrm{cont}}$ with the uniform floor.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing}, 3rd edition draft, Chapter 3 ``N-gram Language Models'' (\href{https://web.stanford.edu/~jurafsky/slp3/}{free online}).
+  \item Michael Collins's notes on language modeling (linked at the end of this chapter's beginner part), which treat maximum likelihood and the estimation of linear-interpolation weights rigorously.
+  \item Teh (2006), ``A Hierarchical Bayesian Language Model based on Pitman--Yor Processes'': a Bayesian explanation of Kneser--Ney (\href{https://aclanthology.org/P06-1124/}{ACL 2006}).
+\end{itemize}

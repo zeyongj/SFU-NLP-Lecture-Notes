@@ -12,6 +12,9 @@ digraph KG {
     bert [label="BERT / MLM", fillcolor="#D1C4E9"];
     gpt [label="GPT / autoregressive", fillcolor="#D1C4E9"];
     t5 [label="Encoder-decoder (T5)", fillcolor="#D1C4E9"];
+    causalmask [label="Causal mask", fillcolor="#D1C4E9"];
+    kvcache [label="KV cache", fillcolor="#D1C4E9"];
+    finetune [label="Fine-tuning", fillcolor="#D1C4E9"];
   }
   subgraph cluster_use { label="Using & adapting LLMs"; style="rounded,dashed"; color="#999999"; fontsize=15;
     prompt [label="Prompting / ICL", fillcolor="#F8BBD0"];
@@ -23,6 +26,9 @@ digraph KG {
     rope [label="Rotary position emb.", fillcolor="#F8BBD0"];
     moe [label="Mixture of Experts", fillcolor="#F8BBD0"];
     gqa [label="GQA / MLA", fillcolor="#F8BBD0"];
+    selfcons [label="Self-consistency", fillcolor="#F8BBD0"];
+    rmsnorm [label="RMSNorm & pre-norm", fillcolor="#F8BBD0"];
+    swiglu [label="SwiGLU gating", fillcolor="#F8BBD0"];
   }
   subgraph cluster_post { label="Post-training & reasoning"; style="rounded,dashed"; color="#999999"; fontsize=15;
     sft [label="Instruction tuning (SFT)", fillcolor="#FFCDD2"];
@@ -33,6 +39,11 @@ digraph KG {
     grpo [label="GRPO", fillcolor="#FFCDD2"];
     reasoning [label="Reasoning models", fillcolor="#FFCDD2"];
     prm [label="Process reward model", fillcolor="#FFCDD2"];
+    bt [label="Bradley-Terry model", fillcolor="#FFCDD2"];
+    klopt [label="KL-regularized optimal policy", fillcolor="#FFCDD2"];
+    policygrad [label="Policy gradient (REINFORCE)", fillcolor="#FFCDD2"];
+    ppo [label="PPO clipped objective", fillcolor="#FFCDD2"];
+    verifsearch [label="Verifier-guided search", fillcolor="#FFCDD2"];
   }
   subgraph cluster_scale { label="Scale & efficiency"; style="rounded,dashed"; color="#999999"; fontsize=15;
     scaling [label="Scaling laws", fillcolor="#FFF9C4"];
@@ -41,8 +52,12 @@ digraph KG {
     distill [label="Distillation", fillcolor="#FFF9C4"];
     quant [label="Quantization / pruning", fillcolor="#FFF9C4"];
     tts [label="Test-time compute", fillcolor="#FFF9C4"];
+    computeopt [label="Compute-optimal allocation", fillcolor="#FFF9C4"];
+    bestofn [label="Best-of-N & pass@k", fillcolor="#FFF9C4"];
   }
+  mle [label="Maximum likelihood", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   token [label="Tokenization", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  ffnn [label="Feed-forward NN", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   ctxemb [label="Contextual embeddings", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   attn [label="Attention", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   rag [label="RAG", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
@@ -54,6 +69,8 @@ digraph KG {
   tokenfree [label="Token-free models", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   selfverify [label="Self-verification", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   openmodel [label="Fully open models", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  zipf [label="Zipf's and Heaps' laws", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  contam [label="Data contamination", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   attn -> selfattn [label="generalizes to", style=dashed, color="#AAAAAA"];
   selfattn -> mha [label="multi-head"];
   mha -> transformer [label="part of"];
@@ -102,4 +119,32 @@ digraph KG {
   modern -> openmodel [label="instance", style=dashed, color="#AAAAAA"];
   lora -> linattn [label="LoLCATs", style=dashed, color="#AAAAAA"];
   data -> openmodel [label="released", style=dashed, color="#AAAAAA"];
+  zipf -> bpe [label="vocabulary growth", style=dashed, color="#AAAAAA"];
+  causalmask -> selfattn [label="used for"];
+  causalmask -> gpt [label="component"];
+  kvcache -> gpt [label="speeds up"];
+  gqa -> kvcache [label="cuts cost"];
+  pretrain -> finetune [label="next step"];
+  finetune -> bert [label="adapts"];
+  peft -> finetune [label="improves"];
+  contam -> data [label="solved by", style=dashed, color="#AAAAAA"];
+  cot -> selfcons [label="improves"];
+  tts -> selfcons [label="instance"];
+  modern -> rmsnorm [label="component"];
+  modern -> swiglu [label="component"];
+  ffnn -> swiglu [label="improves", style=dashed, color="#AAAAAA"];
+  bt -> rm [label="foundation"];
+  bt -> dpo [label="foundation"];
+  rlhf -> klopt [label="optimum"];
+  klopt -> dpo [label="derives"];
+  policygrad -> ppo [label="improves"];
+  ppo -> rlhf [label="algorithm"];
+  ppo -> grpo [label="drops critic"];
+  policygrad -> rlvr [label="algorithm"];
+  scaling -> computeopt [label="derives"];
+  computeopt -> chinchilla [label="instance"];
+  bestofn -> tts [label="foundation"];
+  formal -> verifsearch [label="provides", style=dashed, color="#AAAAAA"];
+  verifsearch -> tts [label="used for"];
+  mle -> policygrad [label="reward-weighted", style=dashed, color="#AAAAAA"];
 }

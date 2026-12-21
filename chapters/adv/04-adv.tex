@@ -1,0 +1,301 @@
+\advsection{朴素贝叶斯的概率推导与严格评测}
+\label{sec:adv-04}
+
+本节假设你已经熟悉线性代数、多元微积分和基础概率论（条件概率、期望、拉格朗日乘子）。如果某个符号看着陌生，可以先回到本章前半部分的入门讲解。我们要把入门部分里“训练就是数数”“加一平滑”“宏平均和微平均”这几句话，一一变成有证明的结论。
+
+\subsection{完整推导}
+
+\subsubsection{多项式朴素贝叶斯的生成模型}
+
+设词表为 $V$，类别集合为 $C$。一篇文档 $d$ 用计数向量 $\bm x\in\mathbb{N}^{|V|}$ 表示，$x_w$ 是词 $w$ 在 $d$ 中出现的次数，文档长度 $L=\sum_w x_w$。\textbf{多项式朴素贝叶斯}（multinomial Naive Bayes）假设文档按下面的方式“生成”：
+\begin{enumerate}
+  \item 先按类别分布 $\pi_c=P(c)$ 抽一个类别 $c$；
+  \item 再从类别专属的词分布 $\bm\theta_c=(\theta_{c,w})_{w\in V}$ 里独立地抽 $L$ 次词。
+\end{enumerate}
+于是
+\begin{equation}
+P(\bm x\mid c)=\frac{L!}{\prod_w x_w!}\prod_{w\in V}\theta_{c,w}^{\,x_w}.
+\label{eq:adv-04-multinomial}
+\end{equation}
+前面的多项式系数与 $c$ 无关，分类时可以丢掉。这正是入门部分“词袋 + 条件独立”的精确数学形式。
+
+\subsubsection{最大似然估计：用拉格朗日乘子}
+
+训练集为 $\{(\bm x^{(i)},y_i)\}_{i=1}^{D}$。记 $D_c$ 为类别 $c$ 的文档数，$N_{c,w}=\sum_{i:y_i=c}x^{(i)}_w$ 为词 $w$ 在类别 $c$ 中出现的总次数，$N_c=\sum_w N_{c,w}$。去掉与参数无关的常数，联合对数似然是
+\begin{equation}
+\ell(\bm\pi,\bm\theta)=\sum_{c}D_c\log\pi_c+\sum_{c}\sum_{w}N_{c,w}\log\theta_{c,w}.
+\label{eq:adv-04-loglik}
+\end{equation}
+约束是 $\sum_c\pi_c=1$，以及对每个 $c$ 都有 $\sum_w\theta_{c,w}=1$。注意 $\ell$ 关于 $\bm\pi$ 和各个 $\bm\theta_c$ 是\textbf{分开}的，可以逐块优化。对 $\bm\theta_c$ 写拉格朗日函数
+\[
+\mathcal L=\sum_w N_{c,w}\log\theta_{c,w}-\lambda_c\Big(\sum_w\theta_{c,w}-1\Big).
+\]
+对 $\theta_{c,w}$ 求偏导并令其为零：$N_{c,w}/\theta_{c,w}-\lambda_c=0$，所以 $\theta_{c,w}=N_{c,w}/\lambda_c$。代回约束 $\sum_w\theta_{c,w}=1$ 得 $\lambda_c=N_c$。同理处理 $\bm\pi$。结论：
+\begin{equation}
+\hat\pi_c=\frac{D_c}{D},\qquad \hat\theta_{c,w}=\frac{N_{c,w}}{N_c}.
+\label{eq:adv-04-mle}
+\end{equation}
+为什么这是最大值而不是别的驻点？因为 $\log$ 是凹函数，$\ell$ 是若干凹函数的非负加权和，在凸集（概率单纯形）上的驻点就是全局最大值。所以“训练就是数数”不是偷懒，而恰好是最大似然解。
+
+\subsubsection{平滑就是狄利克雷先验}
+
+最大似然的毛病是：只要 $N_{c,w}=0$，就有 $\hat\theta_{c,w}=0$，测试时一个没见过的词就能让整个乘积变成 0。贝叶斯的做法是给 $\bm\theta_c$ 一个先验。概率单纯形上最方便的先验是\textbf{狄利克雷分布}（Dirichlet distribution）：
+\[
+p(\bm\theta_c)=\mathrm{Dir}(\bm\theta_c;\beta)\propto\prod_w\theta_{c,w}^{\,\beta-1},\qquad \beta>0 .
+\]
+它和多项式似然\textbf{共轭}（conjugate）：后验正比于似然乘先验，
+\[
+p(\bm\theta_c\mid\text{数据})\propto\prod_w\theta_{c,w}^{\,N_{c,w}}\cdot\prod_w\theta_{c,w}^{\,\beta-1}=\prod_w\theta_{c,w}^{\,N_{c,w}+\beta-1},
+\]
+仍是狄利克雷分布，参数为 $N_{c,w}+\beta$。由此可以得到两个点估计：
+\begin{align}
+\text{后验众数（MAP）：}\quad &\hat\theta^{\text{MAP}}_{c,w}=\frac{N_{c,w}+\beta-1}{N_c+|V|(\beta-1)}\quad(\beta\ge1),\label{eq:adv-04-map}\\
+\text{后验均值：}\quad &\hat\theta^{\text{mean}}_{c,w}=\frac{N_{c,w}+\beta}{N_c+|V|\beta}.\label{eq:adv-04-postmean}
+\end{align}
+MAP 的推导和上一小节完全一样，只是把 $N_{c,w}$ 换成 $N_{c,w}+\beta-1$。对照入门部分的加 $\alpha$ 平滑 $\frac{N_{c,w}+\alpha}{N_c+\alpha|V|}$：它既是 $\beta=\alpha+1$ 时的 MAP 估计，也是 $\beta=\alpha$ 时的后验均值。特别地，拉普拉斯平滑（$\alpha=1$）就是“均匀先验 $\beta=1$ 下的后验均值”。平滑系数 $\alpha$ 因而有了清楚的含义：在看到数据之前，假装每个词在每一类里已经出现过 $\alpha$ 次。
+
+\subsubsection{朴素贝叶斯其实是线性分类器}
+
+取对数后，预测规则变成
+\begin{equation}
+\hat c=\argmax_c\Big(\underbrace{\log\pi_c}_{b_c}+\sum_w x_w\underbrace{\log\theta_{c,w}}_{(\bm w_c)_w}\Big)=\argmax_c\big(\bm w_c\cdot\bm x+b_c\big).
+\label{eq:adv-04-linear}
+\end{equation}
+这和下一章的 softmax 回归\textbf{形式完全相同}：每个类别一个权重向量加一个偏置。二分类时，后验对数几率是
+\begin{equation}
+\log\frac{P(1\mid\bm x)}{P(0\mid\bm x)}=\sum_w x_w\log\frac{\theta_{1,w}}{\theta_{0,w}}+\log\frac{\pi_1}{\pi_0},
+\label{eq:adv-04-logodds}
+\end{equation}
+也是 $\bm x$ 的线性函数。所以朴素贝叶斯和逻辑回归的区别\textbf{不在于决策边界的形状}，而在于\textbf{权重怎么定}：朴素贝叶斯最大化联合似然 $P(\bm x,y)$，每个权重各自由计数决定；逻辑回归最大化条件似然 $P(y\mid\bm x)$，所有权重一起调整。式~\eqref{eq:adv-04-logodds} 里的 $r_w=\log(\theta_{1,w}/\theta_{0,w})$ 叫\textbf{对数计数比}（log-count ratio），后面 NBSVM 论文就直接用它。
+
+这个视角也解释了朴素贝叶斯为什么会\textbf{过度自信}：如果两个特征总是一起出现（例如“New”和“York”），它们各自的 $r_w$ 都会被加进对数几率，证据被算了两次；逻辑回归在训练时会发现这一点，把两者的权重一起压低。
+
+\subsubsection{评测指标的几个精确结论}
+
+对单个类别，$P=\frac{TP}{TP+FP}$，$R=\frac{TP}{TP+FN}$。代入调和平均可得一个很好用的等式：
+\begin{equation}
+F_1=\frac{2PR}{P+R}=\frac{2\,TP}{2\,TP+FP+FN}.
+\label{eq:adv-04-f1}
+\end{equation}
+它说明 F1 完全不看 $TN$。更一般地，若对 $P$ 和 $R$ 取加权调和平均 $F=\big(\frac{a}{P}+\frac{1-a}{R}\big)^{-1}$ 并令 $a=\frac{1}{1+\beta^2}$，化简就得到入门部分的 $F_\beta=\frac{(1+\beta^2)PR}{\beta^2P+R}$。
+
+多分类时（$K$ 个类别，第 $k$ 类的计数为 $TP_k,FP_k,FN_k$）：
+\begin{align}
+\text{Macro-}F_1&=\frac1K\sum_{k=1}^{K}F_{1,k},\label{eq:adv-04-macro}\\
+\text{Micro-}F_1&=\frac{2\sum_kTP_k}{2\sum_kTP_k+\sum_kFP_k+\sum_kFN_k}.\label{eq:adv-04-micro}
+\end{align}
+\textbf{命题}：在单标签多分类（每个样本恰有一个真实类别、恰有一个预测类别）中，Micro-$F_1$ 等于准确率。\textbf{证明}：一个预测错误的样本，恰好给“被预测的那一类”贡献一个 $FP$，给“真实的那一类”贡献一个 $FN$；预测正确的样本只贡献一个 $TP$。所以 $\sum_kFP_k=\sum_kFN_k=$ 错误数 $E$，$\sum_kTP_k=n-E$。代入式~\eqref{eq:adv-04-micro}：$\frac{2(n-E)}{2(n-E)+2E}=\frac{n-E}{n}$，正是准确率。$\square$
+
+还有一个容易踩的坑：有些论文和工具把 Macro-$F_1$ 定义为“宏平均 $P$ 与宏平均 $R$ 的调和平均”，这和式~\eqref{eq:adv-04-macro} 一般不相等。报告结果时要写清用的是哪一种。
+
+\subsection{复杂度分析}
+
+记 $T$ 为训练集总词数，$D$ 为文档数，$|V|$ 为词表大小，$|C|$ 为类别数，$L$ 为一篇测试文档的长度，$E$ 为迭代训练的轮数（epoch）。
+\begin{itemize}
+  \item \textbf{训练}：扫一遍语料累计 $N_{c,w}$ 需要 $O(T)$，再对每类归一化、取对数需要 $O(|C||V|)$。总计 $O(T+|C||V|)$，只需一遍，不用迭代。
+  \item \textbf{存储}：参数表 $O(|C||V|)$。
+  \item \textbf{预测}：只需对文档里出现的词累加 $\log\theta_{c,w}$，$O(L|C|)$。
+\end{itemize}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+方法 & 训练时间 & 说明\\
+\midrule
+多项式 NB & $O(T+|C||V|)$ & 一遍计数，闭式解\\
+二值化 NB & $O(T+|C||V|)$ & 每篇文档里每个词只计一次\\
+逻辑回归（SGD） & $O(E\,T\,|C|)$ & 迭代优化，需要调学习率\\
+NBSVM & $O(T)+$SVM 训练 & 先算 $r_w$，再训练线性 SVM\\
+\bottomrule
+\end{tabular}
+\end{center}
+朴素贝叶斯的训练成本基本就是“读一遍数据”，这也是它在超大语料或流式数据上仍然有用的原因。
+
+\subsection{PyTorch 实现}
+
+下面的代码实现了带加 $\alpha$ 平滑的多项式朴素贝叶斯，预测时直接用式~\eqref{eq:adv-04-linear} 的矩阵乘法，并实现逐类 $P/R/F_1$ 与宏、微平均。第一部分复现入门部分的 4 条影评例子（代码只能用 ASCII，所以把“好看、精彩、无聊、难看”写成了 good、great、boring、awful），第二部分是一个三类玩具任务（体育、科技、美食），其中“美食”类只有一篇训练文档。
+
+\begin{lstlisting}
+# Multinomial Naive Bayes with add-alpha smoothing, plus P/R/F1 (macro and micro).
+import math
+import torch
+torch.set_num_threads(1)
+
+def build_vocab(docs):
+    vocab = sorted({w for d in docs for w in d.split()})
+    return {w: i for i, w in enumerate(vocab)}
+
+def featurize(docs, vocab):
+    X = torch.zeros(len(docs), len(vocab))
+    for i, d in enumerate(docs):
+        for w in d.split():
+            if w in vocab:              # unseen test words are ignored
+                X[i, vocab[w]] += 1
+    return X
+
+def train_nb(X, y, n_classes, alpha=1.0):
+    log_prior = torch.zeros(n_classes)
+    log_lik = torch.zeros(n_classes, X.shape[1])
+    for c in range(n_classes):
+        Xc = X[y == c]
+        log_prior[c] = math.log(Xc.shape[0] / X.shape[0])
+        counts = Xc.sum(0) + alpha                      # count(w,c) + alpha
+        log_lik[c] = torch.log(counts / counts.sum())   # / (N_c + alpha*|V|)
+    return log_prior, log_lik
+
+def predict(X, log_prior, log_lik):
+    scores = X @ log_lik.T + log_prior   # NB is linear in log space
+    return scores.argmax(1), scores
+
+def prf(y_true, y_pred, n_classes):
+    tp = torch.zeros(n_classes); fp = torch.zeros(n_classes); fn = torch.zeros(n_classes)
+    for c in range(n_classes):
+        tp[c] = ((y_pred == c) & (y_true == c)).sum()
+        fp[c] = ((y_pred == c) & (y_true != c)).sum()
+        fn[c] = ((y_pred != c) & (y_true == c)).sum()
+    p = tp / (tp + fp).clamp(min=1); r = tp / (tp + fn).clamp(min=1)
+    f1 = torch.where(p + r > 0, 2 * p * r / (p + r), torch.zeros_like(p))
+    P, R = tp.sum() / (tp + fp).sum(), tp.sum() / (tp + fn).sum()
+    return p, r, f1, f1.mean().item(), (2 * P * R / (P + R)).item()
+
+# Part 1: the 4-review example from the beginner part (pos=0, neg=1)
+docs = ["good great good", "great good", "boring awful", "boring good"]
+y = torch.tensor([0, 0, 1, 0])
+V = build_vocab(docs)
+lp, ll = train_nb(featurize(docs, V), y, 2)
+_, s = predict(featurize(["boring awful good"], V), lp, ll)
+print("unnormalized P(c,d):", [round(math.exp(v), 4) for v in s[0].tolist()])
+
+# Part 2: a 3-class toy task (0=sports, 1=tech, 2=food)
+train = [("goal match team win", 0), ("team coach match", 0), ("player goal score", 0),
+         ("win team season", 0), ("code python bug", 1), ("chip phone code", 1),
+         ("python model data", 1), ("soup noodle spicy", 2)]
+test = [("team goal", 0), ("match score win", 0), ("coach player", 0), ("season win", 0),
+        ("phone chip data", 1), ("python code", 1), ("model bug team", 1),
+        ("spicy noodle", 2), ("soup data", 2), ("noodle team", 2)]
+V = build_vocab([d for d, _ in train])
+Xtr = featurize([d for d, _ in train], V); ytr = torch.tensor([c for _, c in train])
+Xte = featurize([d for d, _ in test], V); yte = torch.tensor([c for _, c in test])
+lp, ll = train_nb(Xtr, ytr, 3, alpha=1.0)
+pred, _ = predict(Xte, lp, ll)
+print("gold:", yte.tolist()); print("pred:", pred.tolist())
+p, r, f1, macro, micro = prf(yte, pred, 3)
+print("per-class P:", [round(v, 3) for v in p.tolist()])
+print("per-class R:", [round(v, 3) for v in r.tolist()])
+print("per-class F1:", [round(v, 3) for v in f1.tolist()])
+print("macro-F1 = %.3f  micro-F1 = %.3f  accuracy = %.3f"
+      % (macro, micro, (pred == yte).float().mean().item()))
+\end{lstlisting}
+
+运行 \texttt{python3 nb.py}（CPU 上约 1 秒），实际输出如下：
+\begin{lstlisting}
+unnormalized P(c,d): [0.0056, 0.0046]
+gold: [0, 0, 0, 0, 1, 1, 1, 2, 2, 2]
+pred: [0, 0, 0, 0, 1, 1, 1, 2, 1, 0]
+per-class P: [0.8, 0.75, 1.0]
+per-class R: [1.0, 1.0, 0.333]
+per-class F1: [0.889, 0.857, 0.5]
+macro-F1 = 0.749  micro-F1 = 0.800  accuracy = 0.800
+\end{lstlisting}
+观察：(1) 第一行的 $0.0056$ 和 $0.0046$ 与入门部分手算的结果一致。(2) “美食”类先验只有 $1/8$，训练数据又少，三条美食测试文档只对了一条，召回率 $1/3$。(3) 因为少数类表现差，宏平均 $F_1=0.749$ 明显低于微平均 $F_1=0.800$；而微平均 $F_1$ 恰好等于准确率 $0.800$，验证了上面的命题。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Pang, Lee \& Vaithyanathan (2002). Thumbs up? Sentiment Classification using Machine Learning Techniques}]
+\textbf{问题}：情感分类（影评是好评还是差评）能不能直接套用主题分类的机器学习方法？\\
+\textbf{核心想法}：在电影评论数据上系统比较朴素贝叶斯、最大熵（即逻辑回归）和支持向量机，以及多种特征（一元词、二元词、词性、位置、出现与否 vs.\ 出现次数）。\\
+\textbf{结果}：论文报告三种方法都明显好于人写的关键词基线，SVM 总体最好；一个有名的发现是，用“词是否出现”（二值特征）比用词频效果更好，这和入门部分提到的二值化朴素贝叶斯呼应。论文也指出情感分类比主题分类难，例如“前面一路夸、最后一句否定”的评论。\\
+\textbf{局限与后续}：数据集规模小，特征都是浅层词袋；后来的工作（包括下面的 NBSVM 和后来的神经网络模型）在同类数据上不断刷新结果。\\
+\textbf{阅读重点}：实验设计（交叉验证、控制变量）和对错误案例的讨论，比具体数字更值得学。\\
+链接：\href{https://aclanthology.org/W02-1011/}{ACL Anthology W02-1011}
+\end{paperbox}
+
+\begin{paperbox}[title={Ng \& Jordan (2001). On Discriminative vs.\ Generative Classifiers: A comparison of logistic regression and naive Bayes}]
+\textbf{问题}：大家常说“判别式模型比生成式模型好”，真的总是如此吗？\\
+\textbf{核心想法}：把朴素贝叶斯和逻辑回归看成一对“生成--判别对”（它们的决策边界形式相同，正如式~\eqref{eq:adv-04-logodds}），从理论上比较两者的\textbf{渐近误差}和\textbf{达到渐近误差所需的样本量}。\\
+\textbf{结果}：论文给出的结论是：逻辑回归的渐近误差不高于朴素贝叶斯；但朴素贝叶斯收敛得快得多，所需样本数大约只随特征维数 $n$ 的对数增长，而逻辑回归大约随 $n$ 线性增长。于是常出现两个阶段：数据少时朴素贝叶斯更好，数据多时逻辑回归反超。论文在多个 UCI 数据集上画出了这种交叉的学习曲线。\\
+\textbf{局限与后续}：结论依赖于模型假设和数据；后来有评论指出这种“交叉”并不是普遍规律。\\
+\textbf{阅读重点}：学习曲线的图，以及“同一个决策边界族，不同的拟合目标”这一思路。\\
+链接：\href{https://papers.nips.cc/paper_files/paper/2001}{NeurIPS 2001 论文集（按标题查找）}
+\end{paperbox}
+
+\begin{paperbox}[title={Wang \& Manning (2012). Baselines and Bigrams: Simple, Good Sentiment and Topic Classification}]
+\textbf{问题}：在很多情感和主题分类数据集上，简单基线到底有多强？朴素贝叶斯和 SVM 各在什么情况下更好？\\
+\textbf{核心想法}：提出 NBSVM：先用二值化特征算出朴素贝叶斯的对数计数比 $\bm r$（式~\eqref{eq:adv-04-logodds} 中的 $r_w$，加了平滑），把每个特征按 $\bm r$ 缩放后再训练线性 SVM，并在 SVM 权重和其平均大小之间做插值。\\
+\textbf{结果}：论文报告：短文本（如一句话的影评片段）上朴素贝叶斯常常比 SVM 好，长文档上 SVM 更好；加入二元词（bigram）几乎总有帮助；NBSVM 在多个数据集上都是很强的基线，甚至能和当时更复杂的模型相当。\\
+\textbf{局限与后续}：仍是词袋模型，不理解词序和组合语义；但它成了后续神经网络情感分类论文的常用对照。\\
+\textbf{阅读重点}：论文很短，重点看 NBSVM 的特征缩放公式，以及“基线调好了能有多强”的态度。\\
+链接：\href{https://aclanthology.org/P12-2018/}{ACL Anthology P12-2018}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（推导）\textbf{伯努利朴素贝叶斯}（Bernoulli NB）把文档表示为 $\bm b\in\{0,1\}^{|V|}$，$b_w=1$ 表示词 $w$ 出现过，并假设 $P(\bm b\mid c)=\prod_{w\in V}\phi_{c,w}^{b_w}(1-\phi_{c,w})^{1-b_w}$。求 $\phi_{c,w}$ 的最大似然估计。它与多项式模型有什么不同？
+\end{exercise}
+\begin{solution}
+设 $M_{c,w}$ 为类别 $c$ 中包含词 $w$ 的文档数。与 $\phi_{c,w}$ 有关的对数似然为 $M_{c,w}\log\phi_{c,w}+(D_c-M_{c,w})\log(1-\phi_{c,w})$。求导 $\frac{M_{c,w}}{\phi}-\frac{D_c-M_{c,w}}{1-\phi}=0$，得 $\hat\phi_{c,w}=M_{c,w}/D_c$。这里没有跨词的约束，每个 $\phi_{c,w}$ 独立。区别：(1) 伯努利模型不计次数；(2) 它会显式惩罚“没出现”的词（因子 $1-\phi_{c,w}$），而多项式模型对没出现的词什么都不乘。注意入门部分的“二值化多项式 NB”仍是多项式模型，只是把计数截成 0/1，与伯努利模型不同。
+\end{solution}
+
+\begin{exercise}
+（计算）三分类任务共 100 个样本，混淆矩阵如下（行为真实类别，列为预测类别）。求每类的 $F_1$、宏平均 $F_1$ 和微平均 $F_1$。
+\begin{center}
+\begin{tabular}{l|ccc}
+ & 预测 A & 预测 B & 预测 C\\
+\hline
+真实 A & 75 & 3 & 2\\
+真实 B & 5 & 9 & 1\\
+真实 C & 3 & 1 & 1\\
+\end{tabular}
+\end{center}
+\end{exercise}
+\begin{solution}
+用式~\eqref{eq:adv-04-f1}，$F_1=\frac{2TP}{2TP+FP+FN}$。A：$TP=75$，$FP=5+3=8$，$FN=3+2=5$，$F_1=150/163\approx0.920$。B：$TP=9$，$FP=3+1=4$，$FN=5+1=6$，$F_1=18/28\approx0.643$。C：$TP=1$，$FP=2+1=3$，$FN=3+1=4$，$F_1=2/9\approx0.222$。宏平均 $F_1=(0.920+0.643+0.222)/3\approx0.595$。微平均 $F_1$ 等于准确率 $(75+9+1)/100=0.85$。差距说明模型在少数类 C 上几乎无效，而准确率和微平均把这一点掩盖了。
+\end{solution}
+
+\begin{exercise}
+（计算与思考）在入门部分的例子中，新评论“无聊 难看 好看”被判为正面，$P(\text{正},d)\approx0.00563$，$P(\text{负},d)\approx0.00463$。现在把这条评论原样复制一遍，变成“无聊 难看 好看 无聊 难看 好看”。两类的分数和后验 $P(\text{正}\mid d)$ 各是多少？这说明了什么？
+\end{exercise}
+\begin{solution}
+似然部分变成原来的平方，先验不变。正面：$\frac34\big(\frac{10}{1331}\big)^2\approx4.23\times10^{-5}$；负面：$\frac14\big(\frac1{54}\big)^2\approx8.57\times10^{-5}$。原来 $P(\text{正}\mid d)=\frac{0.005635}{0.005635+0.004630}\approx0.549$，复制后 $\approx\frac{4.23}{4.23+8.57}\approx0.331$，预测从正面\textbf{翻转}为负面。原因：由式~\eqref{eq:adv-04-logodds}，似然比的对数随文档长度线性增长，而先验的对数是常数；文档越长，证据越被“重复计票”，先验的作用越小，后验也越极端。这就是独立假设导致过度自信的一个具体表现。
+\end{solution}
+
+\begin{exercise}
+（推导）证明：在单标签多分类中，宏平均召回率等于各类准确率的平均（即“平衡准确率”，balanced accuracy），但宏平均精确率一般不等于它。
+\end{exercise}
+\begin{solution}
+第 $k$ 类的召回率 $R_k=\frac{TP_k}{TP_k+FN_k}$，分母是真实为 $k$ 的样本数 $n_k$，所以 $R_k$ 就是“真实为 $k$ 的样本中预测对的比例”，即第 $k$ 类的类内准确率。于是 $\frac1K\sum_kR_k$ 就是平衡准确率。精确率的分母是“预测为 $k$ 的样本数”，取决于模型的预测分布，不是固定的类别规模，所以宏平均精确率没有这个解释。用习题 2 的数据：宏平均召回率 $=(0.9375+0.6+0.2)/3\approx0.579$，宏平均精确率 $=(0.904+0.692+0.25)/3\approx0.615$，两者不同。
+\end{solution}
+
+\begin{exercise}
+（编程）修改上面的代码，(a) 实现二值化多项式 NB；(b) 对二分类任务计算对数计数比 $\bm r$，打印 $|r_w|$ 最大的 5 个词。
+\end{exercise}
+\begin{solution}
+(a) 只需在训练和预测前把计数截成 0/1：
+\begin{lstlisting}
+Xb = (X > 0).float()          # binarize: each word counted once per document
+lp, ll = train_nb(Xb, y, n_classes, alpha=1.0)
+pred, _ = predict((Xte > 0).float(), lp, ll)
+\end{lstlisting}
+(b) 二分类时 $\bm r$ 就是两行对数似然之差：
+\begin{lstlisting}
+r = ll[1] - ll[0]                       # log(theta_1w / theta_0w)
+inv = {i: w for w, i in V.items()}
+top = r.abs().topk(5).indices.tolist()
+print([(inv[i], round(r[i].item(), 2)) for i in top])
+\end{lstlisting}
+$r_w>0$ 的词支持类别 1，$r_w<0$ 的词支持类别 0；NBSVM 用 $\bm r\odot\bm b$ 作为 SVM 的输入特征。
+\end{solution}
+
+\begin{exercise}
+（开放题）你只有 200 条标注好的客服工单，要分成 12 个意图类别，而且其中几个类别只有三四条样本。你会先用朴素贝叶斯还是逻辑回归？用哪种评测指标？请结合 Ng \& Jordan 的结论说明理由。
+\end{exercise}
+\begin{solution}
+参考思路：数据极少、特征维度高，正处于 Ng \& Jordan 所说的“生成式模型收敛更快”的区间，朴素贝叶斯（加平滑，可试二值化）是很好的第一个基线；同时训练一个强 L2 正则的逻辑回归作对照，用交叉验证而不是单次划分来比较。评测应报告宏平均 $F_1$（以及每类的 $P/R$），因为少数类才是难点，微平均 $F_1$（等于准确率）会被大类主导。平滑系数 $\alpha$ 和正则强度都应在验证折上选，不能看测试集。如果能拿到更多未标注数据或使用预训练模型的表示，通常能大幅提升，这是后面几章的内容。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Jurafsky \& Martin，\textit{Speech and Language Processing}（第 3 版草稿）中关于朴素贝叶斯、文本分类与情感分析的一章：\url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item Manning, Raghavan \& Sch\"utze，\textit{Introduction to Information Retrieval} 第 13 章（文本分类与朴素贝叶斯）：\url{https://nlp.stanford.edu/IR-book/}
+\end{itemize}

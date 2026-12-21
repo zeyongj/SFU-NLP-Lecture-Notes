@@ -1,0 +1,280 @@
+\advsection{The Mathematics of State Space Models, Linear Attention and Quantization}
+\label{sec:adv-24}
+
+This section assumes linear algebra (matrix exponentials, eigenvalues), the basic solution of linear ordinary differential equations and probability, and that you have read the beginner part of this chapter on S4/Mamba, linear attention (LoLCATs) and quantization. The CMPT 839 website has no lecture slides, so this section is not a retelling of class material but an independent derivation of the mathematics behind the readings: we derive the discrete SSM from the continuous system, prove that ``recurrence = convolution'', show why the selective scan can be parallelized, write linear attention as an RNN, and finally work out the error of int8 quantization.
+
+\subsection{Derivations}
+
+\paragraph{1. From a continuous to a discrete system: zero-order hold (ZOH)}
+The continuous-time linear state space model is
+\begin{equation}
+\dot{\bm h}(t)=A\bm h(t)+Bx(t),\qquad y(t)=C\bm h(t),\qquad A\in\R^{N\times N},\ B\in\R^{N\times1},\ C\in\R^{1\times N}.
+\label{eq:adv-24-ct}
+\end{equation}
+\textbf{Step 1: integrating factor.} Multiply both sides on the left by $e^{-At}$: $e^{-At}\dot{\bm h}-e^{-At}A\bm h=e^{-At}Bx$. The left-hand side is exactly $\frac{d}{dt}\big(e^{-At}\bm h(t)\big)$ (because $\frac{d}{dt}e^{-At}=-Ae^{-At}$ and $A$ commutes with $e^{-At}$).
+
+\textbf{Step 2: integrate over one step $\Delta$.} Integrating from $t_k$ to $t_k+\Delta$ and rearranging,
+\[
+\bm h(t_k+\Delta)=e^{A\Delta}\bm h(t_k)+\int_0^{\Delta}e^{A(\Delta-s)}B\,x(t_k+s)\,ds .
+\]
+\textbf{Step 3: the zero-order-hold assumption.} Assume the input is constant over the step, $x(t_k+s)=x_k$ (the sample is ``held'', as in a digital-to-analog converter). The integral becomes $\big(\int_0^{\Delta}e^{A\sigma}d\sigma\big)Bx_k$ (substituting $\sigma=\Delta-s$). If $A$ is invertible, $\int_0^{\Delta}e^{A\sigma}d\sigma=A^{-1}(e^{A\Delta}-I)$ (integrate the series $e^{A\sigma}=\sum_k A^k\sigma^k/k!$ term by term to check). This gives the discrete system
+\begin{equation}
+\bm h_k=\bar A\bm h_{k-1}+\bar Bx_k,\quad y_k=C\bm h_k,\qquad \bar A=e^{\Delta A},\quad \bar B=(\Delta A)^{-1}\big(e^{\Delta A}-I\big)\Delta B .
+\label{eq:adv-24-zoh}
+\end{equation}
+When $A=\mathrm{diag}(\lambda_1,\dots,\lambda_N)$ is diagonal, everything is element-wise: $\bar A_n=e^{\Delta\lambda_n}$ and $\bar B_n=\frac{e^{\Delta\lambda_n}-1}{\lambda_n}B_n$.
+
+\textbf{Three consequences.} (a) \textbf{Stability}: if $\mathrm{Re}\,\lambda_n<0$ then $|\bar A_n|=e^{\Delta\mathrm{Re}\lambda_n}<1$; memory decays exponentially and cannot blow up, in contrast with the exploding gradients of RNNs in Chapter 8. (b) \textbf{What the step size means}: as $\Delta\to0$, $\bar A\approx I+\Delta A$ and $\bar B\approx\Delta B$, so the state barely changes and new input barely enters (``keep the memory''); for large $\Delta$, $\bar A\to0$, the old state is wiped and only the current input counts (``reset''). (c) \textbf{First-order approximation}: $\bar B\approx\Delta B$ is the first-order expansion in $\Delta$; Mamba's reference implementation uses this simplification for $\bar B$ while keeping the exact exponential for $\bar A$. The original S4 paper uses a different discretization, the bilinear (Tustin) transform $\bar A=(I-\tfrac{\Delta}{2}A)^{-1}(I+\tfrac{\Delta}{2}A)$, $\bar B=(I-\tfrac{\Delta}{2}A)^{-1}\Delta B$.
+
+\paragraph{2. Discretization is gating}
+Take the simplest scalar case $N=1$, $A=-1$, $B=1$. By Eq.~\eqref{eq:adv-24-zoh}, $\bar A=e^{-\Delta}$ and $\bar B=1-e^{-\Delta}$. Writing $g=1-e^{-\Delta}$, the recurrence becomes
+\begin{equation}
+h_k=(1-g)\,h_{k-1}+g\,x_k ,
+\label{eq:adv-24-gate}
+\end{equation}
+which is exactly a GRU-style convex-combination gate! If we further let the step size depend on the input, $\Delta_k=\mathrm{softplus}(z_k)=\log(1+e^{z_k})$, then $e^{-\Delta_k}=\frac{1}{1+e^{z_k}}$, so $g_k=1-\frac{1}{1+e^{z_k}}=\sigma(z_k)$: precisely a sigmoid gate. The Mamba paper states this connection as a theorem: \textbf{the input-dependent step size of a selective SSM is the continuous-time generalization of RNN gating}.
+
+\paragraph{3. Recurrence and convolution are equivalent (the time-invariant case)}
+\textbf{Proposition}: if $\bar A,\bar B,C$ do not change over time and $\bm h_{-1}=\bm 0$, then for all $k\ge0$
+\begin{equation}
+\bm h_k=\sum_{j=0}^{k}\bar A^{j}\bar Bx_{k-j},\qquad y_k=\sum_{j=0}^{k}K_j\,x_{k-j},\qquad K_j=C\bar A^{j}\bar B .
+\label{eq:adv-24-conv}
+\end{equation}
+\textbf{Proof (by induction)}: for $k=0$, $\bm h_0=\bar A\bm 0+\bar Bx_0=\bar A^0\bar Bx_0$. Suppose it holds for $k-1$. Then
+$\bm h_k=\bar A\bm h_{k-1}+\bar Bx_k=\bar A\sum_{j=0}^{k-1}\bar A^{j}\bar Bx_{k-1-j}+\bar Bx_k=\sum_{j'=1}^{k}\bar A^{j'}\bar Bx_{k-j'}+\bar A^0\bar Bx_k$ (with $j'=j+1$), which is the claim for $k$. Multiplying on the left by $C$ gives $y_k$. $\square$
+
+So the whole output sequence $\bm y=\bm K*\bm x$ is the causal convolution of the input with the kernel $\bm K=(K_0,\dots,K_{L-1})$. A long convolution can be computed with the FFT in $O(L\log L)$: zero-pad both sequences to length $\ge2L$ (to avoid the ``wrap-around'' of circular convolution), multiply frequency by frequency, and transform back. For diagonal $A$, $K_j=\sum_n C_n\bar B_n\bar A_n^{\,j}$, so the kernel costs only $O(NL)$. Most of the technical difficulty of S4 lies in computing this kernel efficiently and stably for the non-diagonal (normal plus low-rank) structure it adopts.
+
+\paragraph{4. The selective scan is a parallel prefix scan}
+Mamba lets $\bar A_k,\bar B_k$ vary with the input (selectivity), so the convolution form no longer holds (the kernel is no longer shift-invariant). But with diagonal $\bar A_k$, every dimension is still a scalar recurrence $h_k=a_kh_{k-1}+b_k$ (with $b_k=\bar B_kx_k$). View step $k$ as an \textbf{affine map} $f_k(h)=a_kh+b_k$, represented by the pair $(a_k,b_k)$. Applying $f_1$ and then $f_2$:
+\[
+f_2(f_1(h))=a_2(a_1h+b_1)+b_2=(a_1a_2)\,h+(a_2b_1+b_2),
+\]
+so we define the operation
+\begin{equation}
+(a_1,b_1)\bullet(a_2,b_2)=(a_1a_2,\ a_2b_1+b_2).
+\label{eq:adv-24-scanop}
+\end{equation}
+Because it represents \textbf{function composition}, which is associative, $\bullet$ is associative (you can also check this by expanding; see Exercise 3). $h_k$ is the second component of the prefix product $(a_1,b_1)\bullet\cdots\bullet(a_k,b_k)$ (with initial value $h_0=0$). All prefixes of any associative operation can be computed by a \textbf{parallel scan}: the Hillis--Steele algorithm takes $\lceil\log_2L\rceil$ rounds and $O(L\log L)$ total work; the Blelloch algorithm takes $O(L)$ work and $O(\log L)$ depth. Mamba adds ``do the scan in fast on-chip GPU memory and recompute intermediate states in the backward pass'' to save memory bandwidth.
+
+\paragraph{5. Linear attention is an RNN}
+The $i$-th output of causal softmax attention is
+\[\bm o_i=\frac{\sum_{j\le i}\mathrm{sim}(\bm q_i,\bm k_j)\bm v_j}{\sum_{j\le i}\mathrm{sim}(\bm q_i,\bm k_j)},\]
+where $\mathrm{sim}(\bm q,\bm k)=\exp(\bm q^\top\bm k/\sqrt d)$. If we replace it with a factorizable kernel $\mathrm{sim}(\bm q,\bm k)=\phi(\bm q)^\top\phi(\bm k)$ ($\phi$ outputs a non-negative vector, e.g.\ $\phi(x)=\mathrm{elu}(x)+1$ as used by Katharopoulos et al.), associativity of matrix multiplication lets us pull $\phi(\bm q_i)$ out of the sums:
+\begin{equation}
+\bm o_i^\top=\frac{\phi(\bm q_i)^\top\sum_{j\le i}\phi(\bm k_j)\bm v_j^\top}{\phi(\bm q_i)^\top\sum_{j\le i}\phi(\bm k_j)}=\frac{\phi(\bm q_i)^\top S_i}{\phi(\bm q_i)^\top\bm z_i},\quad
+S_i=S_{i-1}+\phi(\bm k_i)\bm v_i^\top,\quad \bm z_i=\bm z_{i-1}+\phi(\bm k_i).
+\label{eq:adv-24-linattn}
+\end{equation}
+This is an RNN whose state is the $d\times d_v$ matrix $S_i$: the compute and memory per step do not depend on the sequence length. Compared with an SSM, its ``state transition'' is the identity ($S_i=I\cdot S_{i-1}+\dots$), i.e.\ it \textbf{never forgets}; multiplying $S_{i-1}$ by a decay factor $\gamma\in(0,1)$ gives models of the RetNet kind, and making the decay input-dependent gives gated linear attention, which sits in the same framework as the ``state space duality'' of Mamba-2. In training, the parallel form $\big((\Phi_Q\Phi_K^\top)\odot M\big)V$ (with $M$ the lower-triangular mask) computes everything at once; at inference the recurrent form is used.
+
+\paragraph{6. Scale and error of symmetric int8 quantization}
+For a group of weights $\bm w$, symmetric (absmax) quantization uses the scale $s=\max_i|w_i|/127$, and quantizes and dequantizes as
+\begin{equation}
+q_i=\mathrm{clamp}\big(\mathrm{round}(w_i/s),-127,127\big)\in\mathbb Z,\qquad \hat w_i=s\,q_i .
+\label{eq:adv-24-quant}
+\end{equation}
+Since $|w_i/s|\le127$, nothing is clipped, and rounding is off by at most half a unit: $|w_i-\hat w_i|=s\,|w_i/s-\mathrm{round}(w_i/s)|\le s/2$. If we model the rounding error as uniform on $[-s/2,s/2]$, the mean squared error is $\frac1s\int_{-s/2}^{s/2}e^2de=s^2/12$, and the root-mean-square (RMS) error is $s/\sqrt{12}$. \textbf{The key consequence}: the error is proportional to $s$, and $s$ is set by the \textbf{largest} value. A single outlier 100 times larger than the rest makes $s$ about 100 times larger, and the error of every other value grows with it; this is the mathematical reason, mentioned in the beginner part, why LLM.int8() and SmoothQuant treat outliers specially. A common remedy is one scale per channel or per small group (e.g.\ every 64 or 128 values). A quantized matrix product $\bm y=W\bm x$ becomes $y_i\approx s_Ws_x\sum_j q^W_{ij}q^x_j$: the inner sum is pure integer multiply-add (accumulated in int32), followed by a single floating-point scaling. Asymmetric quantization adds a zero point $z$: $s=(\max-\min)/255$ and $q=\mathrm{round}(w/s)+z$, which suits activations whose distribution is not centred at 0.
+
+\subsection{Complexity}
+
+Let $L$ be the sequence length, $D$ the model width, $N$ the SSM state size, $d$ the attention head dimension ($d_v$ of the same order) and $\ell$ the number of layers.
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+Model & Training (per layer) & Inference (per token) & State / cache\\
+\midrule
+Softmax attention & $O(L^2D)$ & $O(LD)$ & $O(LD)$, grows with $L$\\
+Linear attention & $O(L^2d)$ or $O(Ld^2)$ chunked & $O(d\,d_v)$/head & $O(d\,d_v)$/head, no $L$\\
+S4 (time-invariant) & FFT conv.\ $O(DL\log L)$ & $O(DN)$ & $O(DN)$\\
+Mamba (selective) & scan $O(LDN)$, depth $O(\log L)$ & $O(DN)$ & $O(DN)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{A concrete number}: for a model with 32 layers, 32 heads per layer, head dimension 128, a 32768-token context and fp16 (2 bytes), the KV cache is $2\times32768\times128\times32\times32\times2$ bytes $=16$ GiB; linear attention stores only the $128\times128$ matrix $S$ per head (plus the length-128 vector $\bm z$), about $128\times128\times32\times32\times2$ bytes $=32$ MiB in total, and this does not grow with the context.
+
+\textbf{The memory bill of quantization}: a 7-billion-parameter model needs about 14 GB for fp16 weights, about 7 GB in int8 and about 3.5 GB in int4 (not counting scales and other overhead).
+
+\subsection{PyTorch Implementation: Four Numerical Checks}
+
+The script below (double precision, about a second on CPU) ``runs'' each of the derivations above: (a) it discretizes a diagonal SSM with ZOH, computes the output by recurrence, by direct convolution and by FFT convolution, and checks the ZOH formula itself against a very fine Euler integration; (b) it computes an input-dependent recurrence with a Hillis--Steele parallel scan; (c) it compares the parallel and recurrent forms of causal linear attention; (d) it checks the error bound of int8 quantization and looks at the effect of one outlier.
+
+\begin{lstlisting}
+import math, torch, torch.nn.functional as F
+
+torch.manual_seed(0); torch.set_default_dtype(torch.float64)
+
+# ---------- (a) S4-style diagonal SSM: ZOH discretization, recurrence vs convolution ----------
+N, L, dt = 4, 64, 0.1
+A = -torch.rand(N) - 0.5                  # continuous diagonal A, stable (negative real)
+Bc, C = torch.randn(N), torch.randn(N)
+Ab = torch.exp(dt * A)                    # A_bar = exp(dt A)
+Bb = (Ab - 1.0) / A * Bc                  # B_bar = A^{-1}(exp(dt A) - I) B  (diagonal case)
+x = torch.randn(L)
+
+h, y_rec = torch.zeros(N), []
+for t in range(L):                        # recurrent mode: O(L N), constant memory
+    h = Ab * h + Bb * x[t]
+    y_rec.append((C * h).sum())
+y_rec = torch.stack(y_rec)
+
+K = torch.stack([(C * Ab ** k * Bb).sum() for k in range(L)])   # kernel K_k = C A_bar^k B_bar
+y_conv = torch.stack([(K[:t + 1].flip(0) * x[:t + 1]).sum() for t in range(L)])
+n_fft = 2 * L                                                    # zero-pad: linear, not circular
+y_fft = torch.fft.irfft(torch.fft.rfft(K, n_fft) * torch.fft.rfft(x, n_fft), n_fft)[:L]
+print("(a) max|rec - conv| = %.2e, max|rec - fft| = %.2e"
+      % ((y_rec - y_conv).abs().max(), (y_rec - y_fft).abs().max()))
+
+# sanity check of ZOH: integrate dh/dt = A h + B x with tiny Euler steps, x held constant
+h_ode, sub = torch.zeros(N), 10000
+for t in range(5):
+    for _ in range(sub):
+        h_ode = h_ode + (dt / sub) * (A * h_ode + Bc * x[t])
+print("    ZOH vs fine ODE integration after 5 steps: %.2e"
+      % ((C * h_ode).sum() - y_rec[4]).abs())
+
+# ---------- (b) selective scan h_t = a_t * h_{t-1} + b_t as a parallel prefix scan ----------
+a, b = torch.rand(L, N), torch.randn(L, N)          # input-dependent a_t, b_t (as in Mamba)
+h, h_seq = torch.zeros(N), []
+for t in range(L):
+    h = a[t] * h + b[t]; h_seq.append(h)
+h_seq = torch.stack(h_seq)
+# Hillis-Steele scan with the associative operator (a1,b1)o(a2,b2) = (a1*a2, a2*b1 + b2)
+P, Q, step = a.clone(), b.clone(), 1
+while step < L:                                     # log2(L) rounds, each fully parallel
+    P_prev = torch.cat([torch.ones(step, N), P[:-step]])
+    Q_prev = torch.cat([torch.zeros(step, N), Q[:-step]])
+    P, Q = P_prev * P, P * Q_prev + Q
+    step *= 2
+print("(b) max|sequential - parallel scan| = %.2e  (%d rounds for L=%d)"
+      % ((h_seq - Q).abs().max(), math.ceil(math.log2(L)), L))
+
+# ---------- (c) causal linear attention: parallel form vs recurrent (RNN) form ----------
+T, d, dv = 32, 8, 6
+q, k, v = torch.randn(T, d), torch.randn(T, d), torch.randn(T, dv)
+phi = lambda z: F.elu(z) + 1.0                      # positive feature map (Katharopoulos et al.)
+Aq = phi(q) @ phi(k).t()                            # (T, T)
+Aq = Aq * torch.tril(torch.ones(T, T))              # causal mask
+out_par = (Aq @ v) / Aq.sum(1, keepdim=True)        # O(T^2 d)
+S, z, out_rec = torch.zeros(d, dv), torch.zeros(d), []
+for t in range(T):                                  # O(T d dv), state size d*dv
+    S = S + torch.outer(phi(k[t]), v[t]); z = z + phi(k[t])
+    out_rec.append(phi(q[t]) @ S / (phi(q[t]) @ z))
+print("(c) max|parallel - recurrent| = %.2e" % (out_par - torch.stack(out_rec)).abs().max())
+
+# ---------- (d) symmetric absmax int8 quantization ----------
+w = torch.randn(4096)
+s = w.abs().max() / 127                             # scale
+w_hat = torch.clamp(torch.round(w / s), -127, 127) * s
+print("(d) scale %.4f, max err %.4f <= s/2 = %.4f, RMS err %.4f vs s/sqrt(12) = %.4f"
+      % (s, (w - w_hat).abs().max(), s / 2, (w - w_hat).pow(2).mean().sqrt(), s / math.sqrt(12)))
+w[0] = 40.0                                         # one outlier blows up the scale
+s2 = w.abs().max() / 127
+w_hat2 = torch.clamp(torch.round(w / s2), -127, 127) * s2
+print("    with one outlier: scale %.4f, RMS err %.4f" % (s2, (w - w_hat2).pow(2).mean().sqrt()))
+\end{lstlisting}
+
+\paragraph{Observed output}:
+\begin{lstlisting}
+(a) max|rec - conv| = 1.11e-16, max|rec - fft| = 1.67e-16
+    ZOH vs fine ODE integration after 5 steps: 2.64e-07
+(b) max|sequential - parallel scan| = 8.88e-16  (6 rounds for L=64)
+(c) max|parallel - recurrent| = 2.22e-16
+(d) scale 0.0306, max err 0.0153 <= s/2 = 0.0153, RMS err 0.0089 vs s/sqrt(12) = 0.0088
+    with one outlier: scale 0.3150, RMS err 0.0922
+\end{lstlisting}
+Interpretation: in (a)--(c), the two algorithms differ by about $10^{-16}$, the rounding error of double precision, so the equivalences in Eqs.~\eqref{eq:adv-24-conv}, \eqref{eq:adv-24-scanop} and \eqref{eq:adv-24-linattn} are exact; the difference between ZOH and the fine numerical integration, about $2.6\times10^{-7}$, comes from the discretization error of Euler's method itself (it shrinks with more substeps), showing that Eq.~\eqref{eq:adv-24-zoh} gives the exact solution of the continuous system at the sample points. The parallel scan needed only $\log_2 64=6$ rounds. In (d) the maximum error equals $s/2$ exactly, and the RMS error 0.0089 matches $s/\sqrt{12}=0.0088$; after adding one outlier of value 40, the scale grows about 10-fold and the RMS error over all weights rises from 0.0089 to 0.0922.
+
+\subsection{Paper Readings}
+
+\begin{paperbox}[title={Gu, Goel, R\'e (2022). Efficiently Modeling Long Sequences with Structured State Spaces (S4)}]
+\textbf{Problem}: RNNs, CNNs and Transformers all struggle with dependencies tens of thousands of steps long. Linear SSMs are a good fit in theory, but a direct implementation computes the kernel $K$ slowly and unstably.\\
+\textbf{Key idea}: initialize $A$ with a special matrix from HiPPO theory (so the state can ``remember online'' a polynomial approximation of the input history), and write $A$ as ``normal plus low rank'', which makes it possible to compute the convolution kernel quickly and stably through a generating function in the frequency domain and a Cauchy kernel.\\
+\textbf{How it works}: convolution mode (FFT) for training, recurrent mode for inference; one independent SSM per channel, with linear layers mixing the channels.\\
+\textbf{Known for}: the paper reports large gains on the Long Range Arena benchmark, and S4 was the first model to do clearly better than chance on the Path-X task of length 16384.\\
+\textbf{Later work}: subsequent papers (e.g.\ DSS, S4D) found that a suitably initialized \textbf{diagonal} $A$ performs comparably and is much simpler to implement; this section's code uses the diagonal form. S4 is time-invariant and cannot choose what to remember based on content, which is exactly what Mamba set out to fix.\\
+\textbf{What to focus on}: the presentation of the three views (continuous time, recurrence, convolution) in Section 2; there is no need to dig into the Cauchy kernel on a first reading.\\
+Link: \href{https://arxiv.org/abs/2111.00396}{arXiv:2111.00396}
+\end{paperbox}
+
+\begin{paperbox}[title={Gu \& Dao (2023). Mamba: Linear-Time Sequence Modeling with Selective State Spaces}]
+\textbf{Problem}: time-invariant models (S4, long convolutions) are weaker than attention on ``information-dense'' discrete data such as language, because they cannot decide, based on content, which tokens to remember or ignore.\\
+\textbf{Key idea}: \textbf{selectivity}: make $\Delta$, $B$ and $C$ functions of the current input. The price is losing the convolution form, so the authors design a hardware-aware parallel scan: discretization and the scan happen in on-chip GPU memory, the huge intermediate states are never written back to main GPU memory, and they are recomputed in the backward pass.\\
+\textbf{How it works}: the SSM and a gated MLP are merged into a single Mamba block, stacked into a network with no attention. Synthetic tasks such as ``selective copying'' and ``induction heads'' show why selectivity is needed.\\
+\textbf{Known for}: the paper reports about 5 times the inference throughput of a Transformer of the same size, Mamba-3B matching Transformers twice its size on language modelling, and good results on DNA and audio sequences.\\
+\textbf{Limitations and later work}: a fixed-size state struggles to remember a very long context verbatim, and later studies found pure SSMs weaker than attention on copying and retrieval tasks; hence hybrid architectures that mix a few attention layers with SSM layers. Mamba-2 (Dao \& Gu 2024) introduced ``state space duality'', unifying selective SSMs with a class of linear attention.\\
+\textbf{What to focus on}: the selection mechanism in Section 3 and its relation to RNN gating (Eq.~\eqref{eq:adv-24-gate} here), and the comparison of Algorithm 1 with Algorithm 2 (time-invariant vs.\ selective).\\
+Link: \href{https://arxiv.org/abs/2312.00752}{arXiv:2312.00752}
+\end{paperbox}
+
+\begin{paperbox}[title={Katharopoulos, Vyas, Pappas, Fleuret (2020). Transformers are RNNs: Fast Autoregressive Transformers with Linear Attention}]
+\textbf{Problem}: softmax attention's time and memory grow quadratically with sequence length, and autoregressive generation has to look at the whole history at every step.\\
+\textbf{Key idea}: write the similarity as an inner product of feature maps $\phi(\bm q)^\top\phi(\bm k)$ and use associativity of matrix multiplication to change the order of computation, giving linear complexity; in the causal case this is exactly an RNN (Eq.~\eqref{eq:adv-24-linattn}).\\
+\textbf{How it works}: $\phi(x)=\mathrm{elu}(x)+1$ keeps everything non-negative; the parallel form is used for training and the recurrent form for generation; for the causal case they derive a memory-efficient way to compute gradients.\\
+\textbf{Known for}: the paper reports quality close to softmax attention on image generation and speech recognition, with autoregressive generation of long sequences that is orders of magnitude faster.\\
+\textbf{Limitations and later work}: a simple feature map cannot express the ``sharp'' attention patterns of softmax, so there is often a quality gap, and the state $S$ accumulates forever without forgetting. Later work introduced random features (Performer), decay (RetNet) and data-dependent gating (GLA, Mamba-2); LoLCATs, from the beginner part, ``distils'' trained softmax attention into linear attention.\\
+\textbf{What to focus on}: the derivation of linearized attention is only a few lines and worth redoing line by line; then see how the authors write the causal case as an RNN, and the gradient computation they derive to save memory.\\
+Link: \href{https://arxiv.org/abs/2006.16236}{arXiv:2006.16236}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Derivation and calculation) For the scalar SSM $A=-1$, $B=1$: (a) use Eq.~\eqref{eq:adv-24-zoh} to find $\bar A,\bar B$ and check that $\bar A+\bar B=1$; (b) give the numbers for $\Delta=0.5$; (c) show that $\bar B=\sigma(z)$ when $\Delta=\mathrm{softplus}(z)$.
+\end{exercise}
+\begin{solution}
+(a) $\bar A=e^{-\Delta}$ and $\bar B=\frac{e^{-\Delta}-1}{-1}\cdot1=1-e^{-\Delta}$, so $\bar A+\bar B=1$: every step is a convex combination of the old state and the new input. (b) $\bar A=e^{-0.5}=0.6065$, $\bar B=0.3935$. (c) $e^{-\mathrm{softplus}(z)}=e^{-\log(1+e^z)}=\frac1{1+e^z}$, so $\bar B=1-\frac{1}{1+e^z}=\frac{e^z}{1+e^z}=\sigma(z)$. (For example, at $z=0.7$ both sides equal $0.6682$.)
+\end{solution}
+
+\begin{exercise}
+(Calculation) A scalar SSM has $\bar A=0.9$, $\bar B=C=1$. (a) Write down the convolution kernel $K_j$. (b) After how many steps at least does an input's influence on the output drop below 1\% of its initial value? (c) Roughly what $\bar A$ is needed for the model to ``remember'' about 1000 steps?
+\end{exercise}
+\begin{solution}
+(a) $K_j=0.9^j$. (b) We need $0.9^j<0.01$, i.e.\ $j>\ln0.01/\ln0.9=43.7$, so at least 44 steps. (c) We want $\bar A^{1000}\approx0.01$, so $\bar A\approx e^{\ln0.01/1000}=e^{-0.004605}\approx0.9954$. Since $\bar A=e^{\Delta\lambda}$, long memory requires a small $\Delta|\lambda|$; this is why S4 initializes $\Delta$ across several time scales.
+\end{solution}
+
+\begin{exercise}
+(Derivation and calculation) (a) Check by expanding that the operation of Eq.~\eqref{eq:adv-24-scanop} is associative. (b) For $a=(0.5,0.5,0.5)$ and $b=(1,2,3)$, compute $h_1,h_2,h_3$ by the sequential recurrence; then compute $(a_2,b_2)\bullet(a_3,b_3)$ first and combine it with $(a_1,b_1)$, and check that you get the same $h_3$.
+\end{exercise}
+\begin{solution}
+(a) Left-associated: $[(a_1,b_1)\bullet(a_2,b_2)]\bullet(a_3,b_3)=(a_1a_2,\,a_2b_1+b_2)\bullet(a_3,b_3)=(a_1a_2a_3,\ a_3a_2b_1+a_3b_2+b_3)$. Right-associated: $(a_1,b_1)\bullet(a_2a_3,\ a_3b_2+b_3)=(a_1a_2a_3,\ a_2a_3b_1+a_3b_2+b_3)$. They are equal.\\
+(b) Sequential: $h_1=1$, $h_2=0.5\cdot1+2=2.5$, $h_3=0.5\cdot2.5+3=4.25$. Parallel: $(0.5,2)\bullet(0.5,3)=(0.25,\ 0.5\cdot2+3)=(0.25,4)$; $(0.5,1)\bullet(0.25,4)=(0.125,\ 0.25\cdot1+4)=(0.125,4.25)$, whose second component is $4.25$, the same.
+\end{solution}
+
+\begin{exercise}
+(Calculation) A model has 32 layers, 32 heads per layer and head dimension $d=d_v=128$, stored in fp16. (a) How large is the KV cache for a 32768-token context? (b) With linear attention, how large is the state $S$ per head per layer, and in total? (c) How does each change when the context doubles?
+\end{exercise}
+\begin{solution}
+(a) $2\ (\text{K and V})\times32768\times128\times32\times32\times2$ bytes $=17{,}179{,}869{,}184$ bytes $=16$ GiB. (b) $128\times128\times2=32{,}768$ bytes per head; times $32\times32$ heads gives $33{,}554{,}432$ bytes $=32$ MiB ($\bm z$ adds only $128$ numbers per head, negligible). (c) The KV cache doubles to 32 GiB; the linear-attention state does not change. The price: a fixed-size state is a lossy compression of the history and cannot recall an arbitrary early token verbatim.
+\end{solution}
+
+\begin{exercise}
+(Calculation) Quantize the weights $\bm w=(0.3,\,-1.2,\,2.54,\,0.007)$ to symmetric int8: find $s$, $q$, $\hat{\bm w}$ and the error of each element, and check that all errors are at most $s/2$. Which element has the largest \textbf{relative} error?
+\end{exercise}
+\begin{solution}
+$s=2.54/127=0.02$. $\bm w/s=(15,\,-60,\,127,\,0.35)$, which rounds to $q=(15,-60,127,0)$, so $\hat{\bm w}=(0.3,-1.2,2.54,0)$. The errors are $(0,0,0,0.007)$, all $\le s/2=0.01$. The largest relative error is for $0.007$: it is quantized to 0, a 100\% relative error. Small values being ``wiped out'' is the main risk of low-bit quantization; per-group scales mitigate it.
+\end{solution}
+
+\begin{exercise}
+(Coding) Add a RetNet-style fixed decay $\gamma=0.9$ to the linear attention in part (c) of this section's code: the recurrent form becomes $S_i=\gamma S_{i-1}+\phi(\bm k_i)\bm v_i^\top$, $\bm z_i=\gamma\bm z_{i-1}+\phi(\bm k_i)$. How should the parallel form change? Write code to check that the two agree.
+\end{exercise}
+\begin{solution}
+Unrolling the recurrence gives $S_i=\sum_{j\le i}\gamma^{i-j}\phi(\bm k_j)\bm v_j^\top$, so the parallel form only needs the lower-triangular mask replaced by a decay mask $D_{ij}=\gamma^{i-j}$ for $i\ge j$ and 0 otherwise:
+\begin{lstlisting}
+i = torch.arange(T)
+D = torch.where(i[:, None] >= i[None, :],
+                g ** (i[:, None] - i[None, :]).double(), torch.zeros(()))
+A = (phi(q) @ phi(k).t()) * D
+out_par = (A @ v) / A.sum(1, keepdim=True)
+# recurrent form: S = g * S + outer(phi(k_t), v_t); z = g * z + phi(k_t)
+\end{lstlisting}
+We actually ran this with $T=16$, $d=4$, $d_v=3$ and $\gamma=0.9$; the maximum difference between the two forms was $2.2\times10^{-16}$.
+\end{solution}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item The Stanford CS324 ``Large Language Models'' course website (\url{https://stanford-cs324.github.io/winter2022/}), whose introduction is already cited in this chapter's beginner part.
+  \item Goodfellow, Bengio, Courville, \emph{Deep Learning} (\url{https://www.deeplearningbook.org/}), Chapter 10 on recurrent networks, to compare with the SSM view of this section.
+\end{itemize}

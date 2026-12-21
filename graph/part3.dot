@@ -9,6 +9,7 @@ digraph KG {
     ann [label="近似最近邻\nANN (HNSW, FAISS)", fillcolor="#B2DFDB"];
     rag [label="检索增强生成\nRAG", fillcolor="#B2DFDB"];
     agent [label="LLM 智能体\nLLM agents", fillcolor="#B2DFDB"];
+    irmetric [label="检索评测 (MRR/nDCG)\nRetrieval metrics (MRR/nDCG)", fillcolor="#B2DFDB"];
   }
   subgraph cluster_ground { label="接地与多模态"; style="rounded,dashed"; color="#999999"; fontsize=15;
     grounding [label="符号接地\nGrounding", fillcolor="#DCEDC8"];
@@ -16,6 +17,8 @@ digraph KG {
     vlm [label="视觉语言模型\nVLM (LLaVA)", fillcolor="#DCEDC8"];
     t2i [label="文生图/3D\nText-to-image / 3D", fillcolor="#DCEDC8"];
     vla [label="视觉-语言-动作\nVLA models", fillcolor="#DCEDC8"];
+    zeroshot [label="零样本分类\nZero-shot classification", fillcolor="#DCEDC8"];
+    fusion [label="多模态融合\nMultimodal fusion", fillcolor="#DCEDC8"];
   }
   subgraph cluster_eval { label="评测与安全"; style="rounded,dashed"; color="#999999"; fontsize=15;
     bench [label="基准测试\nBenchmarks", fillcolor="#CFD8DC"];
@@ -23,6 +26,11 @@ digraph KG {
     jailbreak [label="越狱与防御\nJailbreaks & defenses", fillcolor="#CFD8DC"];
     formal [label="形式化数学\nFormal math (Lean)", fillcolor="#CFD8DC"];
     interp [label="可解释性\nInterpretability", fillcolor="#CFD8DC"];
+    sigtest [label="显著性检验\nSignificance testing (McNemar, bootstrap)", fillcolor="#CFD8DC"];
+    contam [label="数据污染\nData contamination", fillcolor="#CFD8DC"];
+    artifact [label="标注伪迹\nAnnotation artifacts", fillcolor="#CFD8DC"];
+    ablation [label="消融与析因设计\nAblation & factorial design", fillcolor="#CFD8DC"];
+    smoothing [label="随机平滑防御\nRandomized smoothing (SmoothLLM)", fillcolor="#CFD8DC"];
   }
   subgraph cluster_adv { label="CMPT 839 进阶"; style="rounded,dashed"; color="#999999"; fontsize=15;
     ssm [label="状态空间模型\nSSM (Mamba)", fillcolor="#FFCCBC"];
@@ -33,8 +41,13 @@ digraph KG {
     selfevolve [label="自我进化智能体\nSelf-evolving agents", fillcolor="#FFCCBC"];
     selfverify [label="自我验证推理\nSelf-verification", fillcolor="#FFCCBC"];
     openmodel [label="全开放模型\nFully open models", fillcolor="#FFCCBC"];
+    zoh [label="离散化（零阶保持）\nDiscretization (ZOH)", fillcolor="#FFCCBC"];
+    scan [label="并行扫描\nParallel scan", fillcolor="#FFCCBC"];
   }
+  prob [label="概率与条件概率", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   prf [label="精确率/召回率/F1", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  logreg [label="逻辑回归", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  softmax [label="Softmax", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   ctxemb [label="上下文词向量", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   rnn [label="循环神经网络", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   transformer [label="Transformer", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
@@ -47,6 +60,7 @@ digraph KG {
   rlvr [label="可验证奖励 RL", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   reasoning [label="推理模型", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   data [label="数据清洗与去重", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  verifsearch [label="验证器引导的搜索", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   bm25 -> rag [label="检索器"];
   dense -> rag [label="检索器"];
   contrast -> dense [label="训练"];
@@ -78,4 +92,22 @@ digraph KG {
   modern -> openmodel [label="实例", style=dashed, color="#AAAAAA"];
   lora -> linattn [label="LoLCATs", style=dashed, color="#AAAAAA"];
   data -> openmodel [label="公开", style=dashed, color="#AAAAAA"];
+  bench -> sigtest [label="需要"];
+  contam -> bench [label="问题"];
+  contam -> data [label="解决", style=dashed, color="#AAAAAA"];
+  artifact -> bench [label="问题"];
+  prob -> sigtest [label="基础", style=dashed, color="#AAAAAA"];
+  sigtest -> analysis [label="配合"];
+  ablation -> analysis [label="组成"];
+  irmetric -> bm25 [label="评测"];
+  irmetric -> dense [label="评测"];
+  softmax -> contrast [label="损失", style=dashed, color="#AAAAAA"];
+  smoothing -> jailbreak [label="防御"];
+  formal -> verifsearch [label="提供", style=dashed, color="#AAAAAA"];
+  clip -> zeroshot [label="用于"];
+  logreg -> zeroshot [label="思想相近", style=dashed, color="#AAAAAA"];
+  fusion -> vlm [label="组件"];
+  zoh -> ssm [label="组件"];
+  scan -> ssm [label="加速"];
+  linattn -> rnn [label="思想相近", style=dashed, color="#AAAAAA"];
 }

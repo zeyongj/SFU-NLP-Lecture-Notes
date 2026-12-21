@@ -1,0 +1,311 @@
+\advsection{Dynamic Programming, Transition Systems and Spanning Trees}
+\label{sec:adv-19}
+
+This section assumes linear algebra, multivariable calculus and probability, and that you have read the beginner part of this chapter (CFG, PCFG, CKY, shift-reduce, graph-based parsing). We answer three ``why'' questions: why CKY always finds the best tree; why the transition system can always rebuild the gold tree; and why the maximum spanning tree can be found efficiently.
+
+\subsection{Derivations}
+
+\subsubsection{Step 1: turning the grammar into Chomsky normal form}
+
+CKY needs every rule to be either $X\to YZ$ or $X\to w$. A general PCFG needs three conversions. Each must keep tree probabilities unchanged and give a one-to-one correspondence between old and new trees (so that finding the best tree in the new grammar is the same as finding it in the old one).
+\begin{enumerate}
+  \item \textbf{Terminals inside long rules}: in $X\to \text{the}\ Y$, replace ``the'' with a new symbol $T_{\text{the}}$ and add the rule $T_{\text{the}}\to\text{the}$ with probability 1.
+  \item \textbf{Binarization}: split $X\to Y_1Y_2\cdots Y_k$ ($k>2$, probability $p$) into
+  \[ X\to Y_1\,X_{\langle Y_2\cdots Y_k\rangle}\ (p),\quad X_{\langle Y_2\cdots Y_k\rangle}\to Y_2\,X_{\langle Y_3\cdots Y_k\rangle}\ (1),\ \dots \]
+  Each new symbol appears only in this one chain, so its rule probabilities still sum to 1, and the expanded probability is still $p\cdot1\cdots1=p$. After parsing, ``flatten'' these intermediate nodes to get the original tree back.
+  \item \textbf{Unary rules} ($X\to Y$): $\text{VP}\to\text{Vi}$ in the beginner example is one. The simplest approach is, after filling a cell with binary rules, to apply unary rules repeatedly until nothing changes. If unary rules form a cycle ($X\to Y\to X$), the sum version must add up chains of every length: with $U_{XY}=q(X\to Y)$, the total probability of going from $X$ to $Y$ through any number of unary rules is the matrix series
+  \begin{equation}\label{eq:adv-19-unary}
+    U^*=I+U+U^2+\cdots=(I-U)^{-1},
+  \end{equation}
+  which converges whenever the spectral radius of $U$ is below 1. In the max version a cycle can only lower the probability (each rule has probability $\le1$), so the best chain never loops and has at most $|N|-1$ steps.
+\end{enumerate}
+
+\subsubsection{Step 2: correctness of CKY}
+
+Write $w_i\cdots w_j$ for words $i$ through $j$, and $\mathcal T(i,j,X)$ for all trees rooted in $X$ that cover exactly this span. We want to prove that the value $\pi(i,j,X)$ computed by CKY satisfies
+\begin{equation}\label{eq:adv-19-claim}
+  \pi(i,j,X)=\max_{t\in\mathcal T(i,j,X)}P(t),
+\end{equation}
+where $P(t)$ is the product of all rule probabilities in the tree (the max of an empty set is taken to be 0).
+
+\textbf{Induction on the span length $\ell=j-i+1$.}
+\begin{itemize}
+  \item \textbf{$\ell=1$}: in Chomsky normal form (with no unary rules), the only tree over a single word is the single rule $X\to w_i$, so $\pi(i,i,X)=q(X\to w_i)$ is correct.
+  \item \textbf{$\ell\ge2$}: the root of any $t\in\mathcal T(i,j,X)$ uses some binary rule $X\to YZ$ and splits at some position $k$ ($i\le k<j$): left subtree $t_L\in\mathcal T(i,k,Y)$, right subtree $t_R\in\mathcal T(k+1,j,Z)$. Because the grammar is \textbf{context-free}, the tree probability factors over subtrees:
+  \begin{equation}\label{eq:adv-19-factor}
+    P(t)=q(X\to YZ)\cdot P(t_L)\cdot P(t_R).
+  \end{equation}
+  Once $(Y,Z,k)$ is fixed, $t_L$ and $t_R$ can be chosen \textbf{independently} (how the left part grows does not restrict the right part), and all three factors are non-negative, so
+  \[
+  \max_{t}P(t)=\max_{X\to YZ,\,k}\ q(X\to YZ)\Big(\max_{t_L}P(t_L)\Big)\Big(\max_{t_R}P(t_R)\Big).
+  \]
+  Both sub-spans are shorter than $\ell$, so by the induction hypothesis the bracketed values are exactly $\pi(i,k,Y)$ and $\pi(k+1,j,Z)$. This is the CKY recurrence, so \eqref{eq:adv-19-claim} also holds for $\ell$.
+\end{itemize}
+The proof uses only two facts: \textbf{optimal substructure} (the global optimum is assembled from local optima) and \textbf{distributivity of multiplication over max} ($a\max(b,c)=\max(ab,ac)$ for $a\ge0$). As long as the context-free independence holds, dynamic programming is exact; that is also why adding arbitrary global features to a PCFG makes CKY inexact.
+
+\subsubsection{Step 3: replace max by sum to get the inside algorithm}
+
+To get the probability of the whole sentence, $P(w_1\cdots w_n)=\sum_t P(t)$, just replace $\max$ by $\sum$ in the recurrence:
+\begin{equation}\label{eq:adv-19-inside}
+  \beta(i,j,X)=\sum_{X\to YZ}\ \sum_{k=i}^{j-1} q(X\to YZ)\,\beta(i,k,Y)\,\beta(k+1,j,Z),
+  \qquad \beta(i,i,X)=q(X\to w_i).
+\end{equation}
+The proof is word for word the same, with ``distributivity over max'' replaced by ``distributivity of multiplication over addition'': $\sum_{t_L,t_R}q\,P(t_L)P(t_R)=q\,(\sum P(t_L))(\sum P(t_R))$. Thus $\beta(i,j,X)=P(w_i\cdots w_j\mid X)$, the \textbf{inside probability}, and $P(\text{sentence})=\beta(1,n,S)$.
+
+Behind this is one unifying view: the \textbf{semiring}. CKY only needs ``addition'' and ``multiplication'' that are associative and distributive:
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+Semiring $(\oplus,\otimes)$ & CKY computes & Use\\
+\midrule
+$(\max,\times)$ & probability of the best tree & Viterbi parsing\\
+$(+,\times)$ & sum over all trees & inside algorithm, language modeling\\
+$(\max,+)$ in log space & log probability of the best tree & numerically stable Viterbi\\
+$(+,\times)$ with all weights 1 & number of legal trees & counting\\
+\bottomrule
+\end{tabular}
+\end{center}
+Running CKY with the counting semiring and the grammar $X\to XX\mid a$, the number of trees over $n$ words satisfies $c(n)=\sum_{k=1}^{n-1}c(k)c(n-k)$, $c(1)=1$, giving $1,1,2,5,14,\dots$: exactly the Catalan numbers from the beginner part.
+
+Next define the \textbf{outside probability} $\alpha(i,j,X)$: the probability of everything in the tree \emph{except} the subtree where $X$ covers $i..j$. It is computed from larger spans to smaller ones ($\alpha(1,n,S)=1$). Their product gives a posterior:
+\begin{equation}\label{eq:adv-19-posterior}
+  P\big(X \text{ covers } i..j \,\big|\, w\big)=\frac{\alpha(i,j,X)\,\beta(i,j,X)}{\beta(1,n,S)} .
+\end{equation}
+Summing these posteriors over all spans gives the ``expected number of uses'' of each rule in the EM algorithm; this is the inside-outside algorithm mentioned in the beginner part. In modern frameworks you need not code the outside pass by hand: the gradient of $\log\beta(1,n,S)$ with respect to the rule weights, computed by automatic differentiation, is exactly these expected counts.
+
+\subsubsection{Step 4: why the arc-standard static oracle is complete}
+
+Let $h(d)$ be the head of word $d$ in the gold tree, $s_0$ the top of the stack and $s_1$ the item below it. The \textbf{static oracle} is:
+\begin{enumerate}
+  \item if $s_1\ne\text{ROOT}$ and $h(s_1)=s_0$, do LEFT-ARC;
+  \item else if $h(s_0)=s_1$ and all dependents of $s_0$ are already attached, do RIGHT-ARC;
+  \item else do SHIFT.
+\end{enumerate}
+The check ``all dependents already attached'' in rule 2 is essential: RIGHT-ARC pops $s_0$, and once popped it can never receive another dependent.
+
+\textbf{Proposition}: if the gold tree is projective, the oracle stops in a terminal configuration after exactly $2n$ steps, and the arcs it built equal the gold tree.
+
+\textbf{Proof idea} (not a full formal proof):
+\begin{itemize}
+  \item \textbf{Only correct arcs}: every arc is built after checking $h(\cdot)$, so every arc is in the gold tree. Each word receives its incoming arc exactly once (and is popped right then), giving $n$ arc actions; each word is shifted exactly once, giving $n$ SHIFTs, for $2n$ in total.
+  \item \textbf{Never popped too early}: RIGHT-ARC checks explicitly. When LEFT-ARC pops $s_1$, the right dependents of $s_1$ lie between $s_1$ and $s_0$; since these two are adjacent on the stack, every word in between has already been reduced (and was attached when popped). Projectivity ensures the left dependents of $s_1$ were attached by LEFT-ARC soon after $s_1$ was pushed.
+  \item \textbf{Never stuck}: the oracle never ``delays'' an arc it could build. As soon as two words become the top two, LEFT-ARC fires at once; RIGHT-ARC fires once $s_0$ has collected its dependents, and in a projective tree the right dependents of $s_0$ form a contiguous region just to its right, so after they are reduced $s_0$ is back on top, next to the word below it. Induction over sentence positions shows that when the buffer is empty, the head of the top word is exactly one slot below it (any word between the two lies in the head's subtree and has already been reduced), so RIGHT-ARC applies until only ROOT remains. For a full proof see Nivre (2008) and the textbook by K\"ubler et al.\ (2009).
+\end{itemize}
+Conversely, arc-standard can only build arcs between the two top items of the stack, so it can \textbf{only} produce projective trees: the non-projective example in the code makes the oracle get stuck. Transition systems for non-projective trees add a SWAP action that reorders words (Nivre 2009).
+
+\subsubsection{Step 5: maximum spanning trees and Chu--Liu/Edmonds}
+
+Graph-based parsing looks for the highest-scoring spanning tree rooted at ROOT in a directed graph (an arborescence). The algorithm:
+\begin{enumerate}
+  \item \textbf{Greedy}: every non-root node $v$ picks its best incoming arc $\pi(v)$. In any spanning tree each node has exactly one incoming arc, so the greedy total is an upper bound; if the greedy choice has no cycle, it is optimal.
+  \item \textbf{Contract a cycle}: if a cycle $C$ appears, shrink $C$ into a new node $c$. An arc from an outside node $u$ into node $v\in C$ gets the new score
+  \begin{equation}\label{eq:adv-19-cle}
+    s'(u\to c)=s(u\to v)-s(\pi(v)\to v),
+  \end{equation}
+  meaning ``entering the cycle through this arc costs us $v$'s old incoming arc''. For arcs leaving $C$, keep the best one. Recurse on the smaller graph.
+  \item \textbf{Expand}: in the recursively found tree, the arc into $c$ points to some $v\in C$; keep every arc of the cycle except $\pi(v)\to v$.
+\end{enumerate}
+One can prove that some optimal spanning tree enters $C$ through exactly one arc and keeps all other arcs of the cycle, so contraction loses nothing. A naive implementation spends $O(n^2)$ per contraction with at most $n$ contractions, $O(n^3)$ total; Tarjan's implementation is $O(n^2)$ on dense graphs. Note that parsing usually also requires ROOT to have a single child, which needs extra handling outside the algorithm. If only projective trees are allowed, Eisner's $O(n^3)$ dynamic program can be used instead.
+
+\subsection{Complexity}
+
+Let $n$ be the sentence length, $|N|$ the number of nonterminals, $|R|$ the number of binary rules, $L$ the number of labels and $b$ the beam width.
+\begin{center}
+\small
+\begin{tabular}{p{3.6cm}p{2.7cm}p{1.6cm}p{5.4cm}}
+\toprule
+Method & Time & Memory & Notes\\
+\midrule
+CKY / inside & $O(n^3|R|)$ & $O(n^2|N|)$ & $O(n^2)$ spans $\times$ $O(n)$ splits $\times$ rules\\
+Inside-outside (one EM pass) & $O(n^3|R|)$ & $O(n^2|N|)$ & about twice the inside constant\\
+Span scores + CKY (Kitaev \& Klein) & $O(n^2L+n^3)$ & $O(n^2L)$ & labels independent of splits; splits need only a max\\
+Arc-standard (greedy) & $O(n)$ classifications & $O(n)$ & one feed-forward pass per step\\
+Arc-standard (beam) & $O(bn)$ classifications & $O(bn)$ & still linear\\
+Eisner (projective, graph-based) & $O(n^3)$ & $O(n^2)$ & first-order arc scores\\
+Chu--Liu/Edmonds (non-projective) & $O(n^3)$; Tarjan $O(n^2)$ & $O(n^2)$ & needs all $n^2$ arc scores first\\
+\bottomrule
+\end{tabular}
+\end{center}
+In practice the bottleneck of CKY is $|R|$: lexicalized PCFGs have an exploding number of rules, so models like Collins' rely on pruning and beams. Neural span models drop the grammar, the rule dimension disappears, and the $n^3$ term is a single max, which is fast on a GPU. Transition systems are linear, which is why Chen \& Manning (2014) could parse on the order of a thousand sentences per second.
+
+\subsection{Implementation}
+
+The program has two parts. Part 1 stores binary rules in a tensor $R[X,Y,Z]=q(X\to YZ)$; for each span it computes the scores of all split points and all rules at once (broadcast multiplication), then takes a max (Viterbi, with backpointers) or a sum (inside algorithm). The grammar encodes the classic ambiguity of ``I saw the man with the telescope'': the prepositional phrase PP can attach to the verb phrase (seeing with a telescope) or to the noun phrase (the man holding a telescope). Part 2 is the arc-standard transition system driven by the static oracle; it checks that it rebuilds the gold dependency tree and shows that a non-projective tree makes it get stuck.
+
+\begin{lstlisting}
+import torch
+
+# ---- Part 1: probabilistic CKY (max) and the inside algorithm (sum) ----
+NT = ["S", "NP", "VP", "PP", "V", "DT", "NN", "P"]
+ix = {x: i for i, x in enumerate(NT)}
+binary = [("S", "NP", "VP", 1.0), ("VP", "V", "NP", 0.6), ("VP", "VP", "PP", 0.4),
+          ("NP", "DT", "NN", 0.5), ("NP", "NP", "PP", 0.3), ("PP", "P", "NP", 1.0)]
+lexical = {"I": [("NP", 0.2)], "saw": [("V", 1.0)], "the": [("DT", 1.0)],
+           "man": [("NN", 0.5)], "telescope": [("NN", 0.5)], "with": [("P", 1.0)]}
+R = torch.zeros(len(NT), len(NT), len(NT), dtype=torch.float64)  # R[X,Y,Z]=q(X->Y Z)
+for x, y, z, p in binary:
+    R[ix[x], ix[y], ix[z]] = p
+
+def chart_parse(words, mode):
+    n, N = len(words), len(NT)
+    C = torch.zeros(n, n, N, dtype=torch.float64)   # C[i,j,X] for span i..j (inclusive)
+    back = {}
+    for i, w in enumerate(words):
+        for x, p in lexical[w]:
+            C[i, i, ix[x]] = p
+    for length in range(2, n + 1):
+        for i in range(n - length + 1):
+            j = i + length - 1
+            # scores[k,X,Y,Z] = q(X->YZ) * C[i,k,Y] * C[k+1,j,Z]
+            ks = torch.arange(i, j)
+            left, right = C[i, ks], C[ks + 1, j]            # (K,N) each
+            scores = R[None] * left[:, None, :, None] * right[:, None, None, :]
+            if mode == "sum":
+                C[i, j] = scores.sum(dim=(0, 2, 3))
+            else:
+                flat = scores.permute(1, 0, 2, 3).reshape(N, -1)
+                best, arg = flat.max(dim=1)
+                C[i, j] = best
+                for X in range(N):
+                    if best[X] > 0:
+                        k, Y, Z = torch.unravel_index(arg[X], (len(ks), N, N))
+                        back[i, j, X] = (i + int(k), int(Y), int(Z))
+    return C, back
+
+def tree(back, words, i, j, X):
+    if i == j:
+        return "(%s %s)" % (NT[X], words[i])
+    k, Y, Z = back[i, j, X]
+    return "(%s %s %s)" % (NT[X], tree(back, words, i, k, Y), tree(back, words, k + 1, j, Z))
+
+words = "I saw the man with the telescope".split()
+Cmax, back = chart_parse(words, "max")
+Csum, _ = chart_parse(words, "sum")
+best, total = Cmax[0, -1, ix["S"]].item(), Csum[0, -1, ix["S"]].item()
+print("Viterbi parse:", tree(back, words, 0, len(words) - 1, ix["S"]))
+print("P(best tree) = %.5f   P(sentence) = %.5f   share = %.4f" % (best, total, best / total))
+
+# ---- Part 2: arc-standard transitions driven by the static oracle ----
+def oracle_parse(heads):            # heads[d] = head of word d (1-based), heads[0] unused
+    n = len(heads) - 1
+    stack, buf, arcs, ops = [0], list(range(1, n + 1)), set(), []
+    def done(h):                     # all gold dependents of h already attached?
+        return all((h, d) in arcs for d in range(1, n + 1) if heads[d] == h)
+    while buf or len(stack) > 1:
+        if len(stack) >= 2 and stack[-2] != 0 and heads[stack[-2]] == stack[-1]:
+            arcs.add((stack[-1], stack[-2])); del stack[-2]; ops.append("LA")
+        elif len(stack) >= 2 and heads[stack[-1]] == stack[-2] and done(stack[-1]):
+            arcs.add((stack[-2], stack[-1])); stack.pop(); ops.append("RA")
+        elif buf:
+            stack.append(buf.pop(0)); ops.append("SH")
+        else:
+            raise ValueError("oracle stuck: tree is not projective")
+    return ops, arcs
+
+gold = [None, 2, 0, 4, 2, 7, 7, 2]  # I saw the man with the telescope (PP on verb)
+ops, arcs = oracle_parse(gold)
+print("transitions:", " ".join(ops), "| steps =", len(ops))
+print("recovers gold tree:", arcs == {(gold[d], d) for d in range(1, len(gold))})
+try:
+    oracle_parse([None, 3, 0, 2, 1])  # arcs 0->2 and 1->4 cross
+except ValueError as e:
+    print("non-projective input ->", e)
+\end{lstlisting}
+
+Running it (\texttt{python3 -I parse.py}, a few seconds on CPU) gave this real output:
+\begin{lstlisting}[language={},numbers=none]
+Viterbi parse: (S (NP I) (VP (VP (V saw) (NP (DT the) (NN man))) (PP (P with) (NP (DT the) (NN telescope)))))
+P(best tree) = 0.00300   P(sentence) = 0.00525   share = 0.5714
+transitions: SH SH LA SH SH LA RA SH SH SH LA LA RA RA | steps = 14
+recovers gold tree: True
+non-projective input -> oracle stuck: tree is not projective
+\end{lstlisting}
+You can check by hand: the factor shared by both trees is $q(\text{NP}\to\text{I})\times P(\text{the man})\times P(\text{with the telescope})=0.2\times0.25\times0.25=0.0125$ (where $P(\text{the man})=0.5\times1\times0.5$ and $P(\text{with the telescope})=1\times1\times0.25$). Verb attachment multiplies this by $0.4\times0.6$, giving $0.003$; noun attachment by $0.6\times0.3$, giving $0.00225$. The total is $0.00525$, and the best tree holds only 57\% of it: this grammar prefers verb attachment only slightly. The dependency part takes exactly 14 steps for 7 words, matching $2n$.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Collins (2003). Head-Driven Statistical Models for Natural Language Parsing}]
+\textbf{Problem}: a plain PCFG ignores words, so it cannot tell where a prepositional phrase should attach; on the Penn Treebank its precision and recall are only around 70--75\%.\\
+\textbf{Key idea}: annotate every constituent with its \textbf{head word} and the head's part of speech, and generate trees ``head-first'': first generate the head child of a phrase, then, conditioned on the head word, generate modifiers outward to the left and to the right until a STOP symbol. This breaks one long, very sparse lexicalized rule into a chain of smaller conditional probabilities.\\
+\textbf{Details}: Model 1 adds distance features; Model 2 distinguishes complements from adjuncts and adds ``subcategorization frames'' (how many arguments a verb takes); Model 3 handles gaps left by wh-movement. Parameters are estimated with multi-level backoff smoothing.\\
+\textbf{Result}: the paper reports constituent precision and recall of about 88\% on Penn Treebank section 23, among the best results of its time, and it served as a standard baseline for years.\\
+\textbf{Limitations}: all features and independence assumptions are hand-designed; sparse data requires careful smoothing; parsing needs pruned dynamic programming and is slow. Discriminative reranking and later neural models eventually surpassed it.\\
+\textbf{What to focus on}: how head rules pick the head child; how generation is decomposed into a Markov chain; why distance and subcategorization help. Link: \href{https://aclanthology.org/J03-4003/}{ACL Anthology J03-4003}.
+\end{paperbox}
+
+\begin{paperbox}[title={Chen \& Manning (2014). A Fast and Accurate Dependency Parser using Neural Networks}]
+\textbf{Problem}: transition-based dependency parsers relied on millions of hand-combined sparse features, which were incomplete and slow (feature extraction dominated running time).\\
+\textbf{Key idea}: take a fixed set of positions from the current configuration (stack, buffer, arcs built so far), turn their \textbf{words, POS tags and arc labels} into dense vectors, concatenate them, and feed them to a feed-forward network with a single hidden layer that outputs probabilities over transitions. Giving POS tags and labels their own vectors was new at the time.\\
+\textbf{Details}: the features include the top words of the stack and buffer and the leftmost and rightmost children of the top stack words; the hidden layer uses a cube activation $g(x)=x^3$, which the authors argue directly models products of three features; ``embedding $\times$ weight'' products for frequent words are precomputed for speed. Training data come from the static oracle.\\
+\textbf{Result}: the paper reports higher accuracy than the sparse-feature greedy parsers of the time on English and Chinese treebanks (about 92\% UAS on English), while parsing about a thousand sentences per second.\\
+\textbf{Limitations}: greedy decoding, so one error can cascade; later work (Weiss et al.\ 2015, globally normalized models by Andor et al.\ 2016, BiLSTM features by Kiperwasser \& Goldberg 2016) improved accuracy further.\\
+\textbf{What to focus on}: how feature templates go from ``feature conjunctions'' to ``vectors of atomic features''; how the oracle produces training data; why the precomputation trick gives such a speedup. Link: \href{https://aclanthology.org/D14-1082/}{ACL Anthology D14-1082}.
+\end{paperbox}
+
+\begin{paperbox}[title={Kitaev \& Klein (2018). Constituency Parsing with a Self-Attentive Encoder}]
+\textbf{Problem}: can constituency parsing drop the grammar and directly score every span with a strong encoder? Does self-attention help here?\\
+\textbf{Key idea}: a Transformer-style self-attentive encoder gives a vector per position; the representation of span $(i,j)$ is built from differences of its boundary vectors; a small network scores ``span $(i,j)$ with label $\ell$'' as $s(i,j,\ell)$. A tree's score is the sum of its span scores, the best tree is found with a CKY-style dynamic program, and training uses a margin-based structured loss.\\
+\textbf{Details}: the authors found that \textbf{separating} content and position vectors (attending with each and then combining) clearly helps; this analysis is instructive: attention can over-rely on position.\\
+\textbf{Result}: the paper reports about 93.6 F1 on the Penn Treebank for a single model without external pretraining, and higher with ELMo; replacing the encoder with BERT later improved it further (see the table in the beginner part).\\
+\textbf{Limitations}: spans are scored independently, so dependencies between spans are hard to express; $O(n^3)$ decoding is still slowish for very long sentences.\\
+\textbf{What to focus on}: how span representations are built; how the tree score factors and why CKY is still exact; the ablation separating content from position. Link: \href{https://arxiv.org/abs/1805.01052}{arXiv:1805.01052}.
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+In the grammar of the code, keep all other rules fixed, write $r=q(\text{VP}\to\text{VP PP})$ and $q(\text{VP}\to\text{V NP})=1-r$. For which $r$ does the best tree switch to noun attachment? At $r=0.4$, what is the posterior probability of the noun-attachment tree?
+\end{exercise}
+\begin{solution}
+The shared factor is $c=0.2\times0.25\times0.25=0.0125$. Verb attachment: $c\cdot r(1-r)$; noun attachment: $c\cdot(1-r)\times0.3$. Both contain $(1-r)$, so noun attachment wins exactly when $0.3>r$, i.e.\ $r<0.3$. At $r=0.4$ the posterior of noun attachment is $\dfrac{0.3}{0.4+0.3}=\dfrac{3}{7}\approx0.4286$, matching $1-0.5714$ from the program output.
+\end{solution}
+
+\begin{exercise}
+Run CKY with the counting semiring (all weights 1) and the grammar $X\to XX\mid a$ on the sentence $a\,a\cdots a$ of length $n$. Write the recurrence, compute the number of trees for $n=5$, and explain how the index relates to the Catalan number $C_m$.
+\end{exercise}
+\begin{solution}
+$c(1)=1$, $c(n)=\sum_{k=1}^{n-1}c(k)\,c(n-k)$. This gives $c(2)=1$, $c(3)=2$, $c(4)=5$, $c(5)=14$. We have $c(n)=C_{n-1}$: a binary tree with $n$ leaves has $n-1$ internal nodes, and $C_m$ counts binary trees with $m$ internal nodes.
+\end{solution}
+
+\begin{exercise}
+Convert these rules to Chomsky normal form and explain why tree probabilities are unchanged: $\text{VP}\to\text{V NP PP}\ (0.2)$, $\text{NP}\to\text{the NN}\ (0.5)$.
+\end{exercise}
+\begin{solution}
+$\text{VP}\to\text{V}\ \text{VP}_{\langle\text{NP PP}\rangle}\ (0.2)$, $\text{VP}_{\langle\text{NP PP}\rangle}\to\text{NP PP}\ (1)$; $\text{NP}\to T_{\text{the}}\ \text{NN}\ (0.5)$, $T_{\text{the}}\to\text{the}\ (1)$. Each new symbol has a single rule with probability 1, so its probabilities still sum to 1; each use of an original rule corresponds to one use of its chain of new rules, so the product is unchanged, and the mapping is one-to-one (flattening the intermediate nodes recovers the original tree).
+\end{solution}
+
+\begin{exercise}
+For ``She read the book'' (gold heads: She$\to$read, read$\to$ROOT, the$\to$book, book$\to$read), write the transition sequence given by the static oracle and check the number of steps. If the check ``all dependents already attached'' in rule 2 were removed, at which step would things go wrong?
+\end{exercise}
+\begin{solution}
+SH(She), SH(read), LA (read$\to$She), SH(the), SH(book), LA (book$\to$the), RA (read$\to$book), RA (ROOT$\to$read): 8 steps $=2\times4$ (verified with the program). Without the check: when the stack is [ROOT, read] and the buffer is [the, book], $h(\text{read})=\text{ROOT}$ satisfies rule 2, so the oracle would do RIGHT-ARC too early and pop ``read''; afterwards ``book'' can never find its head and parsing fails.
+\end{solution}
+
+\begin{exercise}
+Use Chu--Liu/Edmonds to find the maximum spanning tree of this graph (0 is ROOT). Arc scores: $0\to1{:}5$, $0\to2{:}1$, $0\to3{:}1$, $1\to2{:}11$, $1\to3{:}4$, $2\to1{:}10$, $2\to3{:}8$, $3\to1{:}2$, $3\to2{:}3$.
+\end{exercise}
+\begin{solution}
+Greedy incoming arcs: node 1 picks $2\to1$ (10), node 2 picks $1\to2$ (11), node 3 picks $2\to3$ (8). Nodes 1 and 2 form a cycle. Contract them into $c$ and apply \eqref{eq:adv-19-cle}: $0\to c$ gets $\max(5-10,\ 1-11)=-5$ (via node 1); $3\to c$ gets $\max(2-10,\ 3-11)=-8$; $c\to3$ gets $\max(4,8)=8$ (from node 2). Greedy on the new graph: $c$ picks $0\to c$, node 3 picks $c\to3$, no cycle. Expand: the arc into the cycle points to node 1, so drop $2\to1$ and keep $1\to2$. Result: $0\to1$, $1\to2$, $2\to3$, total $5+11+8=24$. Enumerating all 16 spanning trees confirms that 24 is the maximum (the runner-up scores 20).
+\end{solution}
+
+\begin{exercise}
+(Coding) Rewrite part 1 of the code in log space: implement the inside algorithm with \texttt{logsumexp} and Viterbi with max, and explain why long sentences require this.
+\end{exercise}
+\begin{solution}
+Probabilities are products of dozens of numbers below 1, so for long sentences they underflow to 0. In log space multiplication becomes addition, and sums use logsumexp (subtract the maximum before exponentiating, which is numerically stable). Key lines:
+\begin{lstlisting}
+logR = R.log()                      # -inf where a rule is absent
+s = logR[None] + L[:, None, :, None] + Rt[:, None, None, :]
+C[i, j] = torch.logsumexp(s.reshape(len(ks), N, -1), dim=(0, 2))  # inside
+# Viterbi: C[i, j] = s.permute(1, 0, 2, 3).reshape(N, -1).max(dim=1).values
+\end{lstlisting}
+Here \texttt{L} and \texttt{Rt} are the log probabilities of the left and right sub-spans. A cell that is all $-\infty$ stays $-\infty$, which corresponds to 0 in probability space.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing} (3rd edition draft), chapters on constituency and dependency parsing: \href{https://web.stanford.edu/~jurafsky/slp3/}{online draft}.
+  \item K\"ubler, McDonald \& Nivre, \emph{Dependency Parsing} (2009), a systematic treatment of transition systems and graph-based algorithms.
+  \item Stanford CS224N lectures and assignment on dependency parsing (implementing a Chen \& Manning style neural parser): \href{https://web.stanford.edu/class/cs224n/}{course page}.
+\end{itemize}

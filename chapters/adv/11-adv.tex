@@ -1,0 +1,290 @@
+\advsection{预训练目标、微调与算力估算}
+\label{sec:adv-11}
+
+本节假设读者熟悉概率（条件概率、期望）、多元微积分（梯度、链式法则）和上一章的 Transformer 结构；预训练、微调的基本概念请先看本章入门部分。
+
+\subsection{完整推导}
+
+\paragraph{1. 因果语言模型（CLM）目标。}
+对一个词元序列 $\bm x=(x_1,\dots,x_n)$，概率的链式法则给出\textbf{精确}分解
+\begin{equation}
+\log p_\theta(\bm x)=\sum_{t=1}^{n}\log p_\theta(x_t\mid x_{<t}).
+\label{eq:adv-11-clm}
+\end{equation}
+这里没有任何近似：只要每个条件分布都是合法的概率分布，乘起来就是整个序列的合法概率。GPT 的训练损失就是它的负值除以 $n$（每词元平均交叉熵）。借助上一章的因果掩码，一次前向就同时算出所有 $n$ 个条件分布。
+
+设位置 $t$ 的输出向量为 $\bm z_t\in\R^V$（logits），$\bm p_t=\softmax(\bm z_t)$，正确的下一个词元为 $y$。损失 $\ell=-\log p_{t,y}=-z_{t,y}+\log\sum_k e^{z_{t,k}}$。对 $z_{t,j}$ 求偏导：
+\begin{equation}
+\frac{\partial\ell}{\partial z_{t,j}}=-\delta_{jy}+\frac{e^{z_{t,j}}}{\sum_k e^{z_{t,k}}}=p_{t,j}-\delta_{jy},
+\qquad\text{即}\quad \nabla_{\bm z_t}\ell=\bm p_t-\bm e_y .
+\label{eq:adv-11-ce-grad}
+\end{equation}
+梯度就是“预测分布减去正确答案的独热向量”，形式非常简单，这也是 softmax 与交叉熵总是配对使用的原因。
+
+\paragraph{2. 掩码语言模型（MLM）目标。}
+随机选出一个位置集合 $\mathcal M$，把 $\bm x$ 破坏成 $\tilde{\bm x}$，训练目标为
+\begin{equation}
+\mathcal L_{\text{MLM}}(\theta)=-\,\mathbb E_{\mathcal M,\tilde{\bm x}}\Big[\sum_{i\in\mathcal M}\log p_\theta(x_i\mid\tilde{\bm x})\Big].
+\label{eq:adv-11-mlm}
+\end{equation}
+与 \eqref{eq:adv-11-clm} 对比有三点不同：
+\begin{enumerate}
+  \item 条件里是\textbf{双向}的上下文 $\tilde{\bm x}$，因此表示更适合理解类任务。
+  \item 被遮住的各个词元\textbf{被分别预测}，相当于假设它们在给定上下文时条件独立。例如 “\texttt{[MASK] [MASK]} 是美国的一座城市”，两个位置可能分别预测出 “New” 和 “Francisco”，单独看都合理，合起来却不对。因此 \eqref{eq:adv-11-mlm} 不是 $\log p(\bm x)$ 的分解，BERT 不能直接给出一句话的概率，也不便于从左到右生成。
+  \item 每条序列只有约 15\% 的位置产生损失，而 CLM 几乎每个位置都产生损失。在相同算力下，MLM 得到的训练信号更少，这就是 ELECTRA 让模型判断\textbf{每个}词元是否被替换的动机。
+\end{enumerate}
+
+\paragraph{3. 为什么是 80\%/10\%/10\%。}
+被选中的 15\% 词元中，80\% 换成 \texttt{[MASK]}，10\% 换成随机词元，10\% 不变。折算到所有词元：$15\%\times80\%=12\%$ 被遮住，$1.5\%$ 被随机替换，$1.5\%$ 保持原样但仍要预测。
+
+设想反过来，如果被选中的词元\textbf{全部}换成 \texttt{[MASK]}：
+\begin{itemize}
+  \item 模型只在看到 \texttt{[MASK]} 的位置才被要求输出东西；对于看得见的普通词元，损失从不要求它的顶层表示“记住自己是谁”。可微调时输入里根本没有 \texttt{[MASK]}，下游任务用到的恰恰是这些普通位置的表示。这就是预训练和微调之间的\textbf{分布不匹配}。
+  \item 加入“10\% 不变”：模型在看得见的普通词元上也要输出正确答案，这迫使普通位置的表示保留该词元本身的信息。
+  \item 只加“不变”还不够：如果被选中的可见词元总是正确的，模型直接“抄”输入就是最优策略。加入“10\% 随机”后，模型不能确定任何可见词元一定可信，只好对\textbf{每个}位置都结合上下文形成判断。随机替换只影响 1.5\% 的词元，对语言理解的伤害很小。
+\end{itemize}
+BERT 论文附录的消融实验报告，混合策略整体上最好，而只用 \texttt{[MASK]} 的方案在直接使用特征（不微调）的设定下损失更明显，这与上面的分析一致。
+
+\paragraph{4. 微调时加的“头”。}
+设编码器最后一层第 $i$ 个位置的向量为 $\bm h_i\in\R^d$，\texttt{[CLS]} 的向量为 $\bm h_{\text{CLS}}$。
+\begin{itemize}
+  \item \textbf{句子分类}（$K$ 类）：$p(y\mid\bm x)=\softmax(W\bm h_{\text{CLS}}+\bm b)$，$W\in\R^{K\times d}$，新增 $Kd+K$ 个参数。
+  \item \textbf{序列标注}：同一个 $W$ 作用在每个 $\bm h_i$ 上。
+  \item \textbf{抽取式问答}（SQuAD）：学两个向量 $\bm s,\bm e\in\R^d$。起点分布 $P_{\text{start}}(i)=\softmax_i(\bm s\cdot\bm h_i)$，终点分布 $P_{\text{end}}(j)=\softmax_j(\bm e\cdot\bm h_j)$；答案片段 $[i,j]$ 的得分为 $\bm s\cdot\bm h_i+\bm e\cdot\bm h_j$，在 $j\ge i$ 的范围内取最大。只新增 $2d$ 个参数。
+\end{itemize}
+微调时，新头和整个预训练网络的参数一起用交叉熵和很小的学习率训练。
+
+\paragraph{5. 训练算力约为 $6ND$。}
+设模型有 $N$ 个参数（主要在矩阵乘法里），训练 $D$ 个词元。
+\begin{itemize}
+  \item \textbf{前向}：对线性层 $\bm y=W\bm x$，$W$ 中每个元素对每个词元做一次乘加，即 2 FLOPs，所以前向约 $2N$ FLOPs/词元。
+  \item \textbf{反向}：需要两样东西。对输入的梯度 $\partial\ell/\partial\bm x=W^\top\bm g$，又是每个权重一次乘加，$2N$；对权重的梯度 $\partial\ell/\partial W=\bm g\bm x^\top$，同样 $2N$。合计 $4N$。
+\end{itemize}
+\begin{equation}
+C_{\text{train}}\approx(2N+4N)\,D=6ND .
+\label{eq:adv-11-6nd}
+\end{equation}
+这里忽略了注意力分数部分（上一章 \eqref{eq:adv-10-flops} 说明它只在 $n>6d$ 时才显著）以及层归一化、softmax 等小项。例：$N=1.75\times10^{11}$、$D=3\times10^{11}$ 时 $C\approx3.15\times10^{23}$，与 GPT-3 论文报告的训练算力处在同一数量级。
+
+\subsection{复杂度分析}
+
+符号同上一章：$n$ 为序列长度，$d$ 为宽度，$L$ 为层数，$N\approx12Ld^2$。
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+& CLM（GPT） & MLM（BERT） & 替换检测（ELECTRA）\\
+\midrule
+注意力方向 & 只看左边 & 双向 & 双向\\
+每条序列产生损失的位置 & $n-1$ & $\approx0.15n$ & $n$\\
+每步训练计算 & $\approx6Nn$ & $\approx6Nn$ & 判别器 $6Nn$ + 小生成器\\
+能否直接生成 & 能 & 不便 & 不便\\
+给出 $p(\bm x)$ & 精确 & 不能 & 不能\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+  \item 一次前向的代价（不计注意力）约 $2Nn$；一次训练步约 $6Nn$。MLM 和 CLM 每步算力几乎相同，但 MLM 只从约 15\% 的位置拿到信号。
+  \item \textbf{微调}的总代价仍是 $6ND_{\text{ft}}$，但 $D_{\text{ft}}$ 通常比预训练的 $D$ 小几个数量级，所以一块 GPU 就够。
+  \item \textbf{推理}：分类只需一次前向，$O(L(n^2d+nd^2))$；生成 $m$ 个新词元，在有 KV 缓存时总计约 $2Nm$ 加上注意力的 $O(Lm(n+m)d)$。
+\end{itemize}
+
+\subsection{PyTorch 实现：训练一个迷你字符级 GPT}
+
+下面的程序在一小段重复的英文文本上训练一个 2 层、宽度 64 的字符级 GPT 300 步，打印损失，用 \eqref{eq:adv-11-6nd} 估算训练算力，最后采样一段文本。为了能独立运行，注意力部分直接调用 PyTorch 自带的多头注意力模块（\texttt{nn.MultiheadAttention}）并传入因果掩码，结构与上一章的解码器块相同；输出层与输入词向量共享权重（GPT-2 的做法）。
+
+\begin{lstlisting}
+import math, time
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+torch.set_num_threads(1)   # small model: one thread is fastest
+text = ("the cat sat on the mat. the dog sat on the log. "
+        "a cat and a dog met on the mat. the dog ran to the log and the cat ran too. ") * 40
+chars = sorted(set(text))
+stoi = {c: i for i, c in enumerate(chars)}
+data = torch.tensor([stoi[c] for c in text])
+V, n_ctx, d, h, L = len(chars), 32, 64, 4, 2
+
+class Block(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.ln1, self.ln2 = nn.LayerNorm(d), nn.LayerNorm(d)
+        self.attn = nn.MultiheadAttention(d, h, batch_first=True)
+        self.ffn = nn.Sequential(nn.Linear(d, 4 * d), nn.GELU(), nn.Linear(4 * d, d))
+    def forward(self, x):
+        n = x.size(1)
+        mask = torch.triu(torch.ones(n, n, dtype=torch.bool), 1)   # True = blocked
+        a = self.ln1(x)
+        x = x + self.attn(a, a, a, attn_mask=mask, need_weights=False)[0]
+        return x + self.ffn(self.ln2(x))
+
+class TinyGPT(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.tok = nn.Embedding(V, d)
+        self.pos = nn.Embedding(n_ctx, d)          # learned positions, as in GPT-2
+        self.blocks = nn.Sequential(*[Block() for _ in range(L)])
+        self.ln_f = nn.LayerNorm(d)
+        nn.init.normal_(self.tok.weight, std=0.02)   # GPT-2 style small init
+        nn.init.normal_(self.pos.weight, std=0.02)
+    def forward(self, idx):
+        x = self.tok(idx) + self.pos(torch.arange(idx.size(1)))
+        x = self.ln_f(self.blocks(x))
+        return x @ self.tok.weight.T               # tied output embedding
+
+def batch(bs=32):
+    i = torch.randint(len(data) - n_ctx - 1, (bs,))
+    x = torch.stack([data[j:j + n_ctx] for j in i])
+    y = torch.stack([data[j + 1:j + n_ctx + 1] for j in i])   # shift by one
+    return x, y
+
+@torch.no_grad()
+def sample(model, prompt, steps=60):
+    idx = torch.tensor([[stoi[c] for c in prompt]])
+    for _ in range(steps):
+        logits = model(idx[:, -n_ctx:])[:, -1]
+        nxt = torch.multinomial(F.softmax(logits / 0.8, -1), 1)
+        idx = torch.cat([idx, nxt], 1)
+    return "".join(chars[i] for i in idx[0].tolist())
+
+model = TinyGPT()
+N = sum(p.numel() for p in model.parameters())
+print(f"vocab={V} params={N} uniform-guess loss=ln(V)={math.log(V):.3f}")
+opt = torch.optim.AdamW(model.parameters(), lr=3e-3)
+t0 = time.time()
+for step in range(301):
+    x, y = batch()
+    loss = F.cross_entropy(model(x).reshape(-1, V), y.reshape(-1))
+    opt.zero_grad(); loss.backward(); opt.step()
+    if step % 50 == 0:
+        print(f"step {step:3d}  loss {loss.item():.3f}", flush=True)
+tokens_seen = 301 * 32 * n_ctx
+print(f"time {time.time() - t0:.1f}s, tokens seen {tokens_seen}, "
+      f"approx train FLOPs 6ND = {6 * N * tokens_seen:.2e}")
+model.eval()
+print("sample:", repr(sample(model, "the ")))
+\end{lstlisting}
+
+\paragraph{实际运行结果。} 词表只有 15 个字符，参数 103{,}104 个；随机猜测的损失为 $\ln15\approx2.708$。在 CPU 上训练用时约 5--7 秒（视机器负载而定）。观察到的损失：第 0 步 2.729（几乎等于随机猜测，说明小初始化是对的），第 50 步 0.542，第 100 步 0.147，第 150 步 0.106，第 200 步 0.099，第 250 步 0.088，第 300 步 0.092。共看过 308{,}224 个词元，$6ND\approx1.91\times10^{11}$ FLOPs。从 “\texttt{the }” 开始采样得到 \texttt{'the mat. the dog ran to the log and the cat ran too. the cat sat'}。注意：语料是同几句话重复 40 遍，模型基本是把它背了下来，损失低并不代表能泛化到新句子（见练习 6）。如果最初不缩小词向量初始化，共享权重会让初始 logits 很大，第 0 步损失会远高于 $\ln V$。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Devlin, Chang, Lee \& Toutanova (2019). BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding}]
+\textbf{问题}：GPT-1 和 ELMo 的语言模型本质上是单向的（ELMo 是两个单向模型拼接），而很多理解任务需要同时看左右两边。
+
+\textbf{核心想法}：用“完形填空”式的掩码语言模型代替从左到右的语言模型，从而训练一个真正双向的深层 Transformer 编码器；再加下一句预测任务学习句间关系。
+
+\textbf{怎么做}：WordPiece 分词；\texttt{[CLS]}、\texttt{[SEP]} 和段落嵌入；15\% 掩码与 80/10/10 规则；在图书语料和英文维基百科上预训练；下游任务只加一个很小的输出层并微调全部参数。
+
+\textbf{成果}：论文报告在 GLUE、SQuAD、SWAG 等十一项任务上刷新了当时的最好成绩，并通过消融说明双向性和模型规模的重要性。
+
+\textbf{局限与后续}：RoBERTa 发现去掉 NSP、训练更久更好；预训练中的 \texttt{[MASK]} 带来分布不匹配；MLM 只在 15\% 位置产生信号；不能自然地生成文本。
+
+\textbf{阅读重点}：图 1（预训练与微调的统一结构）；第 3.1 节的掩码过程；附录中掩码策略和训练步数的消融。
+
+链接：\href{https://aclanthology.org/N19-1423/}{ACL Anthology N19-1423}；\href{https://arxiv.org/abs/1810.04805}{arXiv:1810.04805}
+\end{paperbox}
+
+\begin{paperbox}[title={Radford, Wu, Child, Luan, Amodei \& Sutskever (2019). Language Models are Unsupervised Multitask Learners (GPT-2)}]
+\textbf{问题}：能不能不针对任务微调，只靠一个足够好的语言模型就完成各种任务？
+
+\textbf{核心想法}：任务本身可以写成文本，例如在文章后接 “TL;DR:” 让模型续写摘要。一个在多样化网页文本上训练的大语言模型，为了预测好下一个词，会顺带学会这些任务。
+
+\textbf{怎么做}：收集 WebText（来自 Reddit 上获得一定点赞的外链网页）；字节级 BPE，避免未知字符；从 1.17 亿到 15 亿参数的四种规模；pre-norm 等结构调整；零样本评测。
+
+\textbf{成果}：论文报告在多个语言建模数据集（如 LAMBADA）上零样本就超过了当时的最好结果，并且多项任务的表现随模型变大而稳定提升。它还用 8-gram 的布隆过滤器检查了测试集与 WebText 的重叠，这正是下一章讲的“数据污染”检查。
+
+\textbf{局限与后续}：在摘要、翻译、问答上，零样本表现仍远低于有监督系统；GPT-3 把规模再放大约百倍，转向少样本提示。
+
+\textbf{阅读重点}：第 2 节把“任务”写成条件概率 $p(\text{output}\mid\text{input},\text{task})$ 的论述；规模与性能的关系图；第 4 节记忆与泛化的分析。
+
+链接：\href{https://cdn.openai.com/better-language-models/language_models_are_unsupervised_multitask_learners.pdf}{OpenAI 技术报告（PDF）}
+\end{paperbox}
+
+\begin{paperbox}[title={Raffel et al. (2020). Exploring the Limits of Transfer Learning with a Unified Text-to-Text Transformer (T5)}]
+\textbf{问题}：预训练方法五花八门（架构、目标、数据、微调方式各不相同），很难判断哪些选择真正重要。
+
+\textbf{核心想法}：把所有任务统一成“文本进、文本出”，在同一个框架下做大规模、控制变量的对比实验。
+
+\textbf{怎么做}：构造清洗过的网页语料 C4；比较编码器--解码器、仅解码器、前缀语言模型三种结构；比较语言模型、BERT 式去噪、片段破坏（span corruption）等目标；比较数据规模、多任务训练和模型规模；最后把最好的选择组合起来放大到 110 亿参数。
+
+\textbf{成果}：论文报告在它的对比中，编码器--解码器配合片段破坏目标效果最好，最大的模型在 GLUE、SuperGLUE 等多个基准上达到当时最好水平。
+
+\textbf{局限与后续}：主要面向英文（后来有多语言版 mT5）；实验昂贵，结论依赖于其特定设置；生成式大模型时代，仅解码器结构因扩展性和通用性成为主流。
+
+\textbf{阅读重点}：第 3 节作为“实验设计范本”的逐项对比表；片段破坏目标的具体格式（哨兵词元）。
+
+链接：\href{https://arxiv.org/abs/1910.10683}{arXiv:1910.10683}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+一条长度为 512 的序列按 BERT 规则做掩码。平均有多少个位置被选中？其中各有多少个变成 \texttt{[MASK]}、随机词元、保持不变？
+\end{exercise}
+\begin{solution}
+选中 $512\times0.15=76.8$ 个。其中 \texttt{[MASK]} $76.8\times0.8=61.44$ 个，随机词元 $7.68$ 个，不变 $7.68$ 个。（实际实现中每次是随机抽样，这些是期望值。）
+\end{solution}
+
+\begin{exercise}
+从 $\ell=-\log\softmax(\bm z)_y$ 出发，验证公式 \eqref{eq:adv-11-ce-grad}，并说明梯度各分量之和为多少，以及这有什么含义。
+\end{exercise}
+\begin{solution}
+$\ell=-z_y+\log\sum_ke^{z_k}$。对 $z_j$ 求导：第一项给出 $-\delta_{jy}$；第二项给出 $e^{z_j}/\sum_ke^{z_k}=p_j$。所以 $\partial\ell/\partial z_j=p_j-\delta_{jy}$。各分量之和 $=\sum_jp_j-1=0$。含义：给所有 logits 加同一个常数不改变 softmax，所以沿 $(1,\dots,1)$ 方向的梯度为零；梯度只会把概率从错误类别“搬”到正确类别。
+\end{solution}
+
+\begin{exercise}
+用 $C\approx6ND$ 估算：一个 70 亿参数的模型在 2 万亿词元上训练需要多少 FLOPs？如果每块加速卡实际能持续 $4\times10^{14}$ FLOP/s，需要多少“卡时”？用 1024 块卡大约要几天？
+\end{exercise}
+\begin{solution}
+$C=6\times7\times10^9\times2\times10^{12}=8.4\times10^{22}$ FLOPs。单卡需要 $8.4\times10^{22}/(4\times10^{14})=2.1\times10^8$ 秒 $\approx58{,}333$ 卡时。1024 块卡并行（假设理想扩展）：$58{,}333/1024\approx57$ 小时，约 2.4 天。实际中通信、故障重启等开销会使时间更长。
+\end{solution}
+
+\begin{exercise}
+对 BERT-base（$d=768$）做抽取式问答微调，新增多少参数？给定长度 $n$ 的段落和起点、终点得分，在“$j\ge i$ 且答案长度不超过 $\ell_{\max}$”的约束下找最佳片段，朴素算法和更好的算法各需多少时间？
+\end{exercise}
+\begin{solution}
+新增 $\bm s,\bm e$ 两个向量，共 $2\times768=1536$ 个参数（若各加一个偏置，则多 2 个，但偏置在 softmax 中会被抵消，通常不用）。朴素做法枚举所有满足约束的 $(i,j)$，$O(n\,\ell_{\max})$；不限长度时为 $O(n^2)$。不限长度时可以做到 $O(n)$：从左到右扫描 $j$，维护 $\max_{i\le j}(\bm s\cdot\bm h_i)$ 的前缀最大值，每个 $j$ 的最佳得分为该前缀最大值加 $\bm e\cdot\bm h_j$。有长度上限时可用单调队列维护滑动窗口最大值，同样 $O(n)$。
+\end{solution}
+
+\begin{exercise}
+（编程）把实现改成一个迷你 MLM：去掉因果掩码，并写一个按 80/10/10 规则破坏输入的函数，只在被选中的位置计算损失。写出关键代码。
+\end{exercise}
+\begin{solution}
+假设词表中新增一个编号为 \texttt{MASK\_ID} 的特殊词元（词表大小相应加 1）。
+\begin{lstlisting}
+def mlm_corrupt(x, p=0.15):
+    sel = torch.rand(x.shape) < p                      # positions to predict
+    r = torch.rand(x.shape)
+    x_in = x.clone()
+    x_in[sel & (r < 0.8)] = MASK_ID                    # 80%: [MASK]
+    rnd = sel & (r >= 0.8) & (r < 0.9)                 # 10%: random token
+    x_in[rnd] = torch.randint(V, (int(rnd.sum()),))
+    target = torch.where(sel, x, torch.full_like(x, -100))   # -100 = ignored
+    return x_in, target                                # remaining 10%: unchanged
+
+x_in, target = mlm_corrupt(x)
+logits = model(x_in)                                   # block without attn_mask
+loss = F.cross_entropy(logits.reshape(-1, V + 1), target.reshape(-1),
+                       ignore_index=-100)
+\end{lstlisting}
+注意：输入和目标不再错开一位；\texttt{Block} 调用 \texttt{self.attn} 时不传 \texttt{attn\_mask}，变成双向注意力。
+\end{solution}
+
+\begin{exercise}
+（开放题）实验中初始损失 2.729 为什么接近 $\ln15$？最终损失约 0.09 对应的困惑度是多少？能否据此说模型“学会了英语”？应该怎样改进实验来区分“记忆”和“泛化”？
+\end{exercise}
+\begin{solution}
+初始化很小时，所有 logits 接近相等，预测接近均匀分布，交叉熵约为 $\ln V=\ln15\approx2.708$。最终困惑度 $e^{0.09}\approx1.09$，即平均每一步只在约 1.09 个字符间犹豫。但语料是同一段话重复 40 次，训练集中出现过的上下文几乎决定了下一个字符，所以这主要是记忆。要区分，应该划分出模型从未见过的验证文本（例如用相同词汇写的新句子），在验证集上报告损失；还可以像 GPT-2 论文那样检查验证文本与训练文本的 $n$-gram 重叠（下一章）。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Jurafsky \& Martin，《Speech and Language Processing》第 3 版草稿中关于掩码语言模型和大语言模型的章节：\url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item nanoGPT（\url{https://github.com/karpathy/nanoGPT}），Karpathy 写的简洁 GPT 训练代码库。
+  \item Kaplan et al. (2020) 的规模定律论文对 $6ND$ 估算有更细致的推导：\href{https://arxiv.org/abs/2001.08361}{arXiv:2001.08361}
+\end{itemize}

@@ -11,6 +11,9 @@ digraph KG {
     gd [label="梯度下降\nGradient descent / SGD", fillcolor="#E8E8E8"];
     entropy [label="熵与交叉熵\nEntropy & cross-entropy", fillcolor="#E8E8E8"];
     mle [label="最大似然估计\nMaximum likelihood", fillcolor="#E8E8E8"];
+    kl [label="KL 散度\nKL divergence", fillcolor="#E8E8E8"];
+    autodiff [label="自动微分\nAutomatic differentiation", fillcolor="#E8E8E8"];
+    map [label="MAP 与共轭先验\nMAP & conjugate priors", fillcolor="#E8E8E8"];
   }
   subgraph cluster_classic { label="经典统计 NLP"; style="rounded,dashed"; color="#999999"; fontsize=15;
     token [label="分词\nTokenization", fillcolor="#FFE0B2"];
@@ -25,6 +28,8 @@ digraph KG {
     logreg [label="逻辑回归\nLogistic regression", fillcolor="#FFE0B2"];
     softmax [label="Softmax\nSoftmax", fillcolor="#FFE0B2"];
     reg [label="正则化\nRegularization", fillcolor="#FFE0B2"];
+    zipf [label="Zipf 与 Heaps 定律\nZipf's and Heaps' laws", fillcolor="#FFE0B2"];
+    kn [label="Kneser-Ney 平滑\nKneser-Ney smoothing", fillcolor="#FFE0B2"];
   }
   subgraph cluster_repr { label="表示学习"; style="rounded,dashed"; color="#999999"; fontsize=15;
     onehot [label="独热向量\nOne-hot vector", fillcolor="#C8E6C9"];
@@ -36,6 +41,7 @@ digraph KG {
     ffnn [label="前馈神经网络\nFeed-forward NN", fillcolor="#C8E6C9"];
     backprop [label="反向传播\nBackpropagation", fillcolor="#C8E6C9"];
     ctxemb [label="上下文词向量\nContextual embeddings", fillcolor="#C8E6C9"];
+    init [label="参数初始化 (Xavier/He)\nInitialization (Xavier/He)", fillcolor="#C8E6C9"];
   }
   subgraph cluster_seq { label="序列模型"; style="rounded,dashed"; color="#999999"; fontsize=15;
     tagging [label="序列标注 (POS/NER)\nSequence tagging", fillcolor="#B3E5FC"];
@@ -49,19 +55,33 @@ digraph KG {
     decode [label="解码策略\nDecoding (beam, top-p)", fillcolor="#B3E5FC"];
     bleu [label="BLEU\nBLEU", fillcolor="#B3E5FC"];
     attn [label="注意力机制\nAttention", fillcolor="#B3E5FC"];
+    fwdbwd [label="前向-后向算法\nForward-backward", fillcolor="#B3E5FC"];
+    em [label="EM / Baum-Welch\nEM / Baum-Welch", fillcolor="#B3E5FC"];
+    bptt [label="随时间反向传播\nBPTT", fillcolor="#B3E5FC"];
+    gradclip [label="梯度裁剪\nGradient clipping", fillcolor="#B3E5FC"];
+    semiring [label="半环动态规划\nSemiring DP", fillcolor="#B3E5FC"];
   }
   subgraph cluster_struct { label="句法结构"; style="rounded,dashed"; color="#999999"; fontsize=15;
     cfg [label="上下文无关文法\nCFG / PCFG", fillcolor="#D7CCC8"];
     cky [label="CKY 算法\nCKY", fillcolor="#D7CCC8"];
     dep [label="依存句法\nDependency parsing", fillcolor="#D7CCC8"];
     shiftreduce [label="移进-归约\nTransition-based", fillcolor="#D7CCC8"];
+    chomsky [label="Chomsky 层级\nChomsky hierarchy", fillcolor="#D7CCC8"];
+    insideout [label="内向-外向算法\nInside-outside algorithm", fillcolor="#D7CCC8"];
+    mst [label="最大生成树 (Chu-Liu/Edmonds)\nMaximum spanning tree (Chu-Liu/Edmonds)", fillcolor="#D7CCC8"];
   }
   selfattn [label="自注意力", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   bpe [label="子词 BPE", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   bert [label="BERT (掩码 LM)", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   dense [label="稠密检索", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  contrast [label="对比学习", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   bench [label="基准测试", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   ssm [label="状态空间模型", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  linattn [label="线性注意力", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  sigtest [label="显著性检验", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  swiglu [label="门控激活 SwiGLU", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  policygrad [label="策略梯度 (REINFORCE)", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
+  zeroshot [label="零样本分类", fillcolor="white", color="#BBBBBB", fontcolor="#777777", style="rounded,dashed,filled", fontsize=10];
   prob -> bayes [label="基础"];
   prob -> lm [label="基础"];
   prob -> mle [label="基础"];
@@ -118,4 +138,41 @@ digraph KG {
   ctxemb -> dense [label="编码器", style=dashed, color="#AAAAAA"];
   prf -> bench [label="指标", style=dashed, color="#AAAAAA"];
   rnn -> ssm [label="思想相近", style=dashed, color="#AAAAAA"];
+  entropy -> kl [label="推广"];
+  kl -> mle [label="等价于"];
+  deriv -> autodiff [label="自动化"];
+  autodiff -> backprop [label="反向模式"];
+  zipf -> smooth [label="导致稀疏"];
+  zipf -> bpe [label="词表增长", style=dashed, color="#AAAAAA"];
+  chomsky -> cfg [label="包含"];
+  chomsky -> ngram [label="有限状态"];
+  smooth -> kn [label="最佳方法"];
+  kn -> ppl [label="降低"];
+  mle -> map [label="加先验"];
+  map -> smooth [label="解释"];
+  map -> reg [label="解释"];
+  init -> ffnn [label="训练前提"];
+  init -> vanish [label="缓解"];
+  w2v -> ppmi [label="隐式分解"];
+  hmm -> fwdbwd [label="算法"];
+  viterbi -> fwdbwd [label="同为 DP"];
+  fwdbwd -> em [label="用于"];
+  mle -> em [label="推广"];
+  em -> hmm [label="训练"];
+  fwdbwd -> crf [label="用于"];
+  backprop -> bptt [label="推广"];
+  bptt -> rnn [label="训练"];
+  bptt -> vanish [label="问题"];
+  gradclip -> vanish [label="缓解爆炸"];
+  ffnn -> swiglu [label="改进", style=dashed, color="#AAAAAA"];
+  prob -> sigtest [label="基础", style=dashed, color="#AAAAAA"];
+  cky -> insideout [label="max 换成 sum"];
+  insideout -> cfg [label="估计"];
+  dep -> mst [label="方法"];
+  softmax -> contrast [label="损失", style=dashed, color="#AAAAAA"];
+  logreg -> zeroshot [label="思想相近", style=dashed, color="#AAAAAA"];
+  viterbi -> semiring [label="推广"];
+  cky -> semiring [label="推广"];
+  linattn -> rnn [label="思想相近", style=dashed, color="#AAAAAA"];
+  mle -> policygrad [label="加权版本", style=dashed, color="#AAAAAA"];
 }

@@ -1,0 +1,314 @@
+\advsection{n-gram 的最大似然、困惑度与 Kneser--Ney 平滑}
+\label{sec:adv-03}
+
+本节假设你熟悉多元微积分（含拉格朗日乘子法）和概率，并已读过本章入门部分以及第 1 章进阶部分关于交叉熵与 KL 散度的推导。入门部分给出了“数数就是最大似然”“困惑度越低越好”“Kneser--Ney 效果最好”这几个结论；这里把它们一一推导出来，并亲手实现一个插值 Kneser--Ney 二元模型。
+
+\subsection{完整推导}
+
+\paragraph{1. n-gram 的最大似然估计（拉格朗日乘子法）。}
+以二元模型为例。参数是条件概率 $\theta_{w\mid v}=P(w\mid v)$，对每个上下文 $v$ 满足 $\sum_w\theta_{w\mid v}=1$，$\theta_{w\mid v}\ge0$。训练语料中二元组 $(v,w)$ 出现 $c(v,w)$ 次，记 $c(v)=\sum_wc(v,w)$（$v$ 作为上下文出现的次数）。语料的对数似然为
+\[
+\ell(\theta)=\sum_{v,w}c(v,w)\log\theta_{w\mid v}.
+\]
+对每个上下文 $v$ 引入一个乘子 $\lambda_v$，拉格朗日函数为
+\[
+\mathcal L(\theta,\lambda)=\sum_{v,w}c(v,w)\log\theta_{w\mid v}-\sum_v\lambda_v\Big(\sum_w\theta_{w\mid v}-1\Big).
+\]
+对 $\theta_{w\mid v}$ 求偏导并令其为零：
+\[
+\frac{c(v,w)}{\theta_{w\mid v}}-\lambda_v=0\quad\Longrightarrow\quad\theta_{w\mid v}=\frac{c(v,w)}{\lambda_v}.
+\]
+代回约束 $\sum_w\theta_{w\mid v}=1$ 得 $\lambda_v=\sum_wc(v,w)=c(v)$，所以
+\begin{equation}
+\hat\theta_{w\mid v}=\frac{c(v,w)}{c(v)} .
+\label{eq:adv-03-mle}
+\end{equation}
+这是全局最大值而不只是驻点：$\log$ 是凹函数，非负系数的和仍是凹函数，约束是线性的，凹函数在凸集上的驻点就是最大点。注意不同上下文的参数互不耦合，问题拆成了 $|V|$ 个独立的小问题。$c(v,w)=0$ 时 $\hat\theta_{w\mid v}=0$，这正是入门部分“他 爱 猫”概率为零的根源：最大似然把所有概率都给了见过的事件。从第 1 章进阶部分的角度看，\eqref{eq:adv-03-mle} 让模型分布与经验分布的 KL 为零，因而对训练数据“过拟合”到极致。
+
+\paragraph{2. 困惑度就是 $2^{\text{交叉熵}}$。}
+设测试文本共有 $M$ 个被预测的词（含 \texttt{</s>}），模型对第 $t$ 个词给出概率 $q_t=q(w_t\mid\text{前文})$。每词交叉熵（以比特计）为
+\[
+H=-\frac1M\sum_{t=1}^M\log_2q_t ,
+\]
+困惑度定义为
+\begin{equation}
+\mathrm{PPL}=2^{H}=\Big(\prod_{t=1}^Mq_t\Big)^{-1/M}.
+\label{eq:adv-03-ppl}
+\end{equation}
+第二个等号只需把 $2^{-\frac1M\sum\log_2q_t}$ 写回乘积。所以困惑度是“每个词概率的倒数”的几何平均。几条推论：(i) 对词表上的均匀模型 $q_t=1/|V|$，$\mathrm{PPL}=|V|$，困惑度可以理解为“等效的分支数”；(ii) $\mathrm{PPL}\ge1$，等号当且仅当每个词都以概率 1 被预测；(iii) 用自然对数时 $\mathrm{PPL}=e^{H_{\text{nats}}}$，数值完全一样，底数无关紧要；(iv) 由第 2 章进阶部分，测试集足够大时交叉熵是熵率的上界，所以 $\log_2\mathrm{PPL}$ 给出了“这门语言每词至少多少比特”的上界估计。只要有一个 $q_t=0$，乘积为 0，困惑度为无穷大，这就是为什么必须平滑。
+
+\paragraph{3. Good--Turing：留一法的直觉。}
+设样本共有 $N$ 个词例，$N_c$ 表示恰好出现 $c$ 次的词型个数（所以 $\sum_ccN_c=N$）。问题：下一个词是“从没见过的词”的概率是多少？
+
+\textbf{留一法}（leave-one-out）论证：把每个词例轮流拿出来当“下一个词”，其余 $N-1$ 个当训练数据。被拿出的词例在其余数据中“没见过”，当且仅当它原本只出现 1 次；这样的词例共 $N_1$ 个。所以
+\begin{equation}
+P(\text{未见过})\approx\frac{N_1}{N}.
+\label{eq:adv-03-gt0}
+\end{equation}
+同理，被拿出的词例在其余数据中恰好见过 $c$ 次，当且仅当它原本出现 $c+1$ 次，这样的词例共 $(c+1)N_{c+1}$ 个；这部分概率质量 $(c+1)N_{c+1}/N$ 应平分给“见过 $c$ 次”的 $N_c$ 个词型。于是每个见过 $c$ 次的词型应被当作出现了
+\begin{equation}
+c^*=(c+1)\frac{N_{c+1}}{N_c}
+\label{eq:adv-03-gt}
+\end{equation}
+次，概率为 $c^*/N$。这就是 \textbf{Good--Turing 估计}。它的缺点是 $N_c$ 在 $c$ 较大时很嘈杂，甚至为 0（会把 $c^*$ 变成 0），实际使用时要先把 $N_c$ 关于 $c$ 平滑（Gale 与 Sampson 的 Simple Good--Turing）。Good--Turing 给出的重要经验是：$c-c^*$（“折扣”）对中高频计数大致是一个常数。Church 与 Gale（1991）在新闻语料上用留出数据估计也观察到，出现 2 次及以上的二元组，在留出数据中的平均次数大约等于训练次数减 0.75。这启发了下面的\textbf{绝对折扣}（absolute discounting）。
+
+\paragraph{4. 插值 Kneser--Ney 二元模型。}
+绝对折扣从每个见过的二元组计数中减去固定的 $d\in(0,1]$，把省下的质量按某个低阶分布 $\beta(\cdot)$ 分出去：
+\begin{equation}
+P_{\mathrm{KN}}(w\mid v)=\frac{\max\big(c(v,w)-d,0\big)}{c(v)}+\frac{d\,N_{1+}(v\,\bullet)}{c(v)}\;\beta(w),
+\label{eq:adv-03-kn}
+\end{equation}
+其中 $N_{1+}(v\,\bullet)=|\{w:c(v,w)>0\}|$ 是 $v$ 后面出现过的不同词的个数。
+
+\emph{归一化。}因为 $d\le1\le c(v,w)$ 对所有见过的二元组成立，$\sum_w\max(c(v,w)-d,0)=c(v)-d\,N_{1+}(v\,\bullet)$。若 $\sum_w\beta(w)=1$，则
+\[
+\sum_wP_{\mathrm{KN}}(w\mid v)=\frac{c(v)-dN_{1+}(v\,\bullet)}{c(v)}+\frac{dN_{1+}(v\,\bullet)}{c(v)}=1 .
+\]
+
+\emph{低阶分布从何而来。}朴素的选择是一元频率 $\beta(w)=c(w)/N$。Kneser 和 Ney 的洞见是：$\beta$ 只在高阶证据不足时起作用，应当专门为这种情况设计。他们要求模型保持一元边缘分布与数据一致：
+\[
+\sum_v\hat p(v)\,P_{\mathrm{KN}}(w\mid v)=\hat p(w),\qquad \hat p(v)=\frac{c(v)}{T},\ \ \hat p(w)=\frac{c(\bullet\,w)}{T},
+\]
+$T$ 为二元组总数，$c(\bullet\,w)=\sum_vc(v,w)$。把 \eqref{eq:adv-03-kn} 代入并乘以 $T$：
+\[
+\sum_{v:\,c(v,w)>0}\big(c(v,w)-d\big)+d\,\beta(w)\sum_vN_{1+}(v\,\bullet)=c(\bullet\,w).
+\]
+左边第一项等于 $c(\bullet\,w)-d\,N_{1+}(\bullet\,w)$，其中 $N_{1+}(\bullet\,w)=|\{v:c(v,w)>0\}|$；又 $\sum_vN_{1+}(v\,\bullet)=N_{1+}(\bullet\,\bullet)$ 是不同二元组的总数。消去 $c(\bullet\,w)$ 得
+\begin{equation}
+\beta(w)=P_{\mathrm{cont}}(w)=\frac{N_{1+}(\bullet\,w)}{N_{1+}(\bullet\,\bullet)} .
+\label{eq:adv-03-cont}
+\end{equation}
+这就是入门部分说的“按它跟在多少种不同的词后面出现过来分配概率”，称为\textbf{接续概率}（continuation probability）。“Francisco”出现次数多，但 $N_{1+}(\bullet\,\text{Francisco})$ 很小（几乎只跟在 San 后面），所以它在陌生上下文里的概率很低。推导之所以如此干净，是因为我们用的是插值形式；Kneser 与 Ney 1995 年原文用的是回退形式，插值版本是 Chen 与 Goodman 的系统比较中发现更好的。
+
+\emph{处理未登录词。}若测试中出现训练时没见过的词，$P_{\mathrm{cont}}(w)=0$。一个原则性的办法是对最低阶再做一次同样的插值，用均匀分布兜底：
+\[
+P_{\mathrm{cont}}(w)=\frac{\max(N_{1+}(\bullet\,w)-d,0)}{N_{1+}(\bullet\,\bullet)}+\frac{d\,|\{w':N_{1+}(\bullet\,w')>0\}|}{N_{1+}(\bullet\,\bullet)}\cdot\frac1{|V|}.
+\]
+下面的代码就是这样实现的，\texttt{<unk>} 也在 $V$ 中。
+
+\emph{折扣的取值。}常用 Ney 等人的估计 $d=\frac{n_1}{n_1+2n_2}$，$n_1,n_2$ 为恰好出现 1 次、2 次的二元组\emph{类型}数。Chen 与 Goodman 的\textbf{修正 Kneser--Ney}（modified KN）对计数为 1、2、$\ge3$ 的 n-gram 用三个不同的折扣：令 $Y=\frac{n_1}{n_1+2n_2}$，$D_1=1-2Y\frac{n_2}{n_1}$，$D_2=2-3Y\frac{n_3}{n_2}$，$D_{3+}=3-4Y\frac{n_4}{n_3}$。高阶模型（三元及以上）递归地把 \eqref{eq:adv-03-kn} 中的 $\beta$ 换成低一阶的 KN 模型，只有最高阶用原始计数，较低阶都用接续计数。
+
+\subsection{复杂度分析}
+
+记训练语料长度为 $N$（词例），测试长度为 $M$，n-gram 阶数为 $n$，不同 n-gram 的个数为 $G\le\min(|V|^n,N)$，词向量维度为 $d_e$，隐藏层宽度为 $h$。
+
+\begin{center}\small
+\begin{tabular}{p{2.5cm}p{3.5cm}p{2.6cm}p{3.2cm}p{2.2cm}}
+\toprule
+方法 & 训练 & 每词查询 & 内存 & 未见事件\\
+\midrule
+MLE & $O(nN)$ & $O(n)$ & $O(G)$ & 概率为 0\\
+加 $k$ 平滑 & $O(nN)$ & $O(n)$ & $O(G)$ & 有，但分配粗糙\\
+线性插值 & $O(nN)$ + 在开发集上调 $\lambda$ & $O(n)$ & $O(G)$ & 有\\
+插值 KN & $O(nN)$（多统计接续计数） & $O(n)$ & $O(G)$ & 有，且分配合理\\
+神经 LM（Bengio 2003） & 每词 $O(nd_eh+h|V|)$，多轮 & $O(nd_eh+h|V|)$ & $O(|V|d_e+nd_eh+h|V|)$ & 天然泛化\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+说明：n-gram 的“查询”在哈希表中是期望 $O(1)$，阶数 $n$ 的因子来自逐级回退或插值；整份测试集的困惑度为 $O(nM)$。n-gram 的瓶颈是内存 $O(G)$，在网络规模语料上可达数十亿条，需要剪枝、量化或 Stupid Backoff 这样的简化。神经语言模型的瓶颈在输出 softmax 的 $O(h|V|)$，这推动了后来的层次 softmax、负采样（第 6 章）和子词词表（第 10 章）。
+
+\subsection{代码实现：插值 Kneser--Ney 二元模型}
+
+程序在 10 句玩具语料上训练，在 4 句留出句子上测困惑度（其中一句含训练中没有的词 \texttt{bird}），同时检查每个上下文下的概率和是否为 1，并与加一平滑对比。只用 Python 标准库。
+
+\begin{lstlisting}
+# Interpolated Kneser-Ney bigram LM vs. add-one, with held-out perplexity.
+import math
+from collections import Counter, defaultdict
+
+train = """the cat sat on the mat
+the dog sat on the rug
+a cat ate the fish
+the dog ate a bone
+my cat likes the mat
+a dog likes the park
+the cat saw a dog
+the dog saw the cat in the park
+my dog sat in the park
+a cat sat on my rug""".split("\n")
+test = """the cat sat in the park
+a dog ate the fish
+my cat saw the bone
+the bird sat on the mat""".split("\n")   # 'bird' never seen in training
+
+def pad(s):
+    return ["<s>"] + s.split() + ["</s>"]
+
+vocab = sorted({w for s in train for w in pad(s)} - {"<s>"}) + ["<unk>"]
+V = len(vocab)
+def norm(w):
+    return w if w in vocab or w == "<s>" else "<unk>"
+
+big = Counter((u, v) for s in train for u, v in zip(pad(s), pad(s)[1:]))
+ctx = Counter()                      # c(u) as a context
+follow = Counter()                   # N1+(u .)
+cont = Counter()                     # N1+(. w)
+for (u, w), c in big.items():
+    ctx[u] += c; follow[u] += 1; cont[w] += 1
+n_types = len(big)                   # N1+(. .)
+n1 = sum(1 for c in big.values() if c == 1)
+n2 = sum(1 for c in big.values() if c == 2)
+D = n1 / (n1 + 2 * n2)               # Ney et al. estimate of the discount
+
+def p_cont(w):
+    # lowest level: discounted continuation counts, interpolated with uniform
+    return max(cont[w] - D, 0) / n_types + D * len(cont) / n_types / V
+
+def p_kn(w, u):
+    if ctx[u] == 0:
+        return p_cont(w)
+    return max(big[(u, w)] - D, 0) / ctx[u] + D * follow[u] / ctx[u] * p_cont(w)
+
+def p_add1(w, u):
+    return (big[(u, w)] + 1) / (ctx[u] + V)
+
+def perplexity(p, sents):
+    logp, M = 0.0, 0
+    for s in sents:
+        toks = [norm(w) for w in pad(s)]
+        for u, w in zip(toks, toks[1:]):
+            logp += math.log2(p(w, u)); M += 1
+    return 2 ** (-logp / M), M
+
+print("V = %d, bigram types = %d, n1 = %d, n2 = %d, D = %.3f" % (V, n_types, n1, n2, D))
+for u in ["the", "cat", "<s>"]:
+    print("sum_w P_KN(w|%s) = %.6f" % (u, sum(p_kn(w, u) for w in vocab)))
+for w in ["mat", "park", "dog"]:
+    print("P_KN(%s|the) = %.4f   P_add1(%s|the) = %.4f" % (w, p_kn(w, "the"), w, p_add1(w, "the")))
+for name, p in [("add-one", p_add1), ("interp. KN", p_kn)]:
+    ppl, M = perplexity(p, test)
+    print("%-10s test perplexity = %.2f  (M = %d predicted tokens)" % (name, ppl, M))
+\end{lstlisting}
+
+实际运行（不到 0.1 秒）的输出为：
+\begin{lstlisting}[language={},numbers=none]
+V = 18, bigram types = 40, n1 = 22, n2 = 11, D = 0.500
+sum_w P_KN(w|the) = 1.000000
+sum_w P_KN(w|cat) = 1.000000
+sum_w P_KN(w|<s>) = 1.000000
+P_KN(mat|the) = 0.1210   P_add1(mat|the) = 0.0968
+P_KN(park|the) = 0.1979   P_add1(park|the) = 0.1290
+P_KN(dog|the) = 0.2095   P_add1(dog|the) = 0.1290
+add-one    test perplexity = 9.39  (M = 26 predicted tokens)
+interp. KN test perplexity = 5.19  (M = 26 predicted tokens)
+\end{lstlisting}
+
+几点观察：
+\begin{itemize}
+  \item 三个上下文下概率和都是 1，验证了归一化推导（包括最低阶的均匀兜底）。
+  \item 按 Ney 公式算出的折扣恰好是 $22/(22+22)=0.5$。
+  \item “the dog”和“the park”在训练中都出现 3 次，加一平滑给它们相同的概率 0.1290；KN 却给 dog 更高（0.2095 对 0.1979），因为 dog 跟在 the、a、my 等多种词后面出现过，接续计数更大，而 park 只跟在 the 后面。这正是 \eqref{eq:adv-03-cont} 的作用。
+  \item 留出集上，KN 的困惑度 5.19 明显低于加一平滑的 9.39。即使在这么小的词表（18 个词）上，加一平滑也从见过的事件那里拿走了太多概率。含 \texttt{bird} 的句子因为有 \texttt{<unk>} 和均匀兜底，没有得到零概率。
+\end{itemize}
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Chen \& Goodman (1996/1998). An Empirical Study of Smoothing Techniques for Language Modeling}]
+\textbf{问题}：平滑方法五花八门，但各篇论文用的数据、规模、实现细节都不同，到底哪种方法好？\par
+\textbf{核心思想}：在多种语料、多种训练规模、二元和三元模型上，用统一、仔细的实现做系统比较，并在比较中改进方法。\par
+\textbf{怎么做}：比较了加法平滑、Good--Turing、Katz 回退、Jelinek--Mercer 插值、Witten--Bell、绝对折扣、Kneser--Ney 等；参数在留出数据上优化；用测试集交叉熵评测。\par
+\textbf{为什么有名}：结论清楚：Kneser--Ney 家族一贯最好；插值形式通常优于回退形式；他们提出的修正 Kneser--Ney（三个折扣）进一步提升。这篇工作使“修正插值 KN”成为此后多年 n-gram 语言模型的默认选择（例如 SRILM、KenLM 等工具的常用配置）。\par
+\textbf{局限}：只研究 n-gram 内部的比较；神经语言模型出现后，n-gram 平滑的重要性下降，但它仍是理解“如何给未见事件分配概率”的最好教材。\par
+\textbf{阅读重点}：每种方法写成统一的“插值/回退”形式后的对比；为什么 KN 的低阶分布要用接续计数；实验中训练规模对各方法排名的影响。\par
+链接：\href{https://aclanthology.org/P96-1041/}{ACL 1996 会议版}（扩展版为 1998 年哈佛技术报告 TR-10-98，后发表于 Computer Speech \& Language, 1999）
+\end{paperbox}
+
+\begin{paperbox}[title={Kneser \& Ney (1995). Improved backing-off for M-gram language modeling}]
+\textbf{问题}：回退模型里，低阶分布通常直接用低阶的频率估计。这是最合适的吗？\par
+\textbf{核心思想}：低阶分布只在高阶计数为零或不可靠时才被用到，所以它应当估计“在这种情况下”词的概率，而不是一般情况下的频率。由边缘约束出发，可以推出低阶分布应与“该词前面出现过多少种不同上下文”成正比。\par
+\textbf{怎么做}：把这一想法放进带绝对折扣的回退框架，导出新的低阶分布（本节 \eqref{eq:adv-03-cont} 是它的插值版本）；论文报告困惑度相对于传统回退方法有明显改善。\par
+\textbf{为什么有名}：“Kneser--Ney 平滑”从此成为 n-gram 语言模型的代名词；后来的贝叶斯解释（层次 Pitman--Yor 过程，Teh 2006）也表明它可以看作一个有原则的概率模型的近似。\par
+\textbf{局限}：原文是回退形式，且折扣是单一常数；插值形式和多折扣版本由后续工作（Chen \& Goodman）完善。\par
+\textbf{阅读重点}：边缘约束的推导（对照本节推导 4）；接续计数的直觉。\par
+链接：\href{https://doi.org/10.1109/ICASSP.1995.479394}{ICASSP 1995}
+\end{paperbox}
+
+\begin{paperbox}[title={Bengio, Ducharme, Vincent \& Jauvin (2003). A Neural Probabilistic Language Model}]
+\textbf{问题}：n-gram 模型不知道“猫”和“狗”相似，见过“猫坐在垫子上”无法推广到“狗坐在垫子上”，这是维度灾难在语言建模里的体现。\par
+\textbf{核心思想}：给每个词学一个连续的词向量（分布式表示），用神经网络把前 $n-1$ 个词的向量映射为下一个词的概率分布；词向量和网络一起端到端训练。相似的词会得到相似的向量，从而概率自然地在相似上下文之间共享。\par
+\textbf{怎么做}：查表得到前 $n-1$ 个词的向量并拼接，经过一个 tanh 隐藏层，再经 softmax 输出 $|V|$ 维分布；用最大似然（交叉熵）和随机梯度下降训练。\par
+\textbf{为什么有名}：论文报告在 Brown 和 AP News 语料上困惑度显著低于当时最好的平滑 n-gram，与 n-gram 混合后还能进一步提升。它是词向量与神经语言模型的开山之作，第 6、8、10 章的一切都建立在这个思想上。\par
+\textbf{局限}：输出 softmax 的 $O(|V|)$ 计算在当时非常昂贵，训练需要大量计算资源；上下文窗口仍然固定为 $n-1$ 个词，后来由 RNN 和 Transformer 解决。\par
+\textbf{阅读重点}：维度灾难的论证；模型结构图与参数量；为什么共享词向量能带来泛化。\par
+链接：\href{https://www.jmlr.org/papers/v3/bengio03a.html}{JMLR 3 (2003)}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+(a) 用拉格朗日乘子法求一元模型的最大似然估计 $\hat\theta_w$。(b) 假设参数有对称的狄利克雷先验 $p(\bm\theta)\propto\prod_w\theta_w^{\alpha-1}$，求最大后验（MAP）估计，并说明加 $k$ 平滑对应哪个 $\alpha$。
+\end{exercise}
+\begin{solution}
+(a) 最大化 $\sum_wc(w)\log\theta_w$，约束 $\sum_w\theta_w=1$。$\partial/\partial\theta_w$：$c(w)/\theta_w=\lambda$，$\theta_w=c(w)/\lambda$，由约束 $\lambda=N$，故 $\hat\theta_w=c(w)/N$。\\
+(b) 后验 $\propto\prod_w\theta_w^{c(w)+\alpha-1}$。同样的推导得 $\theta_w=\frac{c(w)+\alpha-1}{N+|V|(\alpha-1)}$（要求 $\alpha\ge1$ 以保证非负）。取 $\alpha=k+1$ 即得加 $k$ 平滑 $\frac{c(w)+k}{N+k|V|}$；加一（Laplace）平滑对应 $\alpha=2$。
+\end{solution}
+
+\begin{exercise}
+用入门部分的三句语料（\texttt{<s> 我 爱 猫 </s>}，\texttt{<s> 我 爱 狗 </s>}，\texttt{<s> 你 爱 猫 </s>}）和 $d=0.5$，按 \eqref{eq:adv-03-kn} 与 \eqref{eq:adv-03-cont}（不加均匀兜底）计算 $P_{\mathrm{KN}}(\text{猫}\mid\text{爱})$、$P_{\mathrm{KN}}(\text{狗}\mid\text{爱})$、$P_{\mathrm{KN}}(\text{爱}\mid\text{爱})$，并验证上下文“爱”下所有概率之和为 1。
+\end{exercise}
+\begin{solution}
+不同二元组共 8 种：(\texttt{<s>},我)、(我,爱)、(爱,猫)、(猫,\texttt{</s>})、(爱,狗)、(狗,\texttt{</s>})、(\texttt{<s>},你)、(你,爱)，所以 $N_{1+}(\bullet\bullet)=8$。接续计数：爱 2（前面有“我”“你”），\texttt{</s>} 2，猫、狗、我、你各 1。\\
+上下文“爱”：$c(\text{爱})=3$，$N_{1+}(\text{爱}\,\bullet)=2$，剩余质量系数 $0.5\times2/3=1/3$。
+\[
+P(\text{猫}\mid\text{爱})=\tfrac{2-0.5}{3}+\tfrac13\cdot\tfrac18=\tfrac12+\tfrac1{24}=\tfrac{13}{24}\approx0.542,\quad
+P(\text{狗}\mid\text{爱})=\tfrac{0.5}{3}+\tfrac1{24}=\tfrac5{24}\approx0.208,
+\]
+\[
+P(\text{爱}\mid\text{爱})=0+\tfrac13\cdot\tfrac28=\tfrac1{12}.
+\]
+另外 $P(\text{我}\mid\text{爱})=P(\text{你}\mid\text{爱})=\tfrac1{24}$，$P(\texttt{</s>}\mid\text{爱})=\tfrac1{12}$。总和 $\tfrac{13+5+2+1+1+2}{24}=1$。注意“他”不在训练数据中，接续概率为 0，所以“他 爱 猫”仍然得到 0：这就是为什么需要 \texttt{<unk>} 与均匀兜底。
+\end{solution}
+
+\begin{exercise}
+某语料中：10 个词型各出现 1 次，4 个各出现 2 次，2 个各出现 3 次，1 个出现 12 次。(a) 总词例数 $N$ 是多少？(b) 用 Good--Turing 估计下一个词是新词的概率。(c) 求 $c^*(1)$、$c^*(2)$，并指出 $c^*(3)$ 的问题。
+\end{exercise}
+\begin{solution}
+(a) $N=10\times1+4\times2+2\times3+1\times12=36$。\\
+(b) $N_1/N=10/36\approx0.278$。\\
+(c) $c^*(1)=2N_2/N_1=2\times4/10=0.8$，$c^*(2)=3N_3/N_2=3\times2/4=1.5$。折扣分别为 $0.2$ 和 $0.5$。$c^*(3)=4N_4/N_3=4\times0/2=0$：因为没有词型恰好出现 4 次，出现 3 次的词反而被估计为 0 次，显然荒谬。这说明 $N_c$ 在高频区必须先平滑（Simple Good--Turing），或者只对小 $c$ 使用 Good--Turing。
+\end{solution}
+
+\begin{exercise}
+同一份测试文本有 1000 个词、5500 个字符。模型 A 以词为单位，困惑度 100；模型 B 以子词为单位，把文本切成 1300 个词元，困惑度 40。哪个模型更好？为什么不能直接比较困惑度？
+\end{exercise}
+\begin{solution}
+困惑度是“每个单位”的量，单位不同就不可比，应换算成整份文本的总比特数或每字符比特数（bpc）。\\
+A：总比特 $=1000\times\log_2100=1000\times6.644=6644$，bpc $=6644/5500\approx1.208$。\\
+B：总比特 $=1300\times\log_240=1300\times5.322=6919$，bpc $=6919/5500\approx1.258$。\\
+A 给整份文本的概率更高（总比特更少），所以 A 更好，尽管它的困惑度数字更大。（前提是两者都是对同一文本的合法概率分布。）
+\end{solution}
+
+\begin{exercise}
+证明 \eqref{eq:adv-03-kn} 在 $0<d\le1$ 时对每个上下文都归一化；若取 $d>1$ 会出什么问题？举一个数值例子。
+\end{exercise}
+\begin{solution}
+归一化证明见推导 4，关键一步是：对每个见过的二元组，$\max(c-d,0)=c-d$，这要求 $c\ge d$，而最小的计数是 1，所以需要 $d\le1$。\\
+若 $d>1$，计数为 1 的二元组只被减去了 1（截断到 0），但第二项仍按每个类型 $d$ 预留质量，于是总和大于 1。例：$c(v)=1$，$v$ 后只有一个词 $w$，$d=1.5$。第一项之和为 $\max(1-1.5,0)/1=0$，第二项为 $1.5\times1/1=1.5$，总和 $=1.5>1$，不是合法分布。
+\end{solution}
+
+\begin{exercise}
+（编程）(a) 修改代码：把 4 句留出句子分成两半，前 2 句作开发集、后 2 句作最终测试集（真实项目中应从训练数据里另外留出开发集），在 $d\in\{0.1,0.2,\dots,1.0\}$ 上网格搜索使开发集困惑度最小的折扣，再在测试集上报告。(b) 把模型扩展为三元插值 KN：最高阶用原始计数，二元层改用接续计数。
+\end{exercise}
+\begin{solution}
+(a) 由于代码中 \texttt{p\_kn} 读取全局变量 \texttt{D}，关键几行为：
+\begin{lstlisting}
+dev, test_final = test[:2], test[2:]
+best = None
+for D in [i / 10 for i in range(1, 11)]:
+    ppl, _ = perplexity(p_kn, dev)
+    if best is None or ppl < best[0]:
+        best = (ppl, D)
+D = best[1]
+print("chosen D = %.1f, test ppl = %.2f" % (D, perplexity(p_kn, test_final)[0]))
+\end{lstlisting}
+注意：只能在开发集上选 $d$，测试集只用一次，否则测得的困惑度偏乐观。\\
+(b) 三元层：$P_3(w\mid u,v)=\frac{\max(c(u,v,w)-d,0)}{c(u,v)}+\frac{d\,N_{1+}(u,v,\bullet)}{c(u,v)}P_2(w\mid v)$；上下文 $(u,v)$ 没见过时直接用 $P_2(w\mid v)$。二元层 $P_2$ 与 \eqref{eq:adv-03-kn} 同形，但把 $c(v,w)$ 换成接续计数 $N_{1+}(\bullet,v,w)$（$(v,w)$ 前面出现过多少种不同的词），把 $c(v)$ 换成 $\sum_wN_{1+}(\bullet,v,w)$。最低层仍是带均匀兜底的 $P_{\mathrm{cont}}$。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Jurafsky \& Martin,《Speech and Language Processing》第 3 版草稿第 3 章“N-gram Language Models”（\href{https://web.stanford.edu/~jurafsky/slp3/}{在线免费阅读}）。
+  \item Michael Collins 的语言模型讲义（本章入门部分末尾已给出链接），对最大似然与线性插值的参数估计讲得很严谨。
+  \item Teh (2006), “A Hierarchical Bayesian Language Model based on Pitman--Yor Processes”：从贝叶斯角度解释 Kneser--Ney（\href{https://aclanthology.org/P06-1124/}{ACL 2006}）。
+\end{itemize}

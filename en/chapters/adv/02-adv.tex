@@ -1,0 +1,287 @@
+\advsection{Statistical Laws of Language, Information Theory and Formal Languages}
+\label{sec:adv-02}
+
+This section assumes you are comfortable with probability, logarithms and basic limits, and that you have read the beginner part of this chapter (especially the point about ``long tails and sparsity'' and the description of ELIZA). The beginner part said that language is ``hard''; here we turn ``hard'' into quantities we can compute: what law word frequencies follow (Zipf's and Heaps' laws), how much ``uncertainty'' language really has (entropy rate and Shannon's estimate), and, from the viewpoint of formal languages, how complex the structures are that different models can express (the Chomsky hierarchy).
+
+\subsection{Derivations}
+
+\paragraph{1. Zipf's law and the coverage of the head words.}
+Sort words by frequency from high to low, and write $f(r)$ for the relative frequency of the word of rank $r$. \textbf{Zipf's law} says
+\begin{equation}
+f(r)=\frac{C}{r^{s}},\qquad s\approx1 ,
+\label{eq:adv-02-zipf}
+\end{equation}
+and taking logs of both sides gives $\log f(r)=\log C-s\log r$: a straight line of slope $-s$ on log--log axes, which is exactly how the code below fits it.
+
+Let the vocabulary size be $N$ and $s=1$. From $\sum_{r=1}^Nf(r)=1$ we get $C=1/H_N$, where $H_N=\sum_{r=1}^N\frac1r$ is the harmonic number. Since $\frac1r$ is decreasing, integrals sandwich it: $\ln(N+1)\le H_N\le1+\ln N$; more precisely $H_N=\ln N+\gamma+O(1/N)$, where $\gamma\approx0.5772$ is Euler's constant. So the fraction of running text covered by the $k$ most common words is
+\begin{equation}
+\mathrm{cover}(k)=\frac{H_k}{H_N}\approx\frac{\ln k+\gamma}{\ln N+\gamma}.
+\label{eq:adv-02-cover}
+\end{equation}
+For example, with $N=50{,}000$ and $k=100$: $H_{100}\approx5.187$ and $H_{50000}\approx11.397$, so coverage is about $45\%$. Just 100 words make up nearly half of the text! Conversely, the remaining 49{,}900 words share the other half, and each of them is rare: this is the mathematical root of the sparsity problem. Notice too that the denominator grows like $\ln N$ without bound: when $s=1$, the bigger the vocabulary, the smaller the share of the head words, and the long tail never stops dragging.
+
+\paragraph{2. Heaps' law and its relation to Zipf's law.}
+\textbf{Heaps' law} describes ``how many distinct words you have seen after reading $n$ words'':
+\begin{equation}
+V(n)=K\,n^{\beta},\qquad 0<\beta<1 .
+\label{eq:adv-02-heaps}
+\end{equation}
+It can be derived roughly from Zipf's law. Suppose words are drawn independently with probabilities $p_r=Cr^{-s}$ ($s>1$, infinite vocabulary). The word of rank $r$ appears at least once in $n$ draws with probability $1-(1-p_r)^n$, so
+\[
+\mathbb E[V(n)]=\sum_{r\ge1}\big[1-(1-p_r)^n\big].
+\]
+When $np_r\gg1$ this term is close to 1, and when $np_r\ll1$ it is close to $np_r$. The boundary is at $np_r\approx1$, i.e.\ $r^*\approx(Cn)^{1/s}$. Almost all of the first $r^*$ words have been seen, contributing about $r^*$; the remaining terms sum to about $\sum_{r>r^*}nCr^{-s}\approx\frac{nC\,(r^*)^{1-s}}{s-1}=\frac{r^*}{s-1}$, which is also of order $r^*$. Therefore
+\begin{equation}
+\mathbb E[V(n)]\propto n^{1/s},\qquad\text{i.e.}\ \beta\approx1/s .
+\label{eq:adv-02-heaps-zipf}
+\end{equation}
+This is only an asymptotic heuristic: real text is not drawn independently (a topic brings the same set of words back again and again) and corpora are mixtures, so the measured $\beta$ often does not match $1/s$ (the code below is an example). But the qualitative conclusion is reliable: \textbf{the vocabulary keeps growing forever, just more and more slowly}. Hence no matter how large the corpus, you will meet unseen words at test time, and you need \texttt{<UNK>} or subword segmentation.
+
+\paragraph{3. The entropy rate of language and Shannon's $F_N$.}
+View text as a random process $X_1,X_2,\dots$ (each $X_i$ a letter or a word). Its \textbf{entropy rate} is
+\[
+H=\lim_{n\to\infty}\frac1nH(X_1,\dots,X_n).
+\]
+Shannon defined $F_N=H(X_N\mid X_1,\dots,X_{N-1})$: ``the uncertainty of the next symbol given the previous $N-1$ symbols.'' Two key facts, plus a third:
+
+(a) \textbf{$F_N$ is non-increasing.} This is because ``conditioning does not increase entropy'': $H(X\mid Y,Z)\le H(X\mid Y)$. Proof: $H(X\mid Y)-H(X\mid Y,Z)=I(X;Z\mid Y)$ is a conditional mutual information, which can be written as an expected KL divergence and is therefore non-negative by Gibbs' inequality from the previous chapter. For a stationary process, $F_{N+1}=H(X_{N+1}\mid X_1,\dots,X_N)\le H(X_{N+1}\mid X_2,\dots,X_N)=F_N$, where the last equality uses stationarity (shifting time does not change the distribution).
+
+(b) \textbf{$F_N\to H$.} By the chain rule $\frac1nH(X_1,\dots,X_n)=\frac1n\sum_{N=1}^{n}F_N$, which is the average (Ces\`aro mean) of the monotone sequence $F_N$, and so has the same limit as $F_N$.
+
+(c) \textbf{Every model gives an upper bound.} If a model $q$ has per-symbol cross-entropy $\frac1n\mathbb E_p[-\log q(X_1,\dots,X_n)]$ on the true process $p$, then by $H(p,q)=H(p)+D_{\mathrm{KL}}(p\|q)\ge H(p)$ from the previous chapter it is never below the entropy rate. So \textbf{the lower a language model's per-character cross-entropy (bits per character), the tighter the upper bound it gives on the entropy rate of English}. This is the mathematical meaning of ``a better language model is a better compressor.''
+
+In Shannon's 1951 experiment, people guessed the next letter one at a time; from the distribution of how many guesses were needed he obtained upper and lower estimates of roughly $0.6$ to $1.3$ bits per letter for English with long context (26 letters plus space). Ignoring context entirely and treating all letters as equally likely gives $F_0=\log_227\approx4.75$ bits. The gap shows that most ``letters'' of English are predictable from context: the language is highly redundant.
+
+\paragraph{4. The Chomsky hierarchy and ``why n-grams are not enough.''}
+The \textbf{Chomsky hierarchy} sorts formal languages into four levels according to restrictions on their rewrite rules, each matched by a kind of automaton that recognizes it:
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+Type & Language class & Recognizer & General recognition complexity\\
+\midrule
+3 & regular & finite-state automaton & $O(n)$\\
+2 & context-free & pushdown automaton (one stack) & $O(n^3)$ (CKY, Chapter 19)\\
+1 & context-sensitive & linear-bounded automaton & PSPACE-complete\\
+0 & recursively enumerable & Turing machine & undecidable (semi-decidable)\\
+\bottomrule
+\end{tabular}
+\end{center}
+The inclusions are regular $\subsetneq$ context-free $\subsetneq$ context-sensitive $\subsetneq$ recursively enumerable. An n-gram model (and any model with finitely many states, including an HMM) is essentially a probabilistic finite-state machine and can only express the structure of regular languages.
+
+The key derivation: \textbf{$L=\{a^nb^n:n\ge0\}$ is not regular.} Use the pumping lemma: if $L$ is regular, there is a constant $p$ such that every string $w\in L$ of length $\ge p$ can be written $w=xyz$ with $|xy|\le p$, $|y|\ge1$, and $xy^iz\in L$ for all $i\ge0$. Take $w=a^pb^p$. Since $|xy|\le p$, $y$ consists only of $a$'s; say $y=a^k$ with $k\ge1$. Taking $i=2$ gives $a^{p+k}b^p\notin L$, a contradiction. Intuition: a finite-state machine has only $p$ states and cannot ``count'' arbitrarily many $a$'s.
+
+What does this have to do with natural language? English allows \textbf{center embedding}: ``the rat [the cat [the dog chased] bit] died.'' Subjects and verbs pair up and nest like brackets, structurally similar to $a^nb^n$. So under the idealization that ``any depth is allowed,'' English is not regular and n-grams cannot in principle capture it. (In reality people struggle with more than two or three levels of center embedding, which is the distinction between ``competence'' and ``performance'' that Manning and others often stress.) Linguists have also found phenomena beyond context-free: Shieber (1985) argued this using cross-serial dependencies in Swiss German, which is why some researchers place natural language in the ``mildly context-sensitive'' class.
+
+\subsection{Complexity}
+
+Let the corpus have $n$ tokens and $V$ types.
+\begin{itemize}
+  \item \textbf{Counting word frequencies}: one pass with a hash table, expected $O(n)$ time and $O(V)$ memory; sorting by frequency costs $O(V\log V)$. By Heaps' law $V=O(n^\beta)$, so memory grows sublinearly with the corpus.
+  \item \textbf{Measuring the Heaps curve}: keep a set during the same pass, $O(n)$ time.
+  \item \textbf{Size of an n-gram table}: the number of distinct $N$-grams is at most $\min(V^N,\,n-N+1)$. The first is the combinatorial limit ($1.25\times10^{14}$ for $V=50{,}000$, $N=3$), the second is what the corpus can supply; the actual number is far below the first, which is exactly sparsity.
+  \item \textbf{Plug-in entropy estimates}: $O(n)$ time and $O(\#\text{distinct }N\text{-grams})$ memory. But they have a systematic \textbf{downward bias}: with a finite sample, many $N$-grams occur only once and the model ``believes'' the next word is certain. The larger $N$, the worse the bias (see $F_3$ in the output below).
+  \item \textbf{ELIZA-style rule matching}: each rule is a regular expression; for an input of length $m$ and $R$ rules the worst case is $O(Rm)$ (with a non-backtracking regex engine), which is very cheap. The cost lies in the human effort of writing rules, not in computation.
+\end{itemize}
+
+\subsection{Implementation: measuring Zipf and Heaps on a built-in text}
+
+To avoid any download, we use the docstrings of a number of Python standard-library modules as our corpus. The program does three things: it fits the Zipf exponent $s$ on log--log axes; it fits Heaps' $K$ and $\beta$ on 20 log-spaced prefixes; and it computes plug-in estimates of $F_0$ to $F_3$ (with words as symbols).
+
+\begin{lstlisting}
+# Zipf's and Heaps' laws, and plug-in n-gram entropies, measured on a
+# "built-in" corpus: the docstrings of a fixed list of stdlib modules.
+import importlib, inspect, math, re, sys
+from collections import Counter
+import numpy as np
+
+MODULES = ["os", "re", "json", "string", "random", "statistics", "itertools",
+           "functools", "collections", "typing", "argparse", "subprocess",
+           "threading", "logging", "datetime", "decimal", "fractions",
+           "pathlib", "shutil", "textwrap", "inspect", "difflib", "heapq",
+           "bisect", "csv", "zipfile", "tarfile", "socket", "unittest",
+           "email.message", "http.client", "urllib.request", "pydoc", "ast"]
+
+def docstrings():
+    for name in MODULES:
+        mod = importlib.import_module(name)
+        yield inspect.getdoc(mod) or ""
+        for _, obj in sorted(vars(mod).items()):
+            if (inspect.isfunction(obj) or inspect.isclass(obj)) and \
+               getattr(obj, "__module__", None) == mod.__name__:
+                yield inspect.getdoc(obj) or ""
+
+text = "\n".join(docstrings()).lower()
+tokens = re.findall(r"[a-z]+", text)
+N = len(tokens)
+freq = Counter(tokens)
+V = len(freq)
+print("python %d.%d: %d tokens, %d types" % (sys.version_info[:2] + (N, V)))
+print("top 10:", [w for w, _ in freq.most_common(10)])
+
+# Zipf: least-squares fit of log f = log C - s log r on ranks 1..1000
+f = np.array(sorted(freq.values(), reverse=True), dtype=float)
+r = np.arange(1, len(f) + 1)
+k = min(1000, len(f))
+slope, icept = np.polyfit(np.log(r[:k]), np.log(f[:k]), 1)
+print("Zipf exponent s = %.3f" % -slope)
+top100 = f[:100].sum() / N
+print("top-100 types cover %.1f%% of tokens" % (100 * top100))
+hapax = sum(1 for c in freq.values() if c == 1)
+print("hapax legomena: %d types (%.1f%% of types)" % (hapax, 100 * hapax / V))
+
+# Heaps: V(n) = K n^beta, fit on 20 log-spaced prefixes
+seen, growth = set(), []
+checkpoints = set(np.unique(np.logspace(2, math.log10(N), 20).astype(int)))
+for i, w in enumerate(tokens, 1):
+    seen.add(w)
+    if i in checkpoints:
+        growth.append((i, len(seen)))
+n_arr, v_arr = np.array(growth, dtype=float).T
+beta, logK = np.polyfit(np.log(n_arr), np.log(v_arr), 1)
+print("Heaps: K = %.2f, beta = %.3f" % (math.exp(logK), beta))
+
+# Plug-in conditional entropies F_0..F_3 (bits per word)
+def cond_entropy(n):
+    if n == 0:
+        return math.log2(V)
+    grams = Counter(tuple(tokens[i:i + n]) for i in range(N - n + 1))
+    ctx = Counter()
+    for g, c in grams.items():
+        ctx[g[:-1]] += c
+    tot = sum(grams.values())
+    return -sum(c / tot * math.log2(c / ctx[g[:-1]]) for g, c in grams.items())
+
+for n in range(4):
+    print("F_%d = %.2f bits/word" % (n, cond_entropy(n)))
+\end{lstlisting}
+
+The actual output of a run on Python 3.13 (under a second) was as follows (another Python version has different docstrings, so the numbers will differ slightly):
+\begin{lstlisting}[language={},numbers=none]
+python 3.13: 43418 tokens, 3538 types
+top 10: ['the', 'a', 'is', 'to', 'of', 'and', 'be', 'for', 'if', 'in']
+Zipf exponent s = 0.977
+top-100 types cover 52.1% of tokens
+hapax legomena: 1238 types (35.0% of types)
+Heaps: K = 2.81, beta = 0.676
+F_0 = 11.79 bits/word
+F_1 = 9.20 bits/word
+F_2 = 4.19 bits/word
+F_3 = 1.03 bits/word
+\end{lstlisting}
+
+How to read these numbers:
+\begin{itemize}
+  \item The fitted Zipf exponent $s\approx0.98$ is very close to the classical value 1. The top 100 words cover about 52\% of the tokens, the same order of magnitude as \eqref{eq:adv-02-cover} predicts (this corpus has a small vocabulary, so coverage is higher).
+  \item About 35\% of the types occur only once (hapax legomena): the long tail is plain to see.
+  \item Heaps' $\beta\approx0.68$, while $1/s\approx1.02$; they do not match. This is what Derivation 2 warned about: $\beta\approx1/s$ is only an asymptotic result for $s>1$ and independent draws. This corpus is a concatenation of dozens of modules, each bringing a burst of new technical terms, and it is far from ``asymptotic.''
+  \item $F_N$ decreases with $N$, as Derivation 3(a) says. But $F_3\approx1.03$ bits per word is implausibly low: in about 43{,}000 tokens most trigrams occur only once, and the plug-in estimate treats them as ``certain.'' This is an estimation bias caused by sparsity, not evidence that language is really that predictable. A reliable entropy estimate needs a smoothed model's cross-entropy on \textbf{held-out} data (Chapter 3).
+\end{itemize}
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Shannon (1951). Prediction and Entropy of Printed English}]
+\textbf{Problem}: what is the entropy (information per letter) of written English?\par
+\textbf{Key idea}: people are excellent ``language models.'' Let a subject guess the next letter after seeing the preceding text and record how many guesses were needed; that sequence of numbers is itself an encoding of the original text, and its distribution yields upper and lower bounds on the entropy.\par
+\textbf{How it works}: first $F_N$ is computed from letter, bigram and trigram statistics and from word statistics; then come the human guessing experiments, with contexts from a few letters up to about 100 letters.\par
+\textbf{Known for}: the widely cited estimate that English with long context carries roughly $0.6$ to $1.3$ bits per letter (alphabet of 26 letters plus space). It is also the origin of ``measuring language by prediction,'' which leads directly to evaluating language models today by perplexity and bits per character.\par
+\textbf{Limitations}: very few subjects and a narrow source of text; the gap between the upper and lower bounds is wide. Later, Cover and King (1978) gave a more refined estimate with a ``gambling'' method.\par
+\textbf{What to focus on}: the definition and monotonicity of $F_N$; why the sequence of guess counts can serve as a code; why the result is an upper and a lower bound rather than an exact value.\par
+Link: \href{https://doi.org/10.1002/j.1538-7305.1951.tb01366.x}{Bell System Technical Journal 30 (1951)}
+\end{paperbox}
+
+\begin{paperbox}[title={Weizenbaum (1966). ELIZA: A computer program for the study of natural language communication between man and machine}]
+\textbf{Problem}: can a computer hold a natural-looking English conversation with simple mechanisms?\par
+\textbf{Key idea}: no ``understanding'' is needed. The program looks for keywords in the input, splits the sentence with ``decomposition rules,'' and fills the pieces into reply templates with ``reassembly rules''; the rules live in an exchangeable ``script,'' the most famous being DOCTOR, which imitates a Rogerian psychotherapist.\par
+\textbf{How it works}: keywords carry priorities; when no keyword is found, it uses a generic reply or returns to a topic noted earlier; pronouns are swapped (my $\to$ your).\par
+\textbf{Known for}: being one of the earliest chatbots, and for revealing a phenomenon that persists today: people readily project understanding and feeling onto a simple program (later called the ``ELIZA effect''). Weizenbaum himself became deeply troubled by this.\par
+\textbf{Limitations}: no semantic representation, no memory, no reasoning; once the rules fail to match, the illusion breaks. As the beginner part said, rule systems cannot cover the variety of real language.\par
+\textbf{What to focus on}: the concrete form of decomposition and reassembly rules (and their relation to regular expressions); the author's closing discussion of ``understanding,'' which is still illuminating for judging large models today.\par
+Link: \href{https://doi.org/10.1145/365153.365168}{Communications of the ACM 9(1) (1966)}
+\end{paperbox}
+
+\begin{paperbox}[title={Chomsky (1956). Three models for the description of language}]
+\textbf{Problem}: what kind of formal model is adequate to describe the grammar of English?\par
+\textbf{Key idea}: compare three models, namely finite-state (Markov) models, phrase-structure grammars, and grammars with transformational rules, and argue that the first is not enough.\par
+\textbf{How it works}: it builds English constructions such as ``if \dots then \dots'' and ``either \dots or \dots'' that can be nested arbitrarily, and shows that they need a bracket-matching kind of ``memory,'' so a finite-state machine cannot generate all the grammatical sentences while excluding the ungrammatical ones.\par
+\textbf{Known for}: being one of the early sources of the ideas behind the Chomsky hierarchy, connecting formal language theory with linguistics, and being the classic source of the argument that statistical n-grams cannot capture syntax.\par
+\textbf{Limitations and later work}: the argument rests on an idealized linguistic competence that ``allows unbounded nesting''; the statistical school later pointed out that probabilistic models work very well in practice and that people themselves cannot handle deep nesting. Today's neural language models sidestep the debate to some extent, but whether they truly learn recursive structure is still an active research question.\par
+\textbf{What to focus on}: the argument that finite-state models are inadequate; the discussion of whether ``grammaticality'' and ``probability'' are the same thing.\par
+Link: \href{https://doi.org/10.1109/TIT.1956.1056813}{IRE Transactions on Information Theory 2(3) (1956)}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+Let the vocabulary size be $N=10{,}000$ and suppose word frequencies follow Zipf's law with $s=1$ exactly. What fraction of the text do the 10 most common words cover? ($H_{10}=2.929$, $\gamma\approx0.5772$.)
+\end{exercise}
+\begin{solution}
+$H_{10000}\approx\ln10000+\gamma=9.210+0.577=9.788$. Coverage $=H_{10}/H_{10000}\approx2.929/9.788\approx0.299$, about 30\%. Just 10 words (the, of, and, \dots) account for nearly a third of the text.
+\end{solution}
+
+\begin{exercise}
+A corpus follows Heaps' law with $K=30$ and $\beta=0.5$. (a) After reading $10^6$ words, roughly how many distinct words have been seen? (b) By what factor must the corpus grow for the vocabulary to double?
+\end{exercise}
+\begin{solution}
+(a) $V=30\times(10^6)^{0.5}=30\times1000=30{,}000$.\\
+(b) We need $(cn)^{0.5}=2n^{0.5}$, i.e.\ $c^{0.5}=2$, so $c=4$. The corpus must grow fourfold for the vocabulary to double: new words become harder and harder to meet.
+\end{solution}
+
+\begin{exercise}
+Prove that $F_{N+1}\le F_N$ for a stationary process, and explain why the plug-in estimate $\hat F_N$ tends to 0 as $N$ grows with a finite sample (even when the true entropy rate is positive).
+\end{exercise}
+\begin{solution}
+For the proof see Derivation 3(a): $F_{N+1}=H(X_{N+1}\mid X_{1..N})\le H(X_{N+1}\mid X_{2..N})=F_N$, where the inequality is ``conditioning does not increase entropy'' and the equality uses stationarity.\\
+The plug-in estimate uses $\hat p(w\mid\text{ctx})=c(\text{ctx},w)/c(\text{ctx})$. As $N$ grows, almost every context of length $N-1$ occurs only once in the sample, so for those contexts $\hat p(w\mid\text{ctx})=1$ and they contribute entropy $-\log 1=0$. When every context occurs only once, $\hat F_N=0$. This is a systematic underestimate of entropy, and entropy must instead be estimated by cross-entropy on held-out data.
+\end{solution}
+
+\begin{exercise}
+(a) The text proved that $\{a^nb^n\}$ is not regular. Following the same pattern, use the pumping lemma to prove that the palindrome-type language $\{ww^R\}$ over the alphabet $\{a,b\}$ is not regular either ($w^R$ is the reverse of $w$).
+(b) Give a context-free grammar that generates $\{a^nb^n\}$.
+\end{exercise}
+\begin{solution}
+(a) Suppose $\{ww^R\}$ is regular with pumping length $p$. Take $s=a^pbba^p$ (i.e.\ $w=a^pb$). Since $|xy|\le p$, $y=a^k$ with $k\ge1$, inside the leading block of $a$'s. Taking $i=2$ gives $t=a^{p+k}bba^p$ of length $2p+k+2$. If $k$ is odd, $t$ has odd length and cannot have the form $ww^R$. If $k$ is even (so $k\ge2$), the first half of $t$ has length $p+k/2+1\le p+k$, so the first half consists only of $a$'s, while the second half contains $bb$ and cannot be the reverse of the first half. Both cases give a contradiction.\\
+(b) $S\to aSb\mid\varepsilon$.
+\end{solution}
+
+\begin{exercise}
+(Coding) Using Python's \texttt{re} module, write a mini-ELIZA with only 3 rules: ``I am X'' gets the reply ``Why are you X?'', ``I feel X'' gets ``How long have you felt X?'', and anything else gets ``Please go on.''; also replace my with your inside X.
+\end{exercise}
+\begin{solution}
+\begin{lstlisting}
+import re
+SWAP = {"my": "your", "me": "you", "i": "you"}
+RULES = [(r"\bi am (.*)", "Why are you {0}?"),
+         (r"\bi feel (.*)", "How long have you felt {0}?")]
+
+def reflect(s):
+    return " ".join(SWAP.get(w, w) for w in s.split())
+
+def eliza(line):
+    line = line.lower().strip(" .!")
+    for pat, tmpl in RULES:
+        m = re.search(pat, line)
+        if m:
+            return tmpl.format(reflect(m.group(1)))
+    return "Please go on."
+
+print(eliza("I am worried about my exam."))  # Why are you worried about your exam?
+print(eliza("The weather is nice."))         # Please go on.
+\end{lstlisting}
+A few lines of code produce replies that ``seem to be listening,'' yet the program knows nothing about ``exams'' or ``worry.'' This is exactly what the ELIZA paper wants its readers to think about.
+\end{solution}
+
+\begin{exercise}
+(Open question) Miller (1957) pointed out that if a monkey types randomly (several letter keys plus a space key, each keystroke independent) and we treat the strings between spaces as ``words,'' the word frequencies also roughly follow a power law. (a) Explain briefly why. (b) What does this imply for the claim that ``Zipf's law reveals a deep regularity of language''?
+\end{exercise}
+\begin{solution}
+(a) Suppose there are $m$ letter keys, each pressed with probability $q$, and the space with probability $q_0$. A particular word of length $\ell$ has probability $q^\ell q_0$, falling exponentially with length; and there are $m^\ell$ distinct words of length $\ell$, so after sorting by probability the words of length $\ell$ have ranks on the order of $m^\ell$. Hence probability $\propto q^\ell=(m^\ell)^{\log q/\log m}$, i.e.\ $f\propto r^{-s}$ with $s=\log(1/q)/\log m$ (with equal key probabilities $q<1/m$, so $s>1$). This is a power law (the ranks form steps, but overall they follow a power law).\\
+(b) A Zipf-type distribution by itself does not prove that language has some special mechanism: a very simple random process can produce one. So Zipf's law is better treated as an engineering fact we must face (long tails, sparsity) than as evidence of deep linguistic structure. That said, real language distributions differ in detail from random typing (for example, frequencies driven by meaning and grammar), and the question is still debated.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Manning \& Sch\"utze, \emph{Foundations of Statistical Natural Language Processing}, Chapter 1 (corpus statistics such as Zipf's law) and Chapter 2 (basics of information theory).
+  \item Jurafsky \& Martin, \emph{Speech and Language Processing}, 3rd edition draft (\href{https://web.stanford.edu/~jurafsky/slp3/}{free online}), the chapters on n-grams and entropy.
+  \item Sipser, \emph{Introduction to the Theory of Computation}, Chapters 1--2: regular languages, the pumping lemma and context-free grammars.
+\end{itemize}

@@ -666,6 +666,228 @@
    "全开放模型",
    "Fully open models",
    "adv"
+  ],
+  [
+   "kl",
+   "KL 散度",
+   "KL divergence",
+   "math"
+  ],
+  [
+   "autodiff",
+   "自动微分",
+   "Automatic differentiation",
+   "math"
+  ],
+  [
+   "zipf",
+   "Zipf 与 Heaps 定律",
+   "Zipf's and Heaps' laws",
+   "classic"
+  ],
+  [
+   "chomsky",
+   "Chomsky 层级",
+   "Chomsky hierarchy",
+   "struct"
+  ],
+  [
+   "kn",
+   "Kneser-Ney 平滑",
+   "Kneser-Ney smoothing",
+   "classic"
+  ],
+  [
+   "map",
+   "MAP 与共轭先验",
+   "MAP & conjugate priors",
+   "math"
+  ],
+  [
+   "init",
+   "参数初始化 (Xavier/He)",
+   "Initialization (Xavier/He)",
+   "repr"
+  ],
+  [
+   "fwdbwd",
+   "前向-后向算法",
+   "Forward-backward",
+   "seq"
+  ],
+  [
+   "em",
+   "EM / Baum-Welch",
+   "EM / Baum-Welch",
+   "seq"
+  ],
+  [
+   "bptt",
+   "随时间反向传播",
+   "BPTT",
+   "seq"
+  ],
+  [
+   "gradclip",
+   "梯度裁剪",
+   "Gradient clipping",
+   "seq"
+  ],
+  [
+   "causalmask",
+   "因果掩码",
+   "Causal mask",
+   "tfm"
+  ],
+  [
+   "kvcache",
+   "KV 缓存",
+   "KV cache",
+   "tfm"
+  ],
+  [
+   "finetune",
+   "微调",
+   "Fine-tuning",
+   "tfm"
+  ],
+  [
+   "sigtest",
+   "显著性检验",
+   "Significance testing (McNemar, bootstrap)",
+   "eval"
+  ],
+  [
+   "contam",
+   "数据污染",
+   "Data contamination",
+   "eval"
+  ],
+  [
+   "artifact",
+   "标注伪迹",
+   "Annotation artifacts",
+   "eval"
+  ],
+  [
+   "selfcons",
+   "自洽性",
+   "Self-consistency",
+   "use"
+  ],
+  [
+   "rmsnorm",
+   "RMSNorm 与前置归一化",
+   "RMSNorm & pre-norm",
+   "use"
+  ],
+  [
+   "swiglu",
+   "门控激活 SwiGLU",
+   "SwiGLU gating",
+   "use"
+  ],
+  [
+   "bt",
+   "Bradley-Terry 模型",
+   "Bradley-Terry model",
+   "post"
+  ],
+  [
+   "klopt",
+   "KL 约束下的最优策略",
+   "KL-regularized optimal policy",
+   "post"
+  ],
+  [
+   "policygrad",
+   "策略梯度 (REINFORCE)",
+   "Policy gradient (REINFORCE)",
+   "post"
+  ],
+  [
+   "ppo",
+   "PPO 截断目标",
+   "PPO clipped objective",
+   "post"
+  ],
+  [
+   "computeopt",
+   "计算最优分配",
+   "Compute-optimal allocation",
+   "scale"
+  ],
+  [
+   "bestofn",
+   "best-of-N 与 pass@k",
+   "Best-of-N & pass@k",
+   "scale"
+  ],
+  [
+   "ablation",
+   "消融与析因设计",
+   "Ablation & factorial design",
+   "eval"
+  ],
+  [
+   "insideout",
+   "内向-外向算法",
+   "Inside-outside algorithm",
+   "struct"
+  ],
+  [
+   "mst",
+   "最大生成树 (Chu-Liu/Edmonds)",
+   "Maximum spanning tree (Chu-Liu/Edmonds)",
+   "struct"
+  ],
+  [
+   "irmetric",
+   "检索评测 (MRR/nDCG)",
+   "Retrieval metrics (MRR/nDCG)",
+   "rag"
+  ],
+  [
+   "smoothing",
+   "随机平滑防御",
+   "Randomized smoothing (SmoothLLM)",
+   "eval"
+  ],
+  [
+   "verifsearch",
+   "验证器引导的搜索",
+   "Verifier-guided search",
+   "post"
+  ],
+  [
+   "zeroshot",
+   "零样本分类",
+   "Zero-shot classification",
+   "ground"
+  ],
+  [
+   "fusion",
+   "多模态融合",
+   "Multimodal fusion",
+   "ground"
+  ],
+  [
+   "semiring",
+   "半环动态规划",
+   "Semiring DP",
+   "seq"
+  ],
+  [
+   "zoh",
+   "离散化（零阶保持）",
+   "Discretization (ZOH)",
+   "adv"
+  ],
+  [
+   "scan",
+   "并行扫描",
+   "Parallel scan",
+   "adv"
   ]
  ],
  "edges": [
@@ -1258,6 +1480,376 @@
    "data",
    "openmodel",
    "公开"
+  ],
+  [
+   "entropy",
+   "kl",
+   "推广"
+  ],
+  [
+   "kl",
+   "mle",
+   "等价于"
+  ],
+  [
+   "deriv",
+   "autodiff",
+   "自动化"
+  ],
+  [
+   "autodiff",
+   "backprop",
+   "反向模式"
+  ],
+  [
+   "zipf",
+   "smooth",
+   "导致稀疏"
+  ],
+  [
+   "zipf",
+   "bpe",
+   "词表增长"
+  ],
+  [
+   "chomsky",
+   "cfg",
+   "包含"
+  ],
+  [
+   "chomsky",
+   "ngram",
+   "有限状态"
+  ],
+  [
+   "smooth",
+   "kn",
+   "最佳方法"
+  ],
+  [
+   "kn",
+   "ppl",
+   "降低"
+  ],
+  [
+   "mle",
+   "map",
+   "加先验"
+  ],
+  [
+   "map",
+   "smooth",
+   "解释"
+  ],
+  [
+   "map",
+   "reg",
+   "解释"
+  ],
+  [
+   "init",
+   "ffnn",
+   "训练前提"
+  ],
+  [
+   "init",
+   "vanish",
+   "缓解"
+  ],
+  [
+   "w2v",
+   "ppmi",
+   "隐式分解"
+  ],
+  [
+   "hmm",
+   "fwdbwd",
+   "算法"
+  ],
+  [
+   "viterbi",
+   "fwdbwd",
+   "同为 DP"
+  ],
+  [
+   "fwdbwd",
+   "em",
+   "用于"
+  ],
+  [
+   "mle",
+   "em",
+   "推广"
+  ],
+  [
+   "em",
+   "hmm",
+   "训练"
+  ],
+  [
+   "fwdbwd",
+   "crf",
+   "用于"
+  ],
+  [
+   "backprop",
+   "bptt",
+   "推广"
+  ],
+  [
+   "bptt",
+   "rnn",
+   "训练"
+  ],
+  [
+   "bptt",
+   "vanish",
+   "问题"
+  ],
+  [
+   "gradclip",
+   "vanish",
+   "缓解爆炸"
+  ],
+  [
+   "causalmask",
+   "selfattn",
+   "用于"
+  ],
+  [
+   "causalmask",
+   "gpt",
+   "组件"
+  ],
+  [
+   "kvcache",
+   "gpt",
+   "加速"
+  ],
+  [
+   "gqa",
+   "kvcache",
+   "降复杂度"
+  ],
+  [
+   "pretrain",
+   "finetune",
+   "下一步"
+  ],
+  [
+   "finetune",
+   "bert",
+   "适配"
+  ],
+  [
+   "peft",
+   "finetune",
+   "改进"
+  ],
+  [
+   "bench",
+   "sigtest",
+   "需要"
+  ],
+  [
+   "contam",
+   "bench",
+   "问题"
+  ],
+  [
+   "contam",
+   "data",
+   "解决"
+  ],
+  [
+   "artifact",
+   "bench",
+   "问题"
+  ],
+  [
+   "cot",
+   "selfcons",
+   "改进"
+  ],
+  [
+   "tts",
+   "selfcons",
+   "实例"
+  ],
+  [
+   "modern",
+   "rmsnorm",
+   "组件"
+  ],
+  [
+   "modern",
+   "swiglu",
+   "组件"
+  ],
+  [
+   "ffnn",
+   "swiglu",
+   "改进"
+  ],
+  [
+   "bt",
+   "rm",
+   "基础"
+  ],
+  [
+   "bt",
+   "dpo",
+   "基础"
+  ],
+  [
+   "rlhf",
+   "klopt",
+   "最优解"
+  ],
+  [
+   "klopt",
+   "dpo",
+   "推导出"
+  ],
+  [
+   "policygrad",
+   "ppo",
+   "改进"
+  ],
+  [
+   "ppo",
+   "rlhf",
+   "算法"
+  ],
+  [
+   "ppo",
+   "grpo",
+   "去掉评论家"
+  ],
+  [
+   "policygrad",
+   "rlvr",
+   "算法"
+  ],
+  [
+   "scaling",
+   "computeopt",
+   "推导出"
+  ],
+  [
+   "computeopt",
+   "chinchilla",
+   "实例"
+  ],
+  [
+   "bestofn",
+   "tts",
+   "基础"
+  ],
+  [
+   "prob",
+   "sigtest",
+   "基础"
+  ],
+  [
+   "sigtest",
+   "analysis",
+   "配合"
+  ],
+  [
+   "ablation",
+   "analysis",
+   "组成"
+  ],
+  [
+   "cky",
+   "insideout",
+   "max 换成 sum"
+  ],
+  [
+   "insideout",
+   "cfg",
+   "估计"
+  ],
+  [
+   "dep",
+   "mst",
+   "方法"
+  ],
+  [
+   "irmetric",
+   "bm25",
+   "评测"
+  ],
+  [
+   "irmetric",
+   "dense",
+   "评测"
+  ],
+  [
+   "softmax",
+   "contrast",
+   "损失"
+  ],
+  [
+   "smoothing",
+   "jailbreak",
+   "防御"
+  ],
+  [
+   "formal",
+   "verifsearch",
+   "提供"
+  ],
+  [
+   "verifsearch",
+   "tts",
+   "用于"
+  ],
+  [
+   "clip",
+   "zeroshot",
+   "用于"
+  ],
+  [
+   "logreg",
+   "zeroshot",
+   "思想相近"
+  ],
+  [
+   "fusion",
+   "vlm",
+   "组件"
+  ],
+  [
+   "viterbi",
+   "semiring",
+   "推广"
+  ],
+  [
+   "cky",
+   "semiring",
+   "推广"
+  ],
+  [
+   "zoh",
+   "ssm",
+   "组件"
+  ],
+  [
+   "scan",
+   "ssm",
+   "加速"
+  ],
+  [
+   "linattn",
+   "rnn",
+   "思想相近"
+  ],
+  [
+   "mle",
+   "policygrad",
+   "加权版本"
   ]
  ],
  "relations_en": {
@@ -1348,6 +1940,26 @@
   "防过拟合": "prevents overfitting",
   "降复杂度": "cuts cost",
   "需要": "needs",
-  "预测法": "prediction-based"
+  "预测法": "prediction-based",
+  "等价于": "equivalent to",
+  "自动化": "automated as",
+  "反向模式": "reverse mode",
+  "导致稀疏": "causes sparsity",
+  "词表增长": "vocabulary growth",
+  "包含": "includes",
+  "有限状态": "finite-state",
+  "最佳方法": "best method",
+  "降低": "lowers",
+  "加先验": "+ prior",
+  "解释": "explains",
+  "训练前提": "enables training",
+  "缓解": "mitigates",
+  "隐式分解": "implicitly factorizes",
+  "缓解爆炸": "tames exploding",
+  "最优解": "optimum",
+  "推导出": "derives",
+  "max 换成 sum": "max replaced by sum",
+  "防御": "defends against",
+  "加权版本": "reward-weighted"
  }
 }

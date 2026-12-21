@@ -1,0 +1,4 @@
+{"nodes": [["finetune", "微调", "Fine-tuning", "tfm"]],
+ "edges": [["pretrain", "finetune", "下一步", "next step"],
+           ["finetune", "bert", "适配", "adapts"],
+           ["peft", "finetune", "改进", "improves"]]}

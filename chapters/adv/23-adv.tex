@@ -1,0 +1,310 @@
+\advsection{一个统一视角：最大似然、半环上的动态规划，以及一次期末对比实验}
+\label{sec:adv-23}
+
+本节假设你掌握线性代数、多元微积分和概率论，并已读过本章入门部分对整门课的回顾。入门部分按“章节”回顾了课程；这里换一个角度：把前面出现的几乎所有模型写成\textbf{同一个公式}的不同实例，再把所有动态规划算法放进\textbf{同一张表}，最后用一个小实验把第 3 章的 n-gram 和第 8 章的神经语言模型放在同一个数据上比一比。
+
+\subsection{完整推导}
+
+\paragraph{1. 最大似然 = 最小化交叉熵 = 最小化 KL 散度}
+设数据来自未知分布 $p^\ast$，模型是 $p_\theta$。对任意分布有恒等式
+\begin{equation}
+\underbrace{\mathbb E_{x\sim p^\ast}[-\log p_\theta(x)]}_{\text{交叉熵 }H(p^\ast,p_\theta)}
+=\underbrace{\mathbb E_{p^\ast}[-\log p^\ast(x)]}_{\text{熵 }H(p^\ast)}+\underbrace{\mathbb E_{p^\ast}\Big[\log\frac{p^\ast(x)}{p_\theta(x)}\Big]}_{\mathrm{KL}(p^\ast\|p_\theta)} .
+\label{eq:adv-23-ce-kl}
+\end{equation}
+（把右边两项相加，$\log p^\ast$ 正好抵消。）$H(p^\ast)$ 与 $\theta$ 无关，所以最小化交叉熵等价于最小化 KL。实际只有样本 $x_1,\dots,x_n$，用经验分布 $\hat p$ 代替 $p^\ast$，左边变成 $\frac1n\sum_i-\log p_\theta(x_i)$，也就是负的平均对数似然。因此
+\[
+\hat\theta_{\text{MLE}}=\argmax_\theta\sum_i\log p_\theta(x_i)=\argmin_\theta H(\hat p,p_\theta)=\argmin_\theta\mathrm{KL}(\hat p\|p_\theta).
+\]
+\textbf{KL 非负}（吉布斯不等式）：由于 $\log$ 是凹函数，由 Jensen 不等式，
+$-\mathrm{KL}(p\|q)=\sum_x p(x)\log\frac{q(x)}{p(x)}\le\log\sum_x p(x)\frac{q(x)}{p(x)}=\log\sum_{x:p(x)>0}q(x)\le\log1=0$，等号当且仅当 $q=p$。于是交叉熵 $\ge$ 熵，\textbf{困惑度} $\exp(H(p^\ast,p_\theta))\ge\exp(H(p^\ast))$：任何模型的困惑度都不可能低于数据本身的“真实困惑度”。下面的实验会直接看到这条下界。
+
+\paragraph{2. 一张表看完整门课的训练目标}
+几乎所有模型都在最大化某种（条件）对数似然，区别只在于\textbf{怎样分解概率}以及\textbf{参数化方式}。
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.4cm}}
+\toprule
+模型（章） & 被最大化的对数似然 & 怎样求解\\
+\midrule
+n-gram（3） & $\sum_t\log\theta_{w_t\mid w_{t-n+1:t-1}}$ & 闭式解：计数之比\\
+朴素贝叶斯（4） & $\log\pi_y+\sum_i\log\theta_{x_i\mid y}$（联合 $p(x,y)$） & 闭式解：计数之比\\
+逻辑回归 / softmax（5） & $\bm w_y^\top\bm x-\log\sum_{y'}e^{\bm w_{y'}^\top\bm x}$（条件 $p(y\mid x)$） & 凸优化，梯度下降\\
+word2vec SGNS（6） & $\log\sigma(\bm u_w^\top\bm v_c)+\sum_k\log\sigma(-\bm u_w^\top\bm v_{n_k})$ & 真样本 vs.\ 噪声的二分类似然\\
+HMM（7） & $\sum_t[\log A_{y_{t-1}y_t}+\log B_{y_t x_t}]$；无标注时 $\log\sum_{\bm y}p(\bm x,\bm y)$ & 有标注：计数；无标注：EM\\
+RNN / Transformer LM（8、10） & $\sum_t\log\softmax(W\bm h_t)_{w_t}$，$\bm h_t=f_\theta(w_{<t})$ & 反向传播 + SGD\\
+BERT（11） & $\sum_{i\in M}\log p_\theta(w_i\mid w_{\setminus M})$ & 伪似然，非归一化联合分布\\
+Seq2seq / SFT（9、15） & $\sum_t\log p_\theta(y_t\mid y_{<t},x)$，只在回答上计损失 & 同上\\
+PCFG（19） & $\sum_{r\in\text{树}}\log q(r)$ & 计数；无标注：inside-outside\\
+CLIP / 稠密检索（20、22） & $\log\softmax_j(s_{ij})_i$：在批内候选上做分类 & 同上\\
+奖励模型（15） & $\log\sigma\big(r(x,y_w)-r(x,y_l)\big)$（Bradley--Terry） & 二分类交叉熵\\
+DPO（15） & $\log\sigma\big(\beta[\log\frac{\pi(y_w)}{\pi_{\text{ref}}(y_w)}-\log\frac{\pi(y_l)}{\pi_{\text{ref}}(y_l)}]\big)$ & 同上，奖励被隐式参数化\\
+蒸馏（17、24） & $\sum_v p_{\text{teacher}}(v)\log p_{\text{student}}(v)$ & 对软标签的交叉熵\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+几点观察：(i) 生成式（朴素贝叶斯、HMM、PCFG）最大化\textbf{联合}似然，判别式（逻辑回归、CRF）最大化\textbf{条件}似然，这就是第 4--7 章“生成 vs.\ 判别”的数学本质；(ii) 当模型是“查表”（每个参数只出现在一种计数里）时有闭式解，一旦参数共享（神经网络）就只能用梯度；(iii) InfoNCE、Bradley--Terry、DPO 看起来新，其实都是在一个\textbf{人为构造的分类问题}上做交叉熵。
+
+\paragraph{3. 唯一的“异类”：强化学习也是加权的最大似然}
+RLHF、GRPO 的目标不是似然，而是期望奖励 $J(\theta)=\mathbb E_{y\sim\pi_\theta}[R(y)]$。用\textbf{对数导数技巧}（$\nabla\pi=\pi\nabla\log\pi$）：
+\begin{equation}
+\nabla J=\sum_y\nabla\pi_\theta(y)R(y)=\sum_y\pi_\theta(y)\,R(y)\,\nabla\log\pi_\theta(y)=\mathbb E_{y\sim\pi_\theta}\big[R(y)\nabla\log\pi_\theta(y)\big].
+\label{eq:adv-23-pg}
+\end{equation}
+对比最大似然的梯度 $\mathbb E_{y\sim\text{data}}[\nabla\log\pi_\theta(y)]$：策略梯度就是\textbf{在模型自己的样本上做最大似然，再按奖励加权}。还可以减去任意不依赖 $y$ 的基线 $b$，因为 $\mathbb E_{\pi}[\nabla\log\pi]=\sum_y\nabla\pi(y)=\nabla1=0$，所以 $\mathbb E[(R-b)\nabla\log\pi]$ 仍是无偏的；GRPO 用同一题多个回答的平均奖励当 $b$，就是这个道理（第 16 章）。
+
+\paragraph{4. 动态规划的统一：半环}
+维特比、前向算法、CKY、inside 算法看起来各不相同，其实是\textbf{同一个递推}换了两种运算 $(\oplus,\otimes)$。以 HMM 为例，长度 $t$、以状态 $j$ 结尾的所有路径的“总分”为
+\begin{equation}
+\alpha_t(j)=\bigoplus_{i}\ \alpha_{t-1}(i)\otimes A_{ij}\otimes B_j(x_t).
+\label{eq:adv-23-semiring}
+\end{equation}
+取 $(\oplus,\otimes)=(+,\times)$ 得前向算法（$\sum_j\alpha_T(j)=p(\bm x)$）；取 $(\max,\times)$ 得维特比（最优路径的概率）。\textbf{为什么能这样做？}所有路径的总分是 $K^T$ 项之“和”：$\bigoplus_{y_1,\dots,y_t}\bigotimes_s(\cdots)$。只要 $\otimes$ 对 $\oplus$ 满足\textbf{分配律} $a\otimes(b\oplus c)=(a\otimes b)\oplus(a\otimes c)$，就可以把只与 $y_t$ 有关的因子提到对 $y_1,\dots,y_{t-1}$ 的求和之外，按 $y_{t-1}$ 分组，得到式~\eqref{eq:adv-23-semiring}。$\times$ 对 $+$、$\times$（非负数）对 $\max$、$+$ 对 $\min$ 都满足分配律，所以同一段代码换两个运算就得到不同算法。CKY 与 inside 同理：
+\[
+\beta(i,k,A)=\bigoplus_{A\to BC}\ \bigoplus_{i<j<k}\ q(A\to BC)\otimes\beta(i,j,B)\otimes\beta(j,k,C).
+\]
+
+\begin{center}\small
+\begin{tabular}{lllll}
+\toprule
+算法 & 结构 & 半环 $(\oplus,\otimes)$ & 计算什么 & 时间\\
+\midrule
+维特比 & 链 & $(\max,\times)$ & 最优标注序列 & $O(TK^2)$\\
+前向 & 链 & $(+,\times)$ & $p(\bm x)$ & $O(TK^2)$\\
+前向--后向 & 链 & $(+,\times)$ & 后验与期望计数 & $O(TK^2)$\\
+CKY 识别 & 树 & $(\lor,\land)$ & 句子是否合语法 & $O(n^3|G|)$\\
+维特比 CKY & 树 & $(\max,\times)$ & 最优句法树 & $O(n^3|G|)$\\
+inside & 树 & $(+,\times)$ & $p(\text{句子})$ & $O(n^3|G|)$\\
+编辑距离 & 网格 & $(\min,+)$ & 最小编辑代价 & $O(mn)$\\
+束搜索 & 前缀树 & 不是 DP（近似） & 近似最优输出 & $O(TB|V|)$ 次打分\\
+\bottomrule
+\end{tabular}
+\end{center}
+为什么神经语言模型的解码只能用束搜索而不能用 DP？DP 依赖“\textbf{状态可以合并}”：HMM 中两条在时刻 $t$ 都处于状态 $j$ 的路径，未来完全一样，所以只保留一个分数。n-gram 的状态是最近 $n-1$ 个词，也能合并。而 RNN/Transformer 的状态依赖\textbf{全部}历史，几乎不会有两个前缀状态相同，无法合并，只能用束搜索在指数大的空间里近似。
+
+\subsection{复杂度分析}
+
+记序列长度 $T$（或 $n$）、词表 $|V|$、HMM 状态数 $K$、文法规模 $|G|$、非终结符集合 $\mathcal N$、隐藏维 $h$ 或 $d$、层数 $L$、训练语料词数 $N$。
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+模型 & 训练 & 推理（每个词元） & 内存\\
+\midrule
+n-gram & $O(N)$ 计数 & $O(1)$ 查表 & $\le\min(N,|V|^n)$ 项\\
+HMM（有标注 / EM） & $O(N)$ / 每轮 $O(NK^2)$ & $O(K^2)$ & $O(K^2+K|V|)$\\
+PCFG（inside-outside） & 每句 $O(n^3|G|)$ & 解析 $O(n^3|G|)$ & $O(n^2|\mathcal N|)$\\
+RNN LM & $O(Nh^2)$，串行 & $O(h^2+h|V|)$ & 状态 $O(h)$\\
+Transformer LM & $O(L(T^2d+Td^2))$/段，并行 & $O(L(Td+d^2)+d|V|)$ & KV 缓存 $O(LTd)$\\
+奖励模型 / DPO & 每对偏好 2 / 4 次前向 & — & 参考模型可预先算好\\
+\bottomrule
+\end{tabular}
+\end{center}
+（DPO 每对需要策略模型和参考模型各对 $y_w,y_l$ 算一次，共 4 次前向；参考模型的对数概率可以提前算好存起来。）
+
+\subsection{PyTorch 实现：n-gram 与神经语言模型同台比较}
+
+我们写一个小“文法”生成玩具语料：主谓一致（单数主语配 runs，复数配 run），而且一半句子在主语和动词之间插入 “near the N”（N 是一个可能单数也可能复数的\textbf{干扰名词}），使决定动词形式的词可能在 4 个词之前。比较三个模型在留出测试集上的困惑度：add-0.1 平滑的二元模型、在开发集上调过插值权重的三元模型、一个小 GRU。我们还手算了生成器本身的\textbf{真实熵率}，它就是式~\eqref{eq:adv-23-ce-kl} 给出的困惑度下界（推导见练习 2）。
+
+\begin{lstlisting}
+import math, random, collections, torch, torch.nn as nn, torch.nn.functional as F
+
+random.seed(0); torch.manual_seed(0); torch.set_num_threads(1)
+SG, PL = ["dog", "cat", "bird"], ["dogs", "cats", "birds"]
+VSG, VPL = ["runs", "sleeps", "sings"], ["run", "sleep", "sing"]
+
+def sentence():
+    # Subject-verb agreement; an optional "near the N" phrase puts a distractor
+    # noun between subject and verb, so the deciding word can be 4 tokens back.
+    plural = random.random() < 0.5
+    w = ["the"] + (["big"] if random.random() < 0.3 else []) + [random.choice(PL if plural else SG)]
+    if random.random() < 0.5:
+        w += ["near", "the", random.choice(SG + PL)]
+    return w + [random.choice(VPL if plural else VSG), "."]
+
+def corpus(n):
+    return [t for _ in range(n) for t in sentence()]
+
+train, dev, test = corpus(3000), corpus(300), corpus(500)
+vocab = sorted(set(train)); idx = {w: i for i, w in enumerate(vocab)}; V = len(vocab)
+
+# ---- interpolated trigram (maximum-likelihood counts + linear interpolation) ----
+c1 = collections.Counter(train)
+c2 = collections.Counter(zip(train, train[1:]))
+c3 = collections.Counter(zip(train, train[1:], train[2:]))
+LAM = (0.6, 0.3, 0.1)
+def p_tri(a, b, w):
+    lam = LAM
+    p3 = c3[(a, b, w)] / c2[(a, b)] if c2[(a, b)] else 0.0
+    p2 = c2[(b, w)] / c1[b] if c1[b] else 0.0
+    p1 = c1[w] / len(train)
+    return lam[0] * p3 + lam[1] * p2 + lam[2] * p1
+def p_bi(b, w, k=0.1):   # add-k bigram
+    return (c2[(b, w)] + k) / (c1[b] + k * V)
+
+def ppl_ngram(seq, order):
+    nll = 0.0
+    for i in range(2, len(seq)):
+        p = p_tri(seq[i-2], seq[i-1], seq[i]) if order == 3 else p_bi(seq[i-1], seq[i])
+        nll -= math.log(p)
+    return math.exp(nll / (len(seq) - 2))
+
+# tune the interpolation weights on the dev set (grid search)
+grid = [(a / 10, round(1 - a / 10 - u, 3), u) for a in range(1, 10) for u in (0.001, 0.01, 0.05)]
+best = None
+for g in grid:
+    LAM = g
+    d = ppl_ngram(dev, 3)
+    if best is None or d < best[0]: best = (d, g)
+LAM = best[1]
+print("tuned trigram lambdas (tri, bi, uni):", LAM)
+
+# ---- tiny GRU language model ----
+class GRULM(nn.Module):
+    def __init__(self, V, d=32, h=64):
+        super().__init__()
+        self.emb, self.rnn, self.out = nn.Embedding(V, d), nn.GRU(d, h, batch_first=True), nn.Linear(h, V)
+    def forward(self, x, h0=None):
+        y, h = self.rnn(self.emb(x), h0)
+        return self.out(y), h
+
+def ids(seq): return torch.tensor([idx[w] for w in seq])
+tr, te = ids(train), ids(test)
+model = GRULM(V); opt = torch.optim.Adam(model.parameters(), lr=1e-2)
+T, B = 32, 32
+n_chunks = (len(tr) - 1) // T
+X = tr[:n_chunks * T].view(n_chunks, T); Y = tr[1:n_chunks * T + 1].view(n_chunks, T)
+for epoch in range(6):
+    perm = torch.randperm(n_chunks)
+    for i in range(0, n_chunks, B):
+        j = perm[i:i + B]
+        logits, _ = model(X[j])
+        loss = F.cross_entropy(logits.reshape(-1, V), Y[j].reshape(-1))
+        opt.zero_grad(); loss.backward(); nn.utils.clip_grad_norm_(model.parameters(), 1.0); opt.step()
+    print("epoch %d  last-batch train cross-entropy %.3f nats" % (epoch + 1, loss.item()))
+
+@torch.no_grad()
+def ppl_gru(seq):
+    logits, _ = model(seq[:-1].unsqueeze(0))          # one long pass, state carried
+    nll = F.cross_entropy(logits[0, 1:], seq[2:])      # score tokens 2.. like the n-grams
+    return math.exp(nll.item())
+
+# true entropy rate of the generator, worked out by hand (nats per token)
+h03 = -(0.3 * math.log(0.3) + 0.7 * math.log(0.7))
+H = (h03 + math.log(6) + math.log(2) + math.log(3) + 0.5 * math.log(6)) / 5.8
+print("oracle perplexity of the generator: %.3f" % math.exp(H))
+print("vocab %d, train tokens %d, test tokens %d" % (V, len(train), len(test)))
+print("held-out perplexity: bigram(add-0.1) %.3f | trigram(interp) %.3f | GRU %.3f"
+      % (ppl_ngram(test, 2), ppl_ngram(test, 3), ppl_gru(te)))
+\end{lstlisting}
+
+\paragraph{实际运行结果}（CPU 约 4 秒）：
+\begin{lstlisting}
+tuned trigram lambdas (tri, bi, uni): (0.9, 0.099, 0.001)
+epoch 1  last-batch train cross-entropy 1.012 nats
+...
+epoch 6  last-batch train cross-entropy 0.877 nats
+oracle perplexity of the generator: 2.405
+vocab 16, train tokens 17447, test tokens 2936
+held-out perplexity: bigram(add-0.1) 2.855 | trigram(interp) 2.758 | GRU 2.446
+\end{lstlisting}
+解读：(1) 三个模型的困惑度都高于 2.405 这条理论下界，正如吉布斯不等式所说。(2) 三元模型比二元好一些，但两者都看不到 4 个词以前的主语：遇到 “the dog near the cats \_\_\_” 时，它们只能根据 “the cats” 猜，而 “the cats” 既可能是主语（后面接 near 或复数动词）也可能是干扰名词（后面接任意单复数动词）。(3) GRU 的困惑度 2.446 已经非常接近下界：它的隐藏状态把“主语是单数还是复数”一路带过了干扰短语。这正是第 8 章所说的“RNN 摆脱了马尔可夫假设”。注意：三个模型优化的是\textbf{同一个}目标——测试集上的交叉熵，只是分解方式和参数化不同。（每轮打印的是最后一个小批次的训练损失，所以会上下波动。）
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Bengio, Ducharme, Vincent, Jauvin (2003). A Neural Probabilistic Language Model}]
+\textbf{问题}：n-gram 模型受维度灾难困扰——训练集里没出现过的词组合只能靠平滑硬分配概率，模型无法知道 “猫在卧室里走” 和 “狗在房间里跑” 很相似。\\
+\textbf{核心想法}：给每个词学一个\textbf{分布式特征向量}（今天叫词嵌入），用一个神经网络把前 $n-1$ 个词的向量映射成下一个词的概率分布；词向量和网络一起用最大似然训练。相似的词得到相似的向量，概率就能自然地“泛化”到没见过的组合上。\\
+\textbf{怎么做}：拼接前几个词的嵌入，经过一个 $\tanh$ 隐藏层，再接 softmax 输出整个词表的概率（还加了从嵌入直接到输出的连接）。\\
+\textbf{代表性结果}：论文报告，在 Brown 和 AP News 语料上，困惑度明显低于当时最好的平滑 n-gram 模型，与 n-gram 插值后还能进一步降低。\\
+\textbf{局限}：输出层要对整个词表做 softmax，计算量大（论文讨论了并行训练）；上下文窗口仍是固定的 $n-1$ 个词——这正是后来的 RNN 语言模型、再后来的 Transformer 要解决的问题。本节的实验和练习 6 正好重现了这一点。\\
+\textbf{阅读重点}：引言里对“维度灾难”和“分布式表示为什么能泛化”的论证；它是 word2vec（第 6 章）和所有神经语言模型的源头。\\
+链接：\href{https://www.jmlr.org/papers/v3/bengio03a.html}{JMLR 第 3 卷}
+\end{paperbox}
+
+\begin{paperbox}[title={Bender \& Koller (2020). Climbing towards NLU: On Meaning, Form, and Understanding in the Age of Data}]
+\textbf{问题}：大模型在基准上屡创新高，常被描述为“理解”了语言。只用文字形式训练的模型，原则上能学到\textbf{意义}吗？\\
+\textbf{核心论点}：作者把\textbf{形式}（form，可观察的符号串）和\textbf{意义}（meaning，形式与交际意图、外部世界之间的关系）区分开，论证只在形式上训练的系统原则上学不到意义，只能学到形式的统计规律。\\
+\textbf{怎么论证}：著名的“章鱼思想实验”：两个人困在两座荒岛上，用海底电缆通信；一只超级聪明的章鱼窃听了大量对话，学会了模仿回复。日常闲聊它可以应付，但当一个人遇到熊、问怎样用手边的东西自救时，章鱼没有对这些东西的任何经验，无法给出有意义的回答。\\
+\textbf{影响}：它推动了“该怎样谈论模型能力”的讨论，也是本书第 22 章“接地”问题最常被引用的论文之一。\\
+\textbf{后续批评}：一些研究者认为意义可以部分来自符号之间的关系（概念角色语义），而且大模型的内部表示被发现编码了颜色、空间等结构；另一些人指出今天的模型已经有了多模态输入和人类反馈，不再是“只看形式”。这个争论至今没有定论。\\
+\textbf{阅读重点}：形式与意义的定义；思想实验的每个细节分别对应论证的哪一步；文章最后对研究社区“如何报告结果”的建议。\\
+链接：\href{https://aclanthology.org/2020.acl-main.463/}{ACL Anthology 2020.acl-main.463}
+\end{paperbox}
+
+\begin{paperbox}[title={Bommasani 等 (2021). On the Opportunities and Risks of Foundation Models}]
+\textbf{问题}：BERT、GPT-3、CLIP 这类模型在海量数据上预训练，再适配到许多下游任务。这种范式对技术、应用和社会意味着什么？\\
+\textbf{核心想法}：提出“\textbf{基础模型}”（foundation model）这个名称，并用两个词概括其特点：\textbf{涌现}（能力不是被显式设计的，而是规模带来的）和\textbf{同质化}（越来越多的系统建立在少数几个模型之上，好处和缺陷都会被所有下游继承）。\\
+\textbf{怎么做}：这是斯坦福一百多位作者合写的长篇报告，分能力（语言、视觉、机器人、推理等）、应用（医疗、法律、教育）、技术（建模、训练、适配、评测、数据、安全、可解释性）、社会（不平等、滥用、环境、法律、经济）四大部分。\\
+\textbf{影响与批评}：“基础模型”一词被广泛采用；也有人批评这个名称暗示这些模型是“可靠的地基”，而它们恰恰可能有系统性缺陷。\\
+\textbf{阅读重点}：不必通读。建议先读引言中对“涌现”和“同质化”的讨论，再挑与本课相关的章节（语言、适配、评测、数据）。可以对照第 17 章的规模定律和本章入门部分的“社会影响”。\\
+链接：\href{https://arxiv.org/abs/2108.07258}{arXiv:2108.07258}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（推导）证明式~\eqref{eq:adv-23-ce-kl}，并由此说明：对一个只有一个参数 $\theta=p(\text{正面})$ 的硬币模型，观察到 $k$ 次正面、$n-k$ 次反面时，最小化交叉熵得到 $\hat\theta=k/n$。
+\end{exercise}
+\begin{solution}
+恒等式：右边 $=\mathbb E[-\log p^\ast]+\mathbb E[\log p^\ast-\log p_\theta]=\mathbb E[-\log p_\theta]$ = 左边。\\
+硬币：经验交叉熵 $H(\hat p,p_\theta)=-\frac kn\log\theta-\frac{n-k}{n}\log(1-\theta)$。求导并令其为零：$-\frac{k}{n\theta}+\frac{n-k}{n(1-\theta)}=0\Rightarrow k(1-\theta)=(n-k)\theta\Rightarrow\theta=k/n$。二阶导 $\frac{k}{n\theta^2}+\frac{n-k}{n(1-\theta)^2}>0$，所以是最小值。此时 $\mathrm{KL}(\hat p\|p_{\hat\theta})=0$。
+\end{solution}
+
+\begin{exercise}
+（计算）推导本节玩具生成器的真实熵率（每个词元的平均熵，单位奈特）及对应困惑度，验证代码中的 2.405。提示：每句的期望词元数是多少？哪些位置是确定的？
+\end{exercise}
+\begin{solution}
+每句期望词元数：the (1) + big (0.3) + 主语名词 (1) + “near the N” (0.5×3=1.5) + 动词 (1) + 句号 (1) = 5.8。\\
+逐个位置的熵（只算有不确定性的位置）：
+(a) “the” 之后：以 0.3 的概率出现 big，否则是 6 个名词之一；无论走哪条路，“big 与否”加“哪个名词”的总熵为 $H(0.3)+\ln6$，其中 $H(0.3)=-(0.3\ln0.3+0.7\ln0.7)=0.6109$，$\ln6=1.7918$。
+(b) 主语之后：以 0.5 接 near，否则是 3 个一致的动词之一：熵 $\ln2+0.5\ln3=0.6931+0.5493$。
+(c) 若有介词短语（概率 0.5）：干扰名词 $\ln6$，然后动词 $\ln3$：期望贡献 $0.5(\ln6+\ln3)=0.8959+0.5493$。
+(“the”、句号、near 之后的 the 都是确定的。)
+总和：$0.6109+1.7918+0.6931+0.5493+0.8959+0.5493=5.0903$ 奈特/句，除以 5.8 得 $0.8776$ 奈特/词元，困惑度 $e^{0.8776}\approx2.405$。
+\end{solution}
+
+\begin{exercise}
+（推导与计算）Bradley--Terry 奖励模型的损失为 $\ell=-\log\sigma(\Delta)$，$\Delta=r_w-r_l$。(a) 求 $\partial\ell/\partial r_w$ 和 $\partial\ell/\partial r_l$。(b) 当 $r_w=1,\ r_l=0$ 时算出损失和梯度。(c) 说明它就是以 $\Delta$ 为输入、标签恒为 1 的逻辑回归。
+\end{exercise}
+\begin{solution}
+(a) $\frac{d}{d\Delta}[-\log\sigma(\Delta)]=-(1-\sigma(\Delta))$，所以 $\partial\ell/\partial r_w=-(1-\sigma(\Delta))$，$\partial\ell/\partial r_l=1-\sigma(\Delta)$。
+(b) $\sigma(1)=0.7311$，损失 $-\ln0.7311=0.3133$；$\partial\ell/\partial r_w=-0.2689$，$\partial\ell/\partial r_l=0.2689$。
+(c) 逻辑回归对正例的损失是 $-\log\sigma(z)$；这里 $z=\Delta$，“正例”就是“人类更喜欢 $y_w$”这个事件。所以奖励模型训练就是在“哪个回答更好”这个二分类问题上做最大似然。
+\end{solution}
+
+\begin{exercise}
+（推导）设奖励 $R(y)\in\{0,1\}$（答案对或错）。证明：式~\eqref{eq:adv-23-pg} 的策略梯度与“从模型采样、只保留答对的样本、在它们上面做最大似然微调”的梯度方向一致（相差一个正的常数因子）。这种方法叫拒绝采样微调。
+\end{exercise}
+\begin{solution}
+$\nabla J=\mathbb E_{\pi}[R\nabla\log\pi]=\sum_{y:R(y)=1}\pi(y)\nabla\log\pi(y)=P(R=1)\cdot\mathbb E_{y\sim\pi(\cdot\mid R=1)}[\nabla\log\pi(y)]$。右边的期望正是“在答对的样本上”做最大似然的梯度（这些样本服从 $\pi$ 限制在答对集合上的条件分布），前面的因子 $P(R=1)>0$ 只是缩放。所以对二值奖励而言，最简单的强化学习等价于“过滤后的自蒸馏”；GRPO 等方法的改进在于用基线 $b$ 让答错的样本也提供（负的）信号，并加 KL 约束防止偏离太远。
+\end{solution}
+
+\begin{exercise}
+（计算）文法只有两条规则 $X\to X\,X$ 和 $X\to w$（所有规则权重为 1）。用\textbf{计数半环} $(+,\times)$ 在 4 个词的句子上填 inside 图表，求不同句法树的个数。
+\end{exercise}
+\begin{solution}
+设 $c(\ell)$ 为长度 $\ell$ 的跨度的计数。$c(1)=1$；$c(2)=c(1)c(1)=1$；$c(3)=c(1)c(2)+c(2)c(1)=2$；$c(4)=c(1)c(3)+c(2)c(2)+c(3)c(1)=2+1+2=5$。共 5 棵树，正是卡塔兰数 $C_3=5$。把半环换成 $(\max,\times)$ 并给规则赋概率，同一张图表就给出最优树的概率——这就是半环视角的威力。
+\end{solution}
+
+\begin{exercise}
+（编程）在本节代码中加入 Bengio 式的前馈神经语言模型：嵌入前 $n$ 个词、拼接、经过一个 $\tanh$ 隐藏层、输出 softmax。分别取 $n=3$ 和 $n=4$，比较它们与三元模型、GRU 的测试困惑度，并解释。
+\end{exercise}
+\begin{solution}
+关键几行：
+\begin{lstlisting}
+model = nn.Sequential(nn.Embedding(V, 16), nn.Flatten(),
+                      nn.Linear(16 * n, 64), nn.Tanh(), nn.Linear(64, V))
+X = torch.stack([tr[i:i + n] for i in range(len(tr) - n)]); Y = tr[n:]
+# train with Adam (lr 1e-2), batch 128, 5 epochs, cross-entropy
+\end{lstlisting}
+我们实际运行（种子 0，5 轮）得到的测试困惑度：$n=3$ 时约 2.603，$n=4$ 时约 2.459（评分从第 $n$ 个词元开始，与正文的计分位置略有不同）。解释：$n=3$ 的上下文 “near the cats” 不包含主语，仍然无法决定动词的单复数，但它比三元模型（2.758）好，因为三个词的上下文已经能区分“主语位置”和“干扰名词位置”；$n=4$ 的上下文 “dog near the cats” 恰好包含主语，于是接近 GRU（2.446）和理论下界（2.405）。结论：固定窗口模型只要窗口够大也能做到，但窗口多大才够取决于数据；RNN/Transformer 不需要事先知道这个距离。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Jurafsky \& Martin,《Speech and Language Processing》第 3 版草稿（\url{https://web.stanford.edu/~jurafsky/slp3/}）：语言模型、HMM、CKY 各章，可以对照本节的统一表格复习。
+  \item Stanford CS224n 课程网站（\url{https://web.stanford.edu/class/cs224n/}）：神经语言模型与 Transformer 的讲座。
+  \item Goodfellow, Bengio, Courville,《Deep Learning》（\url{https://www.deeplearningbook.org/}）第 5 章（最大似然与 KL 散度）。
+\end{itemize}

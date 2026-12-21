@@ -1,0 +1,4 @@
+{"nodes": [["irmetric", "检索评测 (MRR/nDCG)", "Retrieval metrics (MRR/nDCG)", "rag"]],
+ "edges": [["irmetric", "bm25", "评测", "evaluates"],
+           ["irmetric", "dense", "评测", "evaluates"],
+           ["softmax", "contrast", "损失", "loss"]]}

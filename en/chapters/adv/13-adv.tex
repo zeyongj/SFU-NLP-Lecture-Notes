@@ -1,0 +1,269 @@
+\advsection{The Mathematics of LoRA, the Fine-Tuning Ledger, and Self-Consistency}
+\label{sec:adv-13}
+
+This section assumes linear algebra (matrix products, rank, singular value decomposition), multivariable calculus (chain rule, matrix derivatives) and basic probability (expectation, law of large numbers); for the conceptual introduction, read the beginner part of this chapter first (Chapter~\ref{ch:peft}). Below we turn LoRA from "a formula" into an object we can derive, count and verify in code, and we interpret self-consistency as marginalizing over reasoning paths.
+
+\subsection{Derivations}
+
+\subsubsection{LoRA forward and backward}
+
+Let a linear layer have pretrained weight $W_0\in\R^{d\times k}$ (output dimension $d$, input dimension $k$) and input $\bm x\in\R^{k}$. LoRA writes the output as
+\begin{equation}
+\bm h=W_0\bm x+s\,BA\bm x,\qquad B\in\R^{d\times r},\ A\in\R^{r\times k},\ s=\frac{\alpha}{r}.
+\label{eq:adv-13-lora}
+\end{equation}
+Let the upstream gradient be $\bm g=\partial\mathcal L/\partial\bm h\in\R^{d}$ and the intermediate quantity $\bm u=A\bm x\in\R^{r}$. Since $\bm h$ is linear in $B$, $\partial h_i/\partial B_{ij}=s\,u_j$, so
+\begin{equation}
+\frac{\partial\mathcal L}{\partial B}=s\,\bm g\,\bm u^{\top}=s\,\bm g\,(A\bm x)^{\top}.
+\label{eq:adv-13-gradB}
+\end{equation}
+Now differentiate with respect to $A$: $\bm h$ depends on $A$ through $\bm u$, with $\partial\mathcal L/\partial\bm u=s\,B^{\top}\bm g$, and $\bm u=A\bm x$ behaves like an ordinary linear layer in $A$, hence
+\begin{equation}
+\frac{\partial\mathcal L}{\partial A}=s\,B^{\top}\bm g\,\bm x^{\top}.
+\label{eq:adv-13-gradA}
+\end{equation}
+$W_0$ is frozen, so $\partial\mathcal L/\partial W_0$ is never computed; but to pass the gradient to lower layers we still need $\partial\mathcal L/\partial\bm x=W_0^{\top}\bm g+s\,A^{\top}B^{\top}\bm g$.
+
+\paragraph{Why one factor is zero and the other random.} LoRA sets $B=0$ and $A$ random. Then \eqref{eq:adv-13-lora} equals the original model exactly at initialization (training starts from the pretrained point). By \eqref{eq:adv-13-gradA}, $\partial\mathcal L/\partial A=0$ when $B=0$; by \eqref{eq:adv-13-gradB}, $\partial\mathcal L/\partial B\neq0$ as long as $A\bm x\neq0$. So on the first step only $B$ moves; after that both move. If both $A$ and $B$ were zero, both gradients would be zero forever and the parameters would be stuck at a saddle point; if both were random, the model would already be perturbed at initialization, losing the guarantee of starting from the original model.
+
+\subsubsection{The role of the scaling factor $\alpha/r$}
+
+Why multiply by $s=\alpha/r$ instead of absorbing it into the learning rate? Consider training with Adam: Adam's per-parameter update is roughly of size $\eta$ (the learning rate), independent of the gradient's magnitude. After the first step every entry of $B$ is about $\pm\eta$, while each component of $\bm u=A\bm x$ is $O(1)$. So $(BA\bm x)_i=\sum_{j=1}^{r}B_{ij}u_j$ is a sum of $r$ terms; because Adam's update direction matches the signs of $\bm g\bm u^\top$, these $r$ terms have correlated signs and do not cancel, so the total grows linearly with $r$, about $r\eta$. Multiplying by $1/r$ makes the initial change in the model's output roughly independent of $r$. In experiments you can then change $r$ without retuning the learning rate, keeping $\alpha$ fixed (commonly $\alpha=r$ or $2r$). Later work, rsLoRA, argues from training stability that for large $r$ one should use $\alpha/\sqrt r$ instead; this shows that $\alpha/r$ is an empirically useful convention, not a theorem.
+
+\subsubsection{Why low rank is enough: the Eckart--Young view}
+
+$BA$ has rank at most $r$. Let the "ideal update" found by full fine-tuning be $\Delta W^\star$ with singular values $\sigma_1\ge\sigma_2\ge\cdots$. The Eckart--Young--Mirsky theorem says that among all matrices of rank at most $r$, the one closest to $\Delta W^\star$ in Frobenius norm is the truncated SVD, with error
+\begin{equation}
+\min_{\operatorname{rank}(M)\le r}\|\Delta W^\star-M\|_F=\Big(\sum_{i>r}\sigma_i^2\Big)^{1/2}.
+\label{eq:adv-13-ey}
+\end{equation}
+So LoRA works well when the singular values of $\Delta W^\star$ decay quickly. The "intrinsic dimension" experiments of Aghajanyan et al.\ (2020) support this from another direction: optimizing in a very low-dimensional random subspace recovers most of the performance of full fine-tuning. The code below shows it directly: when the true update has rank 2, the learned $sBA$ with $r=4$ has only 2 clearly non-zero singular values.
+
+\subsubsection{Merging and switching}
+
+After training, set $W'=W_0+sBA$. By distributivity of matrix multiplication, $W'\bm x=W_0\bm x+sBA\bm x$ for every $\bm x$, so the merged output is \textbf{mathematically identical} to the unmerged one, and inference has no extra cost. In floating point the two computations round in a different order, giving differences around $10^{-7}$ (fp32), larger in bf16. If the base model is quantized to 4 bits (as in QLoRA), $W_0+sBA$ must be re-quantized, so merging is no longer lossless. For multi-task serving you can keep one copy of $W_0$ and several pairs $(A_t,B_t)$, adding or subtracting $sB_tA_t$ on demand.
+
+\subsubsection{Self-consistency: marginalizing over reasoning paths}
+
+Treat the chain of thought as a latent variable: the model first generates a reasoning trace $z$, then an answer $y$. What we really care about is the marginal probability of the answer
+\begin{equation}
+p(y\mid x)=\sum_{z}p(z,y\mid x).
+\label{eq:adv-13-marg}
+\end{equation}
+Greedy decoding approximately looks for the mode of the joint distribution, $\argmax_{z,y}p(z,y\mid x)$, which can differ from the mode of the marginal, $\argmax_y p(y\mid x)$. Example: one reasoning path reaches answer 7 with probability $0.3$; three other, different paths each reach answer 9 with probability $0.2$. Greedy picks 7, but $p(9\mid x)=0.6>0.3$.
+
+Self-consistency draws $N$ independent samples $(z_i,y_i)\sim p(\cdot\mid x)$ and estimates \eqref{eq:adv-13-marg} by the frequency $\hat p(y)=\frac1N\sum_i\mathbb 1[y_i=y]$. $\hat p(y)$ is an unbiased estimate of $p(y\mid x)$ with variance $p(1-p)/N$; majority voting takes the $\argmax$ of this Monte Carlo estimate. (In practice sampling often uses temperature $<1$ or top-$k$, so the estimate is of a "sharpened" distribution, but the idea is the same.)
+
+The probability that the vote is wrong falls exponentially in $N$. Look at just two candidate answers $y_1,y_2$ with $p_1>p_2$, and let $X_i=\mathbb 1[y_i=y_1]-\mathbb 1[y_i=y_2]\in[-1,1]$, with $\mathbb E X_i=\mu=p_1-p_2$. The vote loses to $y_2$ (or ties) exactly when $\sum_iX_i\le0$. By Hoeffding's inequality (each $X_i$ lies in an interval of width 2):
+\begin{equation}
+P\Big(\sum_{i=1}^{N}X_i\le0\Big)\le\exp\Big(-\frac{2(N\mu)^2}{N\cdot 2^2}\Big)=\exp\Big(-\frac{N\mu^2}{2}\Big).
+\label{eq:adv-13-hoeff}
+\end{equation}
+Conversely, if the model's most frequent answer is itself wrong, more votes only make it more certain to pick the wrong one. Self-consistency improves how accurately we read the model's existing tendency; it cannot create correctness out of nothing.
+
+\subsection{Complexity}
+
+\paragraph{One matrix.} For $W\in\R^{d\times k}$: full fine-tuning trains $dk$ parameters; LoRA trains $r(d+k)$; an Adapter with bottleneck $m$ (down- plus up-projection, with biases) trains $2dm+d+m$ (here $d=k$). Extra forward compute: LoRA adds $r(d+k)$ multiply-adds per token (zero after merging); an Adapter adds $2dm$, and because it is a new layer inserted \textbf{in series}, it cannot be merged and adds inference latency.
+
+\paragraph{A 7B-class model.} Take $d=4096$ and 32 layers. Following the LoRA paper, put $r=8$ only on $W_q,W_v$: each matrix has $2\times4096\times8=65{,}536$, two per layer, for $32\times131{,}072=4{,}194{,}304\approx4.2$M parameters. With two $m=64$ Adapters per layer: each $2\times4096\times64+4096+64=528{,}448$, for a total of $64\times528{,}448\approx33.8$M. Prefix tuning with prefix length 10: $2\times10\times4096$ key/value entries per layer, about 2.6M in total (and it uses up context length); prompt tuning has only $10\times4096=40{,}960$.
+
+\paragraph{The memory ledger.} For full fine-tuning with Adam and mixed precision, a common estimate is about 16 bytes per parameter: bf16 weights 2, bf16 gradients 2, fp32 master weights 4, Adam's two moments $4+4$. For a 7B model that is about 112\,GB, not counting activations. Under LoRA the frozen $W_0$ needs only bf16 storage (about 14\,GB), and gradients and optimizer states exist only for the 4.2M parameters (about 67\,MB).
+
+\begin{center}
+\begin{tabular}{lrrl}
+\toprule
+Method (7B) & Trainable & Weights+grads+opt. & Inference cost\\
+\midrule
+Full fine-tuning & 7B & $\approx$112\,GB & none\\
+Adapter ($m=64$) & 33.8M & $\approx$14\,GB + 0.5\,GB & extra serial layers\\
+LoRA ($W_q,W_v$, $r=8$) & 4.2M & $\approx$14\,GB + 67\,MB & none after merge\\
+Prompt tuning (10 vectors) & 41K & $\approx$14\,GB & uses 10 positions\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Activations and backward compute.} LoRA does not substantially reduce activation memory: to get gradients to the $A,B$ at the bottom layers you still back-propagate through the whole network and keep every layer's activations. Backprop through a linear layer normally has two parts, the gradient with respect to the input and the gradient with respect to the weight, each costing about one forward pass. Freezing $W_0$ skips the latter, so the compute per training step drops from roughly "1 forward + 2 forward" to "1 + 1", about $2/3$ of full fine-tuning.
+
+\paragraph{Self-consistency.} Sampling $N$ reasoning chains of length $T$ costs $N$ times a single decode, i.e.\ $O(NT)$ generation steps; the KV cache of the prompt can be shared across the $N$ chains.
+
+\subsection{PyTorch implementation}
+
+The code below wraps a frozen \texttt{nn.Linear} as a LoRA layer and trains it on a toy regression task: the target weight equals the "pretrained" weight plus a rank-2 change. It checks three things: only $A,B$ are trainable; $W_0$ is bit-for-bit unchanged by training; and the merged output matches the unmerged one.
+
+\begin{lstlisting}
+import torch
+import torch.nn as nn
+
+torch.manual_seed(0)
+
+class LoRALinear(nn.Module):
+    """Wrap a frozen nn.Linear: y = x W^T + b + (alpha/r) * x A^T B^T."""
+    def __init__(self, base: nn.Linear, r: int = 4, alpha: float = 8.0):
+        super().__init__()
+        self.base = base
+        for p in self.base.parameters():
+            p.requires_grad_(False)              # freeze W and b
+        d_out, d_in = base.weight.shape
+        self.r, self.scale = r, alpha / r
+        self.A = nn.Parameter(torch.randn(r, d_in) / d_in ** 0.5)  # random init
+        self.B = nn.Parameter(torch.zeros(d_out, r))               # zero init
+        self.merged = False
+
+    def forward(self, x):
+        y = self.base(x)
+        if not self.merged:
+            y = y + self.scale * (x @ self.A.t()) @ self.B.t()
+        return y
+
+    @torch.no_grad()
+    def merge(self):
+        # fold the low-rank update into W: no extra cost at inference
+        self.base.weight += self.scale * self.B @ self.A
+        self.merged = True
+
+# Toy task: a "pretrained" layer W0; the new task needs W0 + a rank-2 change.
+d_in, d_out, n = 64, 32, 512
+base = nn.Linear(d_in, d_out)
+W_task = base.weight.detach() + 0.5 * torch.randn(d_out, 2) @ torch.randn(2, d_in) / 8
+X = torch.randn(n, d_in)
+Y = X @ W_task.t() + base.bias.detach()
+
+model = LoRALinear(base, r=4, alpha=8.0)
+trainable = [name for name, p in model.named_parameters() if p.requires_grad]
+n_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
+n_all = sum(p.numel() for p in model.parameters())
+print("trainable tensors:", trainable)
+print("trainable params: %d of %d (%.1f%%)" % (n_train, n_all, 100 * n_train / n_all))
+
+W_before = model.base.weight.detach().clone()
+opt = torch.optim.Adam([model.A, model.B], lr=1e-2)
+for step in range(301):
+    loss = ((model(X) - Y) ** 2).mean()
+    opt.zero_grad(); loss.backward(); opt.step()
+    if step in (0, 25, 50, 100, 300):
+        print("step %3d  mse %.2e" % (step, loss.item()))
+
+print("frozen W unchanged during training:", torch.equal(W_before, model.base.weight))
+delta = (model.scale * model.B @ model.A).detach()
+print("singular values of learned update:", [round(s, 3) for s in torch.linalg.svdvals(delta)[:5].tolist()])
+
+x_test = torch.randn(8, d_in)
+with torch.no_grad():
+    y_unmerged = model(x_test)
+    model.merge()
+    y_merged = model(x_test)
+print("max |merged - unmerged| = %.2e" % (y_merged - y_unmerged).abs().max().item())
+\end{lstlisting}
+
+The output from an actual run (CPU, PyTorch 2.x):
+\begin{lstlisting}
+trainable tensors: ['A', 'B']
+trainable params: 384 of 2464 (15.6%)
+step   0  mse 3.79e-01
+step  25  mse 4.93e-02
+step  50  mse 2.98e-03
+step 100  mse 1.42e-05
+step 300  mse 4.74e-08
+frozen W unchanged during training: True
+singular values of learned update: [3.239, 1.537, 0.0, 0.0, 0.0]
+max |merged - unmerged| = 5.36e-07
+\end{lstlisting}
+Observations: (1) only \texttt{A} and \texttt{B} are trainable, $4\times(64+32)=384$ parameters; this toy layer is tiny, so 15.6\% looks large, but for a $4096\times4096$ matrix it would be about 0.2\%. (2) The mean squared error falls to the $10^{-5}$ range within 100 steps, and the frozen weight is unchanged bit for bit. (3) Although we gave it rank-4 capacity, the learned update has only 2 non-zero singular values, exactly the rank of the task's true change, echoing \eqref{eq:adv-13-ey}. (4) The largest difference between merged and unmerged outputs is about $5\times10^{-7}$, fp32 rounding error.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Hu et al. (2021). LoRA: Low-Rank Adaptation of Large Language Models}]
+\textbf{Link}: \href{https://arxiv.org/abs/2106.09685}{arXiv:2106.09685} (ICLR 2022)\par
+\textbf{Problem}: Fully fine-tuning a model like GPT-3 175B needs a full copy per task and a prohibitive amount of GPU memory; Adapters add inference latency, and prefix methods use up sequence length and are hard to optimize.\par
+\textbf{Key idea}: Freeze the pretrained weights and write the weight change as a low-rank product $BA$, with $B$ initialized to zero and the output scaled by $\alpha/r$.\par
+\textbf{How it works}: The main experiments add LoRA only to the attention matrices $W_q,W_v$; it is compared with full fine-tuning, Adapters, prefix tuning and others on RoBERTa, DeBERTa, GPT-2 and GPT-3.\par
+\textbf{Known for}: The paper reports that on GPT-3 175B it cuts trainable parameters by about ten thousand times and the GPU memory requirement to about a third, while matching or beating full fine-tuning; very small ranks (even $r=1,2$) suffice on some tasks. It also shows that the subspaces learned with different $r$ overlap strongly, and that $\Delta W$ tends to amplify directions that are not prominent in $W$.\par
+\textbf{Limitations and follow-ups}: The rank and which matrices to adapt must be chosen by hand (AdaLoRA and others try to automate this); once LoRAs for different tasks are merged, they cannot be mixed within one batch; later studies (e.g.\ Biderman et al.\ 2024) find that LoRA falls short of full fine-tuning on tasks that require learning a lot of new knowledge, but also forgets less. QLoRA combined it with 4-bit quantization, making single-GPU fine-tuning of large models possible.\par
+\textbf{What to focus on}: Section 4 on the method and initialization; Section 7's analysis of the rank and subspaces of $\Delta W$.
+\end{paperbox}
+
+\begin{paperbox}[title={Brown et al. (2020). Language Models are Few-Shot Learners}]
+\textbf{Link}: \href{https://arxiv.org/abs/2005.14165}{arXiv:2005.14165} (NeurIPS 2020)\par
+\textbf{Problem}: Pretrain-then-fine-tune needs labeled data for every task; can a model do a new task from just an instruction and a few examples in the prompt?\par
+\textbf{Key idea}: Scale the model to 175 billion parameters and systematically evaluate three in-context learning settings, zero-shot, one-shot and few-shot, with no parameter updates at all.\par
+\textbf{How it works}: Train a family of autoregressive Transformers from about 100 million to 175 billion parameters and evaluate them on dozens of tasks including translation, question answering, cloze, arithmetic and using novel words.\par
+\textbf{Known for}: The paper reports that few-shot performance grows faster with model size than zero-shot, and that the largest model approaches the fine-tuned state of the art of the time on quite a few tasks, while still clearly lagging on natural language inference and some reading comprehension tasks.\par
+\textbf{Limitations and follow-ups}: The paper itself discusses test-set contamination, cost, and risks of bias and misuse; "few-shot" is sensitive to example order and format, and later work (such as Min et al.\ 2022, mentioned in this chapter's beginner part) studies what in-context learning actually learns.\par
+\textbf{What to focus on}: The "as a function of scale" curves in Figure 1.2 and the Section 3 figures; Section 5 on limitations and Section 6 on broader impacts.
+\end{paperbox}
+
+\begin{paperbox}[title={Wei et al. (2022). Chain-of-Thought Prompting Elicits Reasoning in Large Language Models}]
+\textbf{Link}: \href{https://arxiv.org/abs/2201.11903}{arXiv:2201.11903} (NeurIPS 2022)\par
+\textbf{Problem}: Large models do poorly on multi-step arithmetic, commonsense and symbolic reasoning, and scaling alone helps only a little.\par
+\textbf{Key idea}: Write the intermediate reasoning steps into the few-shot examples so the model imitates "reason first, then answer".\par
+\textbf{How it works}: Compare standard few-shot prompting with chain-of-thought prompting on math word problems such as GSM8K, commonsense reasoning and symbolic manipulation, across models of many sizes.\par
+\textbf{Known for}: The paper reports that chain of thought gives almost no benefit for small models and only clearly helps at around the hundred-billion-parameter scale; PaLM 540B with chain of thought set the state of the art on GSM8K at the time.\par
+\textbf{Limitations and follow-ups}: The generated chain need not faithfully reflect the computation the model actually does; small models write fluent but wrong reasoning. Self-consistency (Wang et al., \href{https://arxiv.org/abs/2203.11171}{arXiv:2203.11171}), zero-shot "let's think step by step" (Kojima et al.\ 2022) and Tree of Thoughts all build on it.\par
+\textbf{What to focus on}: The ablations (equation only, dots only, and so on), which show that intermediate steps in natural language help by themselves, not merely because more tokens are generated.
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Derivation) Initialize a LoRA layer as in \eqref{eq:adv-13-lora}: $B=0$, $A$ random. (a) Show that after the first backward pass $\partial\mathcal L/\partial A=0$. (b) What happens with $A=0$ and $B$ random instead? (c) And with $A=B=0$?
+\end{exercise}
+\begin{solution}
+(a) By \eqref{eq:adv-13-gradA}, $\partial\mathcal L/\partial A=sB^\top\bm g\bm x^\top$, which is zero when $B=0$. (b) Symmetrically, $\partial\mathcal L/\partial B=s\bm g(A\bm x)^\top=0$ while $\partial\mathcal L/\partial A=sB^\top\bm g\bm x^\top\neq0$; training still starts from the original model and works, except that $A$ moves first. (c) Both gradients are identically zero, so gradient descent never leaves this point: $(A,B)=(0,0)$ is a stationary point (a saddle) of the loss as a function of $(A,B)$.
+\end{solution}
+
+\begin{exercise}
+(Calculation) The MLP up-projection in LLaMA-7B has shape $4096\times11008$. (a) With LoRA of rank $r=16$, how many trainable parameters are there, and what percentage of this matrix is that? (b) Using "16 bytes per trainable parameter", how much memory do the weights, gradients and optimizer states take for full fine-tuning of a 7B model?
+\end{exercise}
+\begin{solution}
+(a) $r(d+k)=16\times(4096+11008)=16\times15104=241{,}664$; the matrix itself has $4096\times11008=45{,}088{,}768$ entries; the ratio is about $0.536\%$. (b) $7\times10^9\times16$ bytes $=1.12\times10^{11}$ bytes $\approx112$\,GB, not including activations; this is why full fine-tuning of a 7B model usually needs several 80\,GB GPUs or sharding techniques such as ZeRO.
+\end{solution}
+
+\begin{exercise}
+(Calculation) A model's answer distribution for a question is: correct answer $0.5$, wrong answer A $0.3$, wrong answer B $0.2$. (a) With $N=3$ samples and majority voting, breaking ties uniformly at random, what is the accuracy? (b) Comparing only the correct answer with wrong answer A, use \eqref{eq:adv-13-hoeff} to find the $N$ needed for the upper bound on "the vote loses to A" to be at most $0.05$.
+\end{exercise}
+\begin{solution}
+(a) All three correct: $0.5^3=0.125$. Exactly two correct: $3\times0.5^2\times0.5=0.375$. Exactly one correct with the other two being A and B: $3!=6$ orderings, probability $6\times0.5\times0.3\times0.2=0.18$; a three-way tie, broken in favor of the correct answer with probability $1/3$, contributing $0.06$. All other cases lose. Total $0.125+0.375+0.06=0.56$, above the single-sample $0.5$. (b) $\mu=0.5-0.3=0.2$; we need $\exp(-N\mu^2/2)\le0.05$, i.e.\ $N\ge2\ln20/0.04\approx149.8$, so $N=150$. The bound is loose: the $N$ actually needed is much smaller, but it shows the exponential trend.
+\end{solution}
+
+\begin{exercise}
+(Derivation) Two tasks have trained LoRAs $s_1B_1A_1$ (rank $r_1$) and $s_2B_2A_2$ (rank $r_2$). (a) Show that adding both to $W_0$ is equivalent to a single LoRA of rank at most $r_1+r_2$, and write down the corresponding $B,A$. (b) Can it in general be represented exactly by one LoRA of rank $\max(r_1,r_2)$? (c) Why is "merging" not lossless when the base is quantized to 4 bits?
+\end{exercise}
+\begin{solution}
+(a) Let $B=[\,s_1B_1\ \ s_2B_2\,]\in\R^{d\times(r_1+r_2)}$ and $A=\begin{bmatrix}A_1\\A_2\end{bmatrix}\in\R^{(r_1+r_2)\times k}$; then $BA=s_1B_1A_1+s_2B_2A_2$ (block multiplication), with rank $\le r_1+r_2$. (b) Not in general: when the column spaces of the two updates do not overlap, the rank of the sum can reach $r_1+r_2$, which exceeds $\max(r_1,r_2)$. (c) Quantized weights can take only finitely many discrete values. $W_0+sBA$ is generally not on this grid, so storing it back in 4 bits requires rounding again, and the merged output is not exactly that of "quantized $W_0$ + full-precision LoRA branch"; a common practice is to dequantize the base to bf16 before merging.
+\end{solution}
+
+\begin{exercise}
+(Coding) Write a function \texttt{add\_lora(model, names, r, alpha)} that replaces every \texttt{nn.Linear} in \texttt{model} whose name ends with one of the strings in \texttt{names} by the \texttt{LoRALinear} above, and freezes all other parameters.
+\end{exercise}
+\begin{solution}
+The key is to collect all target submodules first and then replace them in place with \texttt{setattr} (modifying while iterating is error-prone):
+\begin{lstlisting}
+def add_lora(model, names=("q_proj", "v_proj"), r=8, alpha=16.0):
+    for p in model.parameters():
+        p.requires_grad_(False)          # freeze everything first
+    targets = [(parent, name, child)
+               for parent in model.modules()
+               for name, child in parent.named_children()
+               if isinstance(child, nn.Linear) and name.endswith(names)]
+    for parent, name, child in targets:  # replace after collecting
+        setattr(parent, name, LoRALinear(child, r, alpha))
+    return model
+\end{lstlisting}
+Note the order: freeze first, then replace. The newly created \texttt{A} and \texttt{B} have \texttt{requires\_grad=True} by default and are not frozen by the earlier loop. You can check with \texttt{sum(p.numel() for p in model.parameters() if p.requires\_grad)} that the count equals $\sum r(d+k)$.
+\end{solution}
+
+\begin{exercise}
+(Open) LoRA greatly reduces optimizer state but barely reduces activation memory. (a) Explain why. (b) In long-sequence fine-tuning, what becomes the main memory bottleneck, and how can it be eased?
+\end{exercise}
+\begin{solution}
+(a) Computing $\partial\mathcal L/\partial A$ needs that layer's input $\bm x$; getting gradients to lower layers requires back-propagating $\bm g$ through all layers above, which needs each layer's saved activations (attention probabilities, MLP intermediates and so on). None of this depends on whether the parameters are frozen. (b) Activations grow linearly with batch size and sequence length (quadratically with length if the attention matrix is stored explicitly), and for long sequences they far exceed LoRA's parameter overhead. Remedies: gradient checkpointing (trading recomputation for memory), FlashAttention-style kernels that never store the full attention matrix, smaller micro-batches with gradient accumulation, and quantizing the base model (QLoRA) to free up room.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Houlsby et al.\ (2019), Adapters: \href{https://arxiv.org/abs/1902.00751}{arXiv:1902.00751}.
+  \item Li \& Liang (2021), Prefix-Tuning: \href{https://arxiv.org/abs/2101.00190}{arXiv:2101.00190}.
+  \item Dettmers et al.\ (2023), QLoRA: \href{https://arxiv.org/abs/2305.14314}{arXiv:2305.14314}.
+  \item Aghajanyan et al.\ (2020), intrinsic dimensionality of fine-tuning: \href{https://arxiv.org/abs/2012.13255}{arXiv:2012.13255}.
+  \item Hugging Face PEFT library documentation: \href{https://huggingface.co/docs/peft}{huggingface.co/docs/peft}.
+\end{itemize}

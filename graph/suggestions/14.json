@@ -1,0 +1,5 @@
+{"nodes": [["rmsnorm", "RMSNorm 与前置归一化", "RMSNorm & pre-norm", "use"],
+           ["swiglu", "门控激活 SwiGLU", "SwiGLU gating", "use"]],
+ "edges": [["modern", "rmsnorm", "组件", "component"],
+           ["modern", "swiglu", "组件", "component"],
+           ["ffnn", "swiglu", "改进", "improves"]]}

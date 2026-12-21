@@ -11,6 +11,9 @@ digraph KG {
     gd [label="Gradient descent / SGD", fillcolor="#E8E8E8"];
     entropy [label="Entropy & cross-entropy", fillcolor="#E8E8E8"];
     mle [label="Maximum likelihood", fillcolor="#E8E8E8"];
+    kl [label="KL divergence", fillcolor="#E8E8E8"];
+    autodiff [label="Automatic differentiation", fillcolor="#E8E8E8"];
+    map [label="MAP & conjugate priors", fillcolor="#E8E8E8"];
   }
   subgraph cluster_classic { label="Classical statistical NLP"; style="rounded,dashed"; color="#999999"; fontsize=15;
     token [label="Tokenization", fillcolor="#FFE0B2"];
@@ -25,6 +28,8 @@ digraph KG {
     logreg [label="Logistic regression", fillcolor="#FFE0B2"];
     softmax [label="Softmax", fillcolor="#FFE0B2"];
     reg [label="Regularization", fillcolor="#FFE0B2"];
+    zipf [label="Zipf's and Heaps' laws", fillcolor="#FFE0B2"];
+    kn [label="Kneser-Ney smoothing", fillcolor="#FFE0B2"];
   }
   subgraph cluster_repr { label="Representation learning"; style="rounded,dashed"; color="#999999"; fontsize=15;
     onehot [label="One-hot vector", fillcolor="#C8E6C9"];
@@ -36,6 +41,7 @@ digraph KG {
     ffnn [label="Feed-forward NN", fillcolor="#C8E6C9"];
     backprop [label="Backpropagation", fillcolor="#C8E6C9"];
     ctxemb [label="Contextual embeddings", fillcolor="#C8E6C9"];
+    init [label="Initialization (Xavier/He)", fillcolor="#C8E6C9"];
   }
   subgraph cluster_seq { label="Sequence models"; style="rounded,dashed"; color="#999999"; fontsize=15;
     tagging [label="Sequence tagging", fillcolor="#B3E5FC"];
@@ -49,6 +55,11 @@ digraph KG {
     decode [label="Decoding (beam, top-p)", fillcolor="#B3E5FC"];
     bleu [label="BLEU", fillcolor="#B3E5FC"];
     attn [label="Attention", fillcolor="#B3E5FC"];
+    fwdbwd [label="Forward-backward", fillcolor="#B3E5FC"];
+    em [label="EM / Baum-Welch", fillcolor="#B3E5FC"];
+    bptt [label="BPTT", fillcolor="#B3E5FC"];
+    gradclip [label="Gradient clipping", fillcolor="#B3E5FC"];
+    semiring [label="Semiring DP", fillcolor="#B3E5FC"];
   }
   subgraph cluster_tfm { label="Transformers & pretraining"; style="rounded,dashed"; color="#999999"; fontsize=15;
     selfattn [label="Self-attention", fillcolor="#D1C4E9"];
@@ -60,6 +71,9 @@ digraph KG {
     bert [label="BERT / MLM", fillcolor="#D1C4E9"];
     gpt [label="GPT / autoregressive", fillcolor="#D1C4E9"];
     t5 [label="Encoder-decoder (T5)", fillcolor="#D1C4E9"];
+    causalmask [label="Causal mask", fillcolor="#D1C4E9"];
+    kvcache [label="KV cache", fillcolor="#D1C4E9"];
+    finetune [label="Fine-tuning", fillcolor="#D1C4E9"];
   }
   subgraph cluster_use { label="Using & adapting LLMs"; style="rounded,dashed"; color="#999999"; fontsize=15;
     prompt [label="Prompting / ICL", fillcolor="#F8BBD0"];
@@ -71,6 +85,9 @@ digraph KG {
     rope [label="Rotary position emb.", fillcolor="#F8BBD0"];
     moe [label="Mixture of Experts", fillcolor="#F8BBD0"];
     gqa [label="GQA / MLA", fillcolor="#F8BBD0"];
+    selfcons [label="Self-consistency", fillcolor="#F8BBD0"];
+    rmsnorm [label="RMSNorm & pre-norm", fillcolor="#F8BBD0"];
+    swiglu [label="SwiGLU gating", fillcolor="#F8BBD0"];
   }
   subgraph cluster_post { label="Post-training & reasoning"; style="rounded,dashed"; color="#999999"; fontsize=15;
     sft [label="Instruction tuning (SFT)", fillcolor="#FFCDD2"];
@@ -81,6 +98,11 @@ digraph KG {
     grpo [label="GRPO", fillcolor="#FFCDD2"];
     reasoning [label="Reasoning models", fillcolor="#FFCDD2"];
     prm [label="Process reward model", fillcolor="#FFCDD2"];
+    bt [label="Bradley-Terry model", fillcolor="#FFCDD2"];
+    klopt [label="KL-regularized optimal policy", fillcolor="#FFCDD2"];
+    policygrad [label="Policy gradient (REINFORCE)", fillcolor="#FFCDD2"];
+    ppo [label="PPO clipped objective", fillcolor="#FFCDD2"];
+    verifsearch [label="Verifier-guided search", fillcolor="#FFCDD2"];
   }
   subgraph cluster_scale { label="Scale & efficiency"; style="rounded,dashed"; color="#999999"; fontsize=15;
     scaling [label="Scaling laws", fillcolor="#FFF9C4"];
@@ -89,12 +111,17 @@ digraph KG {
     distill [label="Distillation", fillcolor="#FFF9C4"];
     quant [label="Quantization / pruning", fillcolor="#FFF9C4"];
     tts [label="Test-time compute", fillcolor="#FFF9C4"];
+    computeopt [label="Compute-optimal allocation", fillcolor="#FFF9C4"];
+    bestofn [label="Best-of-N & pass@k", fillcolor="#FFF9C4"];
   }
   subgraph cluster_struct { label="Syntactic structure"; style="rounded,dashed"; color="#999999"; fontsize=15;
     cfg [label="CFG / PCFG", fillcolor="#D7CCC8"];
     cky [label="CKY", fillcolor="#D7CCC8"];
     dep [label="Dependency parsing", fillcolor="#D7CCC8"];
     shiftreduce [label="Transition-based", fillcolor="#D7CCC8"];
+    chomsky [label="Chomsky hierarchy", fillcolor="#D7CCC8"];
+    insideout [label="Inside-outside algorithm", fillcolor="#D7CCC8"];
+    mst [label="Maximum spanning tree (Chu-Liu/Edmonds)", fillcolor="#D7CCC8"];
   }
   subgraph cluster_rag { label="Retrieval & agents"; style="rounded,dashed"; color="#999999"; fontsize=15;
     bm25 [label="Sparse retrieval", fillcolor="#B2DFDB"];
@@ -103,6 +130,7 @@ digraph KG {
     ann [label="ANN (HNSW, FAISS)", fillcolor="#B2DFDB"];
     rag [label="RAG", fillcolor="#B2DFDB"];
     agent [label="LLM agents", fillcolor="#B2DFDB"];
+    irmetric [label="Retrieval metrics (MRR/nDCG)", fillcolor="#B2DFDB"];
   }
   subgraph cluster_ground { label="Grounding & multimodal"; style="rounded,dashed"; color="#999999"; fontsize=15;
     grounding [label="Grounding", fillcolor="#DCEDC8"];
@@ -110,6 +138,8 @@ digraph KG {
     vlm [label="VLM (LLaVA)", fillcolor="#DCEDC8"];
     t2i [label="Text-to-image / 3D", fillcolor="#DCEDC8"];
     vla [label="VLA models", fillcolor="#DCEDC8"];
+    zeroshot [label="Zero-shot classification", fillcolor="#DCEDC8"];
+    fusion [label="Multimodal fusion", fillcolor="#DCEDC8"];
   }
   subgraph cluster_eval { label="Evaluation & safety"; style="rounded,dashed"; color="#999999"; fontsize=15;
     bench [label="Benchmarks", fillcolor="#CFD8DC"];
@@ -117,6 +147,11 @@ digraph KG {
     jailbreak [label="Jailbreaks & defenses", fillcolor="#CFD8DC"];
     formal [label="Formal math (Lean)", fillcolor="#CFD8DC"];
     interp [label="Interpretability", fillcolor="#CFD8DC"];
+    sigtest [label="Significance testing (McNemar, bootstrap)", fillcolor="#CFD8DC"];
+    contam [label="Data contamination", fillcolor="#CFD8DC"];
+    artifact [label="Annotation artifacts", fillcolor="#CFD8DC"];
+    ablation [label="Ablation & factorial design", fillcolor="#CFD8DC"];
+    smoothing [label="Randomized smoothing (SmoothLLM)", fillcolor="#CFD8DC"];
   }
   subgraph cluster_adv { label="CMPT 839 advanced"; style="rounded,dashed"; color="#999999"; fontsize=15;
     ssm [label="SSM (Mamba)", fillcolor="#FFCCBC"];
@@ -127,6 +162,8 @@ digraph KG {
     selfevolve [label="Self-evolving agents", fillcolor="#FFCCBC"];
     selfverify [label="Self-verification", fillcolor="#FFCCBC"];
     openmodel [label="Fully open models", fillcolor="#FFCCBC"];
+    zoh [label="Discretization (ZOH)", fillcolor="#FFCCBC"];
+    scan [label="Parallel scan", fillcolor="#FFCCBC"];
   }
   prob -> bayes [label="foundation"];
   prob -> lm [label="foundation"];
@@ -246,4 +283,78 @@ digraph KG {
   modern -> openmodel [label="instance"];
   lora -> linattn [label="LoLCATs"];
   data -> openmodel [label="released"];
+  entropy -> kl [label="generalizes to"];
+  kl -> mle [label="equivalent to"];
+  deriv -> autodiff [label="automated as"];
+  autodiff -> backprop [label="reverse mode"];
+  zipf -> smooth [label="causes sparsity"];
+  zipf -> bpe [label="vocabulary growth"];
+  chomsky -> cfg [label="includes"];
+  chomsky -> ngram [label="finite-state"];
+  smooth -> kn [label="best method"];
+  kn -> ppl [label="lowers"];
+  mle -> map [label="+ prior"];
+  map -> smooth [label="explains"];
+  map -> reg [label="explains"];
+  init -> ffnn [label="enables training"];
+  init -> vanish [label="mitigates"];
+  w2v -> ppmi [label="implicitly factorizes"];
+  hmm -> fwdbwd [label="algorithm"];
+  viterbi -> fwdbwd [label="also DP"];
+  fwdbwd -> em [label="used for"];
+  mle -> em [label="generalizes to"];
+  em -> hmm [label="trains"];
+  fwdbwd -> crf [label="used for"];
+  backprop -> bptt [label="generalizes to"];
+  bptt -> rnn [label="trains"];
+  bptt -> vanish [label="problem"];
+  gradclip -> vanish [label="tames exploding"];
+  causalmask -> selfattn [label="used for"];
+  causalmask -> gpt [label="component"];
+  kvcache -> gpt [label="speeds up"];
+  gqa -> kvcache [label="cuts cost"];
+  pretrain -> finetune [label="next step"];
+  finetune -> bert [label="adapts"];
+  peft -> finetune [label="improves"];
+  bench -> sigtest [label="needs"];
+  contam -> bench [label="problem"];
+  contam -> data [label="solved by"];
+  artifact -> bench [label="problem"];
+  cot -> selfcons [label="improves"];
+  tts -> selfcons [label="instance"];
+  modern -> rmsnorm [label="component"];
+  modern -> swiglu [label="component"];
+  ffnn -> swiglu [label="improves"];
+  bt -> rm [label="foundation"];
+  bt -> dpo [label="foundation"];
+  rlhf -> klopt [label="optimum"];
+  klopt -> dpo [label="derives"];
+  policygrad -> ppo [label="improves"];
+  ppo -> rlhf [label="algorithm"];
+  ppo -> grpo [label="drops critic"];
+  policygrad -> rlvr [label="algorithm"];
+  scaling -> computeopt [label="derives"];
+  computeopt -> chinchilla [label="instance"];
+  bestofn -> tts [label="foundation"];
+  prob -> sigtest [label="foundation"];
+  sigtest -> analysis [label="works with"];
+  ablation -> analysis [label="part of"];
+  cky -> insideout [label="max replaced by sum"];
+  insideout -> cfg [label="estimates"];
+  dep -> mst [label="method"];
+  irmetric -> bm25 [label="evaluates"];
+  irmetric -> dense [label="evaluates"];
+  softmax -> contrast [label="loss"];
+  smoothing -> jailbreak [label="defends against"];
+  formal -> verifsearch [label="provides"];
+  verifsearch -> tts [label="used for"];
+  clip -> zeroshot [label="used for"];
+  logreg -> zeroshot [label="similar idea"];
+  fusion -> vlm [label="component"];
+  viterbi -> semiring [label="generalizes to"];
+  cky -> semiring [label="generalizes to"];
+  zoh -> ssm [label="component"];
+  scan -> ssm [label="speeds up"];
+  linattn -> rnn [label="similar idea"];
+  mle -> policygrad [label="reward-weighted"];
 }

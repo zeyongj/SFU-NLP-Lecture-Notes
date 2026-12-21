@@ -1,0 +1,317 @@
+\advsection{The Mathematics of Policy Gradients, PPO and GRPO}
+\label{sec:adv-16}
+
+This section assumes multivariable calculus, expectations and variances, and the autoregressive factorization of a language model; for the intuition, first read the beginner part of this chapter (especially ``A Crash Course in Reinforcement Learning'' and ``GRPO''). We answer three questions: where does the policy-gradient formula come from? Why does subtracting a baseline leave the expectation unchanged while lowering the variance? And what exactly are PPO's clipping and GRPO's group normalization optimizing?
+
+\subsection{Derivations}
+
+\paragraph{Setup.} A prompt $x$ is drawn from a dataset, the model (the policy) $\pi_\theta$ generates a response $y=(y_1,\dots,y_T)$, and a verifier returns a reward $R(x,y)$. By the autoregressive factorization,
+\begin{equation}
+\log\pi_\theta(y\mid x)=\sum_{t=1}^{T}\log\pi_\theta(y_t\mid x,y_{<t}).
+\label{eq:adv-16-ar}
+\end{equation}
+The goal is to maximize the expected reward
+\begin{equation}
+J(\theta)=\mathbb E_{x}\,\mathbb E_{y\sim\pi_\theta(\cdot\mid x)}\big[R(x,y)\big].
+\label{eq:adv-16-J}
+\end{equation}
+The difficulty is that $y$ is a \textbf{sampled} discrete sequence and the reward $R$ is not differentiable in $\theta$ (it is just a right/wrong verdict), so we cannot backpropagate through $R$.
+
+\paragraph{The log-derivative trick.} Fix $x$. When responses have a maximum length, $y$ ranges over a finite set, so summation and differentiation can be swapped:
+\begin{align}
+\nabla_\theta J
+&=\nabla_\theta\sum_{y}\pi_\theta(y\mid x)R(x,y)
+ =\sum_{y}R(x,y)\,\nabla_\theta\pi_\theta(y\mid x) \notag\\
+&=\sum_{y}R(x,y)\,\pi_\theta(y\mid x)\,\nabla_\theta\log\pi_\theta(y\mid x)
+ =\mathbb E_{y\sim\pi_\theta}\big[R(x,y)\,\nabla_\theta\log\pi_\theta(y\mid x)\big].
+\label{eq:adv-16-pg}
+\end{align}
+The second line uses the identity $\nabla\pi=\pi\nabla\log\pi$ (chain rule: $\nabla\log\pi=\nabla\pi/\pi$). Note that $R$ itself is never differentiated, so the reward can be any black-box program. Equation~\eqref{eq:adv-16-pg} is an expectation, so after sampling $y^{(1)},\dots,y^{(G)}\sim\pi_\theta$,
+\[
+\hat g=\frac1G\sum_{i=1}^{G}R(x,y^{(i)})\,\nabla_\theta\log\pi_\theta(y^{(i)}\mid x)
+\]
+is an \textbf{unbiased estimate} of $\nabla J$: this is REINFORCE (Williams, 1992). Substituting \eqref{eq:adv-16-ar}, $\nabla\log\pi(y\mid x)$ is the sum of the per-token $\nabla\log\pi(y_t\mid\cdot)$: with only a terminal reward, every token of the response is weighted by the same $R$.
+
+\paragraph{The policy gradient theorem in a general MDP.} In a multi-step environment with trajectory $\tau=(s_0,a_0,r_0,s_1,\dots)$, the transitions $P(s_{t+1}\mid s_t,a_t)$ do not depend on $\theta$, so\linebreak[2] $\nabla\log p_\theta(\tau)=\sum_t\nabla\log\pi_\theta(a_t\mid s_t)$ (the transition terms have zero derivative). Hence\[\nabla J=\mathbb E\Big[\sum_t\nabla\log\pi_\theta(a_t\mid s_t)\sum_{t'}r_{t'}\Big].\] Now use \textbf{causality}: for $t'<t$ the reward $r_{t'}$ is fixed before action $a_t$ is taken, so conditioning on the history up to $s_t$,
+\[
+\mathbb E\big[r_{t'}\nabla\log\pi_\theta(a_t\mid s_t)\big]
+=\mathbb E\Big[r_{t'}\,\underbrace{\mathbb E_{a_t\sim\pi_\theta(\cdot\mid s_t)}[\nabla\log\pi_\theta(a_t\mid s_t)]}_{=0}\Big]=0,
+\]
+where the inner expectation vanishes by the lemma below. So each action need only be multiplied by the return that comes \textbf{after} it (the reward-to-go) $G_t=\sum_{t'\ge t}\gamma^{t'-t}r_{t'}$:
+\begin{equation}
+\nabla_\theta J=\mathbb E_\tau\Big[\sum_t\nabla_\theta\log\pi_\theta(a_t\mid s_t)\,G_t\Big].
+\label{eq:adv-16-pgt}
+\end{equation}
+Replacing $G_t$ by its conditional expectation $Q(s_t,a_t)$ does not change the expectation either; this is the usual form of the policy gradient theorem.
+
+\paragraph{The baseline lemma: subtracting a baseline adds no bias.} Let $b$ not depend on the sampled $y$ (it may depend on $x$). Then
+\begin{equation}
+\mathbb E_{y\sim\pi_\theta}\big[b\,\nabla_\theta\log\pi_\theta(y\mid x)\big]
+=b\sum_y\nabla_\theta\pi_\theta(y\mid x)=b\,\nabla_\theta\underbrace{\sum_y\pi_\theta(y\mid x)}_{=1}=0.
+\label{eq:adv-16-baseline}
+\end{equation}
+Therefore $\mathbb E[(R-b)\nabla\log\pi]=\nabla J$: any baseline that does not depend on the current sample keeps the estimator unbiased. Taking $b=V(x)$ gives the advantage $A=R-V$ of the beginner part.
+
+\paragraph{Which baseline minimizes the variance?} Write $g=\nabla\log\pi_\theta(y\mid x)$. The total variance (trace of the covariance matrix) of the estimator $(R-b)g$ is $\mathbb E[(R-b)^2\|g\|^2]-\|\nabla J\|^2$, and the second term does not depend on $b$. Differentiating with respect to $b$ and setting it to zero:
+\begin{equation}
+-2\,\mathbb E\big[(R-b)\|g\|^2\big]=0
+\quad\Longrightarrow\quad
+b^\star=\frac{\mathbb E\big[R\,\|g\|^2\big]}{\mathbb E\big[\|g\|^2\big]}.
+\label{eq:adv-16-bstar}
+\end{equation}
+The optimal baseline is the average reward \textbf{weighted by the gradient size}, not the plain average $\mathbb E[R]$; the two are close only when $\|g\|^2$ is roughly unrelated to $R$. In practice an estimate of $\mathbb E[R]$ is used because it is simple. The experiment below shows that with 0/1 rewards and low accuracy the plain mean baseline does not always lower the variance, but it has a more important property: it makes the estimator \textbf{invariant to a constant shift of the reward}. If every response gets an extra constant $c$ (say, a format bonus everyone earns), the variance of baseline-free REINFORCE grows like $c^2$, whereas in $(R-b)$ the $c$ cancels.
+
+\paragraph{Group baselines: leave-one-out and GRPO.} Sample $G$ responses for the same $x$, with rewards $r_1,\dots,r_G$, and write $g_i=\nabla\log\pi(y^{(i)}\mid x)$. Since the samples are independent, the \textbf{leave-one-out} (RLOO) baseline $b_i=\frac{1}{G-1}\sum_{j\ne i}r_j$ is independent of $y^{(i)}$ and hence exactly unbiased by \eqref{eq:adv-16-baseline}. The group mean $\bar r=\frac1G\sum_j r_j$ used by GRPO \textbf{includes} $r_i$ itself; in that case (Exercise~3)
+\begin{equation}
+\mathbb E\big[(r_i-\bar r)\,g_i\big]=\Big(1-\frac1G\Big)\nabla J,
+\label{eq:adv-16-selfmean}
+\end{equation}
+the same direction shrunk by a constant factor, which does not hurt learning (it is like multiplying the learning rate by $1-1/G$). GRPO then divides by the group standard deviation $s$:
+\begin{equation}
+\hat A_i=\frac{r_i-\bar r}{s+\varepsilon}.
+\label{eq:adv-16-grpo-adv}
+\end{equation}
+Because $s$ depends on all the samples (including $y^{(i)}$), this step is \textbf{no longer} an unbiased estimate of $\nabla J$. Its effect is to reweight the questions: for 0/1 rewards with a fraction $\hat p$ correct in the group and the population standard deviation $s=\sqrt{\hat p(1-\hat p)}$, a correct sample gets advantage $\sqrt{(1-\hat p)/\hat p}$ and a wrong one $-\sqrt{\hat p/(1-\hat p)}$ (Exercise~2). For questions with accuracy close to 0 or 1, $s$ is small and the signal is amplified; it acts like a per-question adaptive step size. Later work (Liu et al., 2025, Dr.~GRPO) analysed the biases introduced by the standard-deviation normalization and by averaging over response length.
+
+\paragraph{Importance sampling and PPO.} In practice a batch is generated by an old policy $\pi_{\text{old}}$ and then $\theta$ is updated several times. By importance sampling,
+\[
+\mathbb E_{y\sim\pi_\theta}[A(y)]=\mathbb E_{y\sim\pi_{\text{old}}}\big[\rho(y)A(y)\big],\qquad \rho(y)=\frac{\pi_\theta(y\mid x)}{\pi_{\text{old}}(y\mid x)}.
+\]
+The surrogate $L(\theta)=\mathbb E_{\pi_{\text{old}}}[\rho A]$ has gradient $\mathbb E_{\pi_{\text{old}}}[\rho\,\nabla\log\pi_\theta\,A]$; at $\theta=\theta_{\text{old}}$, $\rho=1$ and this is exactly the policy gradient. But the further $\theta$ moves from $\theta_{\text{old}}$, the less reliable the surrogate. PPO's clipped objective (computed per token) is
+\begin{equation}
+L^{\text{CLIP}}=\mathbb E\Big[\min\big(\rho_t\hat A_t,\ \mathrm{clip}(\rho_t,1-\epsilon,1+\epsilon)\hat A_t\big)\Big].
+\label{eq:adv-16-ppo}
+\end{equation}
+Consider the two cases:
+\begin{itemize}
+  \item $\hat A>0$: $\min(\rho,\mathrm{clip}(\rho))\hat A=\min(\rho,1+\epsilon)\hat A$. For $\rho>1+\epsilon$ the objective is flat and the gradient is zero: the probability has been raised enough, and raising it further earns nothing. For $\rho<1-\epsilon$ the unclipped $\rho\hat A$ is taken, so the gradient remains and the probability can be ``pulled back''.
+  \item $\hat A<0$: $\min(\rho\hat A,\mathrm{clip}(\rho)\hat A)=\hat A\cdot\max(\rho,1-\epsilon)$. It is flat for $\rho<1-\epsilon$; as $\rho$ grows there is always a gradient pushing it back down.
+\end{itemize}
+So $L^{\text{CLIP}}$ is a \textbf{pessimistic lower bound} on the unclipped objective: it keeps the gradient only in the direction that is ``bad for itself''.
+
+\paragraph{The full GRPO objective and the KL estimator.} GRPO in DeepSeekMath samples $G$ outputs $o_i$ per question and maximizes
+\begin{equation}
+\frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\Big[\min\big(\rho_{i,t}\hat A_i,\ \mathrm{clip}(\rho_{i,t},1-\epsilon,1+\epsilon)\hat A_i\big)-\beta\,\widehat{D}_{\text{KL}}\Big],
+\label{eq:adv-16-grpo}
+\end{equation}
+where all tokens of one response share $\hat A_i$ (outcome supervision). The KL penalty is not folded into the reward but added directly to the loss, using the estimator
+\[
+\widehat D_{\text{KL}}=\frac{\pi_{\text{ref}}}{\pi_\theta}-\log\frac{\pi_{\text{ref}}}{\pi_\theta}-1 .
+\]
+Write $u=\pi_{\text{ref}}/\pi_\theta$. It is \textbf{non-negative}, because $u-\log u-1\ge0$ for $u>0$ (as $\log u\le u-1$); and it is \textbf{unbiased} under $y\sim\pi_\theta$, because $\mathbb E_{\pi_\theta}[u]=\sum_y\pi_{\text{ref}}(y)=1$, so $\mathbb E[u-\log u-1]=-\mathbb E_{\pi_\theta}[\log u]=\mathrm{KL}(\pi_\theta\,\|\,\pi_{\text{ref}})$.
+
+\subsection{Complexity}
+
+Let each step use $B$ questions, $G$ samples per question, average response length $T$, and a model with $P$ parameters. A forward pass costs about $2P$ floating-point operations per token; forward plus backward about $6P$.
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{0.3\linewidth}X}
+\toprule
+Stage & Compute & Notes \\
+\midrule
+Sampling (generation) & $\approx 2P\cdot BGT$ & token-by-token sequential decoding, memory-bandwidth bound; often the largest share of wall-clock time \\
+Policy update & $\approx 6P\cdot BGT$ (per epoch) & PPO/GRPO may run several epochs on the same batch \\
+Reference model & $\approx 2P\cdot BGT$ & $\log\pi_{\text{ref}}$ needed for the KL term \\
+Reward & rule: almost zero; reward model: $\approx 2P_{\text{RM}}\cdot BGT$ & RLVR scores with a program \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.3\linewidth}XX}
+\toprule
+& PPO (RLHF style) & GRPO (RLVR style) \\
+\midrule
+Models held in memory & policy, reference, reward model, critic & policy, reference \\
+Models trained (with optimizer state) & policy, critic & policy \\
+Advantage estimate & critic + GAE, $O(T)$ per sequence & group mean/std, $O(G)$ per question \\
+\bottomrule
+\end{tabularx}
+\end{center}
+The critic is usually as large as the policy, so dropping it saves roughly one model's worth of parameters, gradients and optimizer state; this is the main reason GRPO is popular for large models. The price is $G$ samples per question, i.e.\ $G$ times the generation of a single-sample method; moreover, questions answered all-right or all-wrong contribute zero gradient, wasting that generation.
+
+\subsection{PyTorch Implementation: A Toy ``Answer the Question'' Bandit}
+
+The program below builds 16 ``questions'', each with 8 candidate answers of which exactly one is correct (this is the verifiable reward). The policy is a tabular softmax (8 logits per question). We compare three estimators, REINFORCE without a baseline, the leave-one-out baseline (RLOO), and GRPO-style ``subtract the mean, divide by the standard deviation'', and we add a constant reward $c$ to every response to mimic a ``format bonus''.
+
+\begin{lstlisting}
+# REINFORCE vs. leave-one-out baseline vs. GRPO-style group normalization
+# on a toy "answer a question" bandit with a verifiable 0/1 reward.
+import torch
+
+torch.manual_seed(0)
+torch.set_num_threads(1)                       # tiny tensors: avoid thread overhead
+Q, K, G = 16, 8, 8          # questions, candidate answers per question, samples per question
+correct = torch.randint(0, K, (Q,))            # index of the right answer (the "verifier")
+init = 1.5 * torch.randn(Q, K)                 # random initial logits -> varied difficulty
+
+def reward(q, a, c):           # verifiable reward: 1 if right, plus a constant c
+    return (a == correct[q]).float() + c   # (c = e.g. a format bonus every answer gets)
+
+def estimate_grad(theta, method, c=0.0):
+    """One stochastic policy-gradient estimate (gradient of J, to be ascended)."""
+    theta = theta.detach().requires_grad_(True)
+    logp_all = torch.log_softmax(theta, dim=1)                     # (Q, K)
+    a = torch.multinomial(logp_all.exp().detach(), G, replacement=True)  # (Q, G)
+    r = reward(torch.arange(Q)[:, None], a, c)                      # (Q, G)
+    if method == "reinforce":
+        adv = r
+    elif method == "rloo":                                         # leave-one-out baseline
+        adv = r - (r.sum(1, keepdim=True) - r) / (G - 1)
+    elif method == "grpo":                                         # (r - mean) / (std + eps)
+        adv = (r - r.mean(1, keepdim=True)) / (r.std(1, keepdim=True) + 1e-4)
+    logp = logp_all.gather(1, a)                                   # log pi(a_i | q)
+    obj = (adv.detach() * logp).mean(1).sum()                      # average over the group
+    obj.backward()
+    return theta.grad.clone(), r.mean().item()
+
+def exact_grad(theta):
+    theta = theta.detach().requires_grad_(True)
+    p = torch.softmax(theta, 1)
+    J = p[torch.arange(Q), correct].sum()                          # expected reward, summed
+    J.backward()
+    return theta.grad.clone()
+
+# 1) Estimator quality at the initial policy (many independent draws).
+g_true = exact_grad(init).flatten()
+print("expected accuracy at init: %.3f" % torch.softmax(init, 1)[torch.arange(Q), correct].mean())
+for c in [0.0, 1.0]:
+  for m in ["reinforce", "rloo", "grpo"]:
+    gs = torch.stack([estimate_grad(init, m, c)[0].flatten() for _ in range(2000)])
+    bias = (gs.mean(0) - g_true).norm() / g_true.norm()
+    var = gs.var(0).sum()                                          # trace of covariance
+    cos = torch.nn.functional.cosine_similarity(gs, g_true[None], dim=1).mean()
+    print("c=%.0f %-9s rel.bias=%.3f total var=%.4f mean cos=%.3f" % (c, m, bias, var, cos))
+
+# 2) Learning curves with plain gradient ascent, same lr and sample budget.
+for c, m in [(0.0, "reinforce"), (1.0, "reinforce"), (1.0, "rloo"), (1.0, "grpo")]:
+    torch.manual_seed(1)
+    theta, lr, curve = init.clone(), 0.5, []
+    for step in range(301):
+        if step % 50 == 0:
+            acc = torch.softmax(theta, 1)[torch.arange(Q), correct].mean().item()
+            curve.append("%.2f" % acc)
+        g, _ = estimate_grad(theta, m, c)
+        theta = theta + lr * g
+    print("c=%.0f %-9s acc at steps 0,50,...,300: %s" % (c, m, " ".join(curve)))
+\end{lstlisting}
+
+It runs in about 3 seconds on a CPU; the actual output was:
+\begin{lstlisting}[numbers=none]
+expected accuracy at init: 0.214
+c=0 reinforce rel.bias=0.015 total var=0.1592 mean cos=0.845
+c=0 rloo      rel.bias=0.016 total var=0.1878 mean cos=0.814
+c=0 grpo      rel.bias=0.936 total var=0.6732 mean cos=0.817
+c=1 reinforce rel.bias=0.047 total var=1.8145 mean cos=0.401
+c=1 rloo      rel.bias=0.021 total var=0.1873 mean cos=0.814
+c=1 grpo      rel.bias=0.931 total var=0.6756 mean cos=0.816
+c=0 reinforce acc at steps 0,50,...,300: 0.21 0.72 0.85 0.87 0.90 0.93 0.93
+c=1 reinforce acc at steps 0,50,...,300: 0.21 0.70 0.79 0.80 0.81 0.87 0.93
+c=1 rloo      acc at steps 0,50,...,300: 0.21 0.72 0.85 0.87 0.91 0.93 0.93
+c=1 grpo      acc at steps 0,50,...,300: 0.21 0.86 0.90 0.94 0.99 1.00 1.00
+\end{lstlisting}
+
+How to read these numbers:
+\begin{itemize}
+  \item \textbf{Unbiasedness}: the relative bias of REINFORCE and RLOO is only 0.01 to 0.05, which is the noise left after averaging 2000 Monte Carlo draws (the larger the variance, the larger this residual). GRPO's ``bias'' of about 0.93 comes mainly from dividing by the standard deviation, which changes the \textbf{scale} of the gradient; its average cosine similarity with the true gradient (0.82) is comparable to RLOO's, so its direction is essentially right.
+  \item \textbf{What the baseline really does}: at $c=0$, RLOO's variance (0.188) is actually slightly higher than without a baseline (0.159). Accuracy is only about 21\%; without a baseline the wrong samples contribute nothing, while with a baseline they get a negative advantage, which also adds noise. This agrees with \eqref{eq:adv-16-bstar}: the mean is not the optimal baseline. But with the constant $c=1$, the baseline-free variance jumps to 1.81, the cosine drops to 0.40, and learning slows visibly. RLOO's learning curve, in contrast, is \textbf{unaffected by $c$}: the constant cancels exactly in $r_i-b_i$; running RLOO separately with $c=0$ and $c=1$ under the same random seed gives digit-for-digit identical curves (only $c=1$ is listed above), and they are almost the same as REINFORCE at $c=0$.
+  \item \textbf{Learning curves}: with the same learning rate GRPO learns fastest, reaching an expected accuracy of 1.00 after 300 steps. One reason is that dividing by $s\le 0.5$ effectively enlarges the step size and concentrates effort on the questions not yet learned. So this is not an ``equal step size'' comparison; try giving RLOO a larger learning rate (in the spirit of Exercise~5).
+\end{itemize}
+
+\subsection{Paper Readings}
+
+\begin{paperbox}[title={Schulman, Wolski, Dhariwal, Radford, Klimov (2017). Proximal Policy Optimization Algorithms}]
+\textbf{Problem}: policy-gradient methods can use each batch only once and collapse if the step is too large; TRPO achieves stability with a KL constraint but needs second-order optimization and is complex to implement.\par
+\textbf{Key idea}: build a surrogate objective from the clipped probability ratio \eqref{eq:adv-16-ppo}; with only a first-order optimizer one can run several epochs of minibatch updates on the same batch while preventing the policy from moving too far at once.\par
+\textbf{How it works}: an actor-critic architecture; advantages $\hat A_t$ from GAE (generalized advantage estimation); loss = clipped policy term + value-function error + entropy bonus.\par
+\textbf{Known for}: the paper reports performance on continuous control (MuJoCo) and Atari comparable to or better than the methods of the time, with a much simpler implementation. It later became the default algorithm for InstructGPT-style RLHF.\par
+\textbf{Limitations and critique}: very sensitive to implementation details; Engstrom et al.\ (2020, ``Implementation Matters in Deep Policy Gradients'') found that much of the gain comes from code-level tricks rather than clipping itself. Clipping also does not strictly guarantee that the new and old policies stay close.\par
+\textbf{What to focus on}: the plot of $L^{\text{CLIP}}$ against $\rho$; check the piecewise shape for both signs yourself; compare the ``clipped'' and ``adaptive KL penalty'' variants in the paper.\par
+Link: \href{https://arxiv.org/abs/1707.06347}{arXiv:1707.06347}
+\end{paperbox}
+
+\begin{paperbox}[title={Shao, Wang, Zhu, Xu, Song, et al. (2024). DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models}]
+\textbf{Problem}: open models lagged far behind closed ones in mathematical reasoning.\par
+\textbf{Key idea}: two things. Data: a fastText classifier iteratively mines a large corpus of math web pages from Common Crawl, used to continue pretraining a 7B model. And GRPO: drop the critic and use the group's mean reward as the baseline (\eqref{eq:adv-16-grpo-adv}, \eqref{eq:adv-16-grpo}), greatly reducing memory.\par
+\textbf{How it works}: GRPO reinforcement learning after SFT; the paper also writes SFT, rejection-sampling fine-tuning, DPO, PPO and GRPO in one unified form: they are different choices of ``data source $\times$ reward function $\times$ gradient coefficient''.\par
+\textbf{Known for}: the paper reports that the 7B model exceeds 50\% accuracy on the competition-level MATH benchmark without external tools, approaching strong closed models of the time.\par
+\textbf{Limitations and discussion}: the paper itself observes that RL improves Maj@K (majority voting) but not noticeably Pass@K, and conjectures that RL mainly makes the output distribution more robust, pushing correct answers that were already in the top K to the front. This is early evidence in the ``sharpening versus new abilities'' debate raised in the beginner part.\par
+\textbf{What to focus on}: the GRPO algorithm box and objective; the gradient-coefficient table in the ``unified paradigm'' section; the Maj@K versus Pass@K figure.\par
+Link: \href{https://arxiv.org/abs/2402.03300}{arXiv:2402.03300}
+\end{paperbox}
+
+\begin{paperbox}[title={DeepSeek-AI (2025). DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning}]
+\textbf{Problem}: can a model learn long-chain reasoning through reinforcement learning alone, without human-written reasoning demonstrations?\par
+\textbf{Key idea}: R1-Zero runs GRPO directly on DeepSeek-V3-Base with only rule-based accuracy and format rewards, deliberately avoiding neural reward models to prevent reward hacking.\par
+\textbf{How it works}: responses grow longer naturally during training, and reflection and backtracking appear (the paper calls it an ``aha moment''). To fix readability and language mixing, R1 adds cold-start SFT, a language-consistency reward, rejection sampling followed by SFT, and a final all-scenario RL stage; R1's outputs are then distilled into small models.\par
+\textbf{Known for}: the paper reports R1 performing on par with OpenAI o1 on reasoning benchmarks in math and coding; the distilled small models are also strong, and in their experiments distillation was more effective for small models than running large-scale RL on them directly.\par
+\textbf{Limitations}: the paper lists ``unsuccessful attempts'': process reward models (PRM) and Monte Carlo tree search (MCTS) did not bring the expected gains in their setting; R1-Zero's outputs are hard to read.\par
+\textbf{What to focus on}: R1-Zero's training curves (accuracy and response length rising together); which problem each stage of the multi-stage recipe solves; the ``unsuccessful attempts'' section.\par
+Link: \href{https://arxiv.org/abs/2501.12948}{arXiv:2501.12948}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(The score function of a softmax) Tabular policy $\pi_k=e^{\theta_k}/\sum_j e^{\theta_j}$. (a) Show that $\partial\log\pi_a/\partial\theta_k=\mathbb 1[a=k]-\pi_k$ and verify directly that $\mathbb E_{a\sim\pi}[\nabla\log\pi_a]=0$. (b) If only answer $c$ scores 1, show that $\nabla J=\pi_c(e_c-\pi)$, where $e_c$ is the $c$-th unit vector. (c) For $K=3$, $\theta=0$, $c=1$ (the first answer), compute $\nabla J$.
+\end{exercise}
+\begin{solution}
+(a) $\log\pi_a=\theta_a-\log\sum_je^{\theta_j}$; differentiating with respect to $\theta_k$ gives $\mathbb 1[a=k]-e^{\theta_k}/\sum_je^{\theta_j}=\mathbb 1[a=k]-\pi_k$. Expectation: $\sum_a\pi_a(\mathbb 1[a=k]-\pi_k)=\pi_k-\pi_k\sum_a\pi_a=0$.\\
+(b) $\nabla J=\mathbb E[R\,\nabla\log\pi_a]=\pi_c\cdot1\cdot(e_c-\pi)$ (only $a=c$ has $R\neq0$). One can also verify by differentiating $J=\pi_c$ directly.\\
+(c) $\pi=(1/3,1/3,1/3)$, $\nabla J=\frac13\big(\frac23,-\frac13,-\frac13\big)=\big(\frac29,-\frac19,-\frac19\big)$.
+\end{solution}
+
+\begin{exercise}
+(GRPO advantages under binary rewards) In a group of $G$ responses a fraction $\hat p$ is correct (reward 1) and the rest score 0. Use the population standard deviation. (a) Show that the advantages of correct and wrong responses are $\sqrt{(1-\hat p)/\hat p}$ and $-\sqrt{\hat p/(1-\hat p)}$, and that they sum to 0 over the group. (b) For $G=8$ with only one correct response, compute both values and interpret them.
+\end{exercise}
+\begin{solution}
+(a) Mean $\hat p$, variance $\hat p(1-\hat p)^2+(1-\hat p)\hat p^2=\hat p(1-\hat p)$, $s=\sqrt{\hat p(1-\hat p)}$. Correct: $(1-\hat p)/s=\sqrt{(1-\hat p)/\hat p}$; wrong: $-\hat p/s=-\sqrt{\hat p/(1-\hat p)}$. Sum: $G[\hat p\sqrt{(1-\hat p)/\hat p}-(1-\hat p)\sqrt{\hat p/(1-\hat p)}]=G[\sqrt{\hat p(1-\hat p)}-\sqrt{\hat p(1-\hat p)}]=0$.\\
+(b) $\hat p=1/8$: correct $\sqrt7\approx2.646$, each wrong $-\sqrt{1/7}\approx-0.378$; $2.646-7\times0.378\approx0$. A rare success on a hard question is strongly encouraged, while each failure is only mildly penalized. (In the code, \texttt{torch.std} uses $G-1$ in the denominator by default, so the numbers differ slightly.)
+\end{solution}
+
+\begin{exercise}
+(Group mean including oneself) Prove \eqref{eq:adv-16-selfmean}: $\mathbb E[(r_i-\bar r)g_i]=(1-1/G)\nabla J$.
+\end{exercise}
+\begin{solution}
+$\mathbb E[(r_i-\bar r)g_i]=\mathbb E[r_ig_i]-\frac1G\mathbb E[r_ig_i]-\frac1G\sum_{j\neq i}\mathbb E[r_jg_i]$. For $j\ne i$, $r_j$ and $g_i$ are independent, so $\mathbb E[r_jg_i]=\mathbb E[r_j]\,\mathbb E[g_i]=0$ (baseline lemma). And $\mathbb E[r_ig_i]=\nabla J$. Hence the result is $(1-1/G)\nabla J$.
+\end{solution}
+
+\begin{exercise}
+(PPO clipping) Take $\epsilon=0.2$. For $\hat A=+2$ and $\hat A=-2$, compute $L^{\text{CLIP}}$ and its derivative with respect to $\rho$ at $\rho\in\{0.7,1.0,1.3\}$.
+\end{exercise}
+\begin{solution}
+$\hat A=+2$: $\rho=0.7$: $\min(1.4,\,0.8\times2=1.6)=1.4$, derivative $2$; $\rho=1.0$: $2$, derivative $2$; $\rho=1.3$: $\min(2.6,\,1.2\times2=2.4)=2.4$, derivative $0$.\\
+$\hat A=-2$: $\rho=0.7$: $\min(-1.4,\,-1.6)=-1.6$, derivative $0$; $\rho=1.0$: $-2$, derivative $-2$; $\rho=1.3$: $\min(-2.6,\,-2.4)=-2.6$, derivative $-2$.\\
+Pattern: the gradient is cut off only when moving further would make ``a good thing better'' ($\hat A>0$ and $\rho$ already large) or ``a bad thing rarer'' ($\hat A<0$ and $\rho$ already small) beyond the threshold.
+\end{solution}
+
+\begin{exercise}
+(Coding) Add a PPO-style update to the bandit code above: at each step first sample a batch with the current policy (this is $\pi_{\text{old}}$), then take 4 gradient-ascent steps on the same batch with objective \eqref{eq:adv-16-ppo}, using RLOO advantages. Write the key lines, and explain why too large an $\epsilon$ weakens the mechanism.
+\end{exercise}
+\begin{solution}
+Key code (\texttt{a}, \texttt{adv}, \texttt{logp\_old} are computed at sampling time and detached):
+\begin{lstlisting}
+logp_old = torch.log_softmax(theta, 1).gather(1, a).detach()
+for epoch in range(4):
+    th = theta.detach().requires_grad_(True)
+    logp = torch.log_softmax(th, 1).gather(1, a)
+    ratio = torch.exp(logp - logp_old)
+    obj = torch.min(ratio * adv, ratio.clamp(1 - eps, 1 + eps) * adv)
+    obj.mean(1).sum().backward()
+    theta = theta + lr * th.grad
+\end{lstlisting}
+In the first epoch $\rho=1$, which is ordinary policy gradient; afterwards $\rho$ drifts from 1, and clipped samples stop contributing gradient. The larger $\epsilon$, the larger the allowed drift; clipping then almost never triggers, and reusing the same batch for many epochs can overfit that batch and move the policy too far.
+\end{solution}
+
+\begin{exercise}
+(Open question) The beginner part asks: does RL teach the model new reasoning abilities, or does it ``sharpen'' abilities it already has? Using this section, design an experiment that distinguishes the two.
+\end{exercise}
+\begin{solution}
+One approach is to compare the pass@$k$ curves of the base model and the RL-trained model, with $k$ from 1 up to something large (say, hundreds). If RL only ``sharpens'', it will be stronger at small $k$, but at large $k$ the base model catches up or even overtakes it, because the correct answers were already in the support of the base model's samples; DeepSeekMath's observation that Maj@K rises while Pass@K does not is evidence of this kind. If RL brings new abilities, there should be problems the base model cannot solve for any large $k$ but the trained model can. Controls: the problems must not be contaminated into the training data; the sampling temperature should be tuned separately for each model; and tasks with verifiable rewards are preferable to avoid grading noise. From the bandit's point of view, a tabular policy can only redistribute probability among existing answers: an answer that is never sampled never receives a gradient, which is the exploration problem in miniature.
+\end{solution}
+
+\subsection{Further Reading}
+\begin{itemize}
+  \item Sutton \& Barto, \emph{Reinforcement Learning: An Introduction}, 2nd ed., Chapter 13 (policy gradient methods): \href{http://incompleteideas.net/book/the-book-2nd.html}{incompleteideas.net/book}
+  \item OpenAI Spinning Up's derivation of policy gradients and its PPO explainer: \href{https://spinningup.openai.com/}{spinningup.openai.com}
+\end{itemize}

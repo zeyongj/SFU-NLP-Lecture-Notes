@@ -1,0 +1,317 @@
+\advsection{策略梯度、PPO 与 GRPO 的数学}
+\label{sec:adv-16}
+
+本节假设你熟悉多元微积分、期望与方差、以及语言模型的自回归分解；直观背景请先读本章前面的入门部分（特别是“强化学习速成”和“GRPO”两节）。我们要回答三个问题：策略梯度公式从哪里来？为什么减去一个基线（baseline）不会改变期望、却能降低方差？PPO 的截断和 GRPO 的组内归一化究竟在优化什么？
+
+\subsection{完整推导}
+
+\paragraph{设定。} 提示（prompt）$x$ 从数据集中抽取，模型（策略，policy）$\pi_\theta$ 生成回答 $y=(y_1,\dots,y_T)$，验证器给出奖励 $R(x,y)$。按自回归分解，
+\begin{equation}
+\log\pi_\theta(y\mid x)=\sum_{t=1}^{T}\log\pi_\theta(y_t\mid x,y_{<t}).
+\label{eq:adv-16-ar}
+\end{equation}
+目标是最大化期望奖励
+\begin{equation}
+J(\theta)=\mathbb E_{x}\,\mathbb E_{y\sim\pi_\theta(\cdot\mid x)}\big[R(x,y)\big].
+\label{eq:adv-16-J}
+\end{equation}
+难点在于：$y$ 是\textbf{采样}出来的离散序列，奖励 $R$ 对 $\theta$ 不可导（它只是一个对错判断），所以不能直接对 $R$ 反向传播。
+
+\paragraph{对数导数技巧（log-derivative trick）。} 固定 $x$。回答长度有上限时，$y$ 的取值是有限集合，求和与求导可以交换：
+\begin{align}
+\nabla_\theta J
+&=\nabla_\theta\sum_{y}\pi_\theta(y\mid x)R(x,y)
+ =\sum_{y}R(x,y)\,\nabla_\theta\pi_\theta(y\mid x) \notag\\
+&=\sum_{y}R(x,y)\,\pi_\theta(y\mid x)\,\nabla_\theta\log\pi_\theta(y\mid x)
+ =\mathbb E_{y\sim\pi_\theta}\big[R(x,y)\,\nabla_\theta\log\pi_\theta(y\mid x)\big].
+\label{eq:adv-16-pg}
+\end{align}
+第二行用了恒等式 $\nabla\pi=\pi\nabla\log\pi$（链式法则：$\nabla\log\pi=\nabla\pi/\pi$）。注意 $R$ 本身没有被求导，所以奖励可以是任何黑盒程序。式~\eqref{eq:adv-16-pg} 是一个期望，于是采样 $y^{(1)},\dots,y^{(G)}\sim\pi_\theta$ 后，
+\[
+\hat g=\frac1G\sum_{i=1}^{G}R(x,y^{(i)})\,\nabla_\theta\log\pi_\theta(y^{(i)}\mid x)
+\]
+就是 $\nabla J$ 的\textbf{无偏估计}，这就是 REINFORCE（Williams, 1992）。再代入式~\eqref{eq:adv-16-ar}，$\nabla\log\pi(y\mid x)$ 等于每个词元的 $\nabla\log\pi(y_t\mid\cdot)$ 之和：只有终点奖励时，回答中的每个词元都被同一个 $R$ 加权。
+
+\paragraph{一般 MDP 中的策略梯度定理。} 在多步环境中，轨迹 $\tau=(s_0,a_0,r_0,s_1,\dots)$，环境转移 $P(s_{t+1}\mid s_t,a_t)$ 不依赖 $\theta$，所以\linebreak[2] $\nabla\log p_\theta(\tau)=\sum_t\nabla\log\pi_\theta(a_t\mid s_t)$（转移项求导为零）。于是\[\nabla J=\mathbb E\Big[\sum_t\nabla\log\pi_\theta(a_t\mid s_t)\sum_{t'}r_{t'}\Big].\]再利用\textbf{因果性}：对 $t'<t$，奖励 $r_{t'}$ 在动作 $a_t$ 之前已经确定，条件在 $s_t$ 及之前的历史上，
+\[
+\mathbb E\big[r_{t'}\nabla\log\pi_\theta(a_t\mid s_t)\big]
+=\mathbb E\Big[r_{t'}\,\underbrace{\mathbb E_{a_t\sim\pi_\theta(\cdot\mid s_t)}[\nabla\log\pi_\theta(a_t\mid s_t)]}_{=0}\Big]=0,
+\]
+其中内层期望为零的原因见下面的引理。所以每个动作只需乘以它\textbf{之后}的回报（reward-to-go）$G_t=\sum_{t'\ge t}\gamma^{t'-t}r_{t'}$：
+\begin{equation}
+\nabla_\theta J=\mathbb E_\tau\Big[\sum_t\nabla_\theta\log\pi_\theta(a_t\mid s_t)\,G_t\Big].
+\label{eq:adv-16-pgt}
+\end{equation}
+把 $G_t$ 换成它的条件期望 $Q(s_t,a_t)$ 也不改变期望，这就是策略梯度定理（policy gradient theorem）的常见形式。
+
+\paragraph{基线引理：减去基线不引入偏差。} 设 $b$ 不依赖于被采样的 $y$（可以依赖 $x$）。则
+\begin{equation}
+\mathbb E_{y\sim\pi_\theta}\big[b\,\nabla_\theta\log\pi_\theta(y\mid x)\big]
+=b\sum_y\nabla_\theta\pi_\theta(y\mid x)=b\,\nabla_\theta\underbrace{\sum_y\pi_\theta(y\mid x)}_{=1}=0.
+\label{eq:adv-16-baseline}
+\end{equation}
+所以 $\mathbb E[(R-b)\nabla\log\pi]=\nabla J$：任何不依赖当前样本的基线都保持无偏。取 $b=V(x)$ 就得到入门部分的优势 $A=R-V$。
+
+\paragraph{哪个基线方差最小？} 记 $g=\nabla\log\pi_\theta(y\mid x)$。估计量 $(R-b)g$ 的总方差（协方差矩阵的迹）为 $\mathbb E[(R-b)^2\|g\|^2]-\|\nabla J\|^2$，第二项与 $b$ 无关。对 $b$ 求导并令其为零：
+\begin{equation}
+-2\,\mathbb E\big[(R-b)\|g\|^2\big]=0
+\quad\Longrightarrow\quad
+b^\star=\frac{\mathbb E\big[R\,\|g\|^2\big]}{\mathbb E\big[\|g\|^2\big]}.
+\label{eq:adv-16-bstar}
+\end{equation}
+最优基线是\textbf{按梯度大小加权}的平均奖励，而不是普通平均 $\mathbb E[R]$。只有当 $\|g\|^2$ 与 $R$ 近似无关时，二者才接近。实践中常用 $\mathbb E[R]$ 的估计，因为它简单；下面的实验会显示：在“正确率低、奖励为 0/1”的情形，普通平均基线并不总能降低方差，但它有一个更重要的性质：\textbf{让估计量对奖励的整体平移不变}。若所有回答都多得一个常数 $c$（比如人人都拿到的格式分），没有基线的 REINFORCE 方差会随 $c^2$ 增长，而 $(R-b)$ 中的 $c$ 被抵消。
+
+\paragraph{组内基线：留一法与 GRPO。} 对同一个 $x$ 采样 $G$ 个回答，奖励 $r_1,\dots,r_G$，记 $g_i=\nabla\log\pi(y^{(i)}\mid x)$。由于样本独立，\textbf{留一}（leave-one-out, RLOO）基线 $b_i=\frac{1}{G-1}\sum_{j\ne i}r_j$ 与 $y^{(i)}$ 独立，按式~\eqref{eq:adv-16-baseline} 严格无偏。GRPO 用的组均值 $\bar r=\frac1G\sum_j r_j$ \textbf{包含}了 $r_i$ 自己，此时（见练习~3）
+\begin{equation}
+\mathbb E\big[(r_i-\bar r)\,g_i\big]=\Big(1-\frac1G\Big)\nabla J,
+\label{eq:adv-16-selfmean}
+\end{equation}
+方向不变、只缩小一个常数倍，所以不影响学习（相当于学习率乘以 $1-1/G$）。GRPO 再除以组内标准差 $s$：
+\begin{equation}
+\hat A_i=\frac{r_i-\bar r}{s+\varepsilon}.
+\label{eq:adv-16-grpo-adv}
+\end{equation}
+由于 $s$ 依赖于所有样本（包括 $y^{(i)}$），这一步\textbf{不再是} $\nabla J$ 的无偏估计。它的效果是按题目重新加权：对 0/1 奖励，设组内正确比例为 $\hat p$，用总体标准差 $s=\sqrt{\hat p(1-\hat p)}$ 时，答对样本的优势为 $\sqrt{(1-\hat p)/\hat p}$，答错样本为 $-\sqrt{\hat p/(1-\hat p)}$（练习~2）。正确率接近 0 或 1 的题目 $s$ 很小，信号被放大；这像是一个按题目自适应的步长。后来有工作（Liu 等，2025，Dr.~GRPO）专门分析了标准差归一化和按长度平均带来的偏差。
+
+\paragraph{重要性采样与 PPO。} 实践中，一批样本由旧策略 $\pi_{\text{old}}$ 生成，然后对 $\theta$ 做多步更新。由重要性采样，
+\[
+\mathbb E_{y\sim\pi_\theta}[A(y)]=\mathbb E_{y\sim\pi_{\text{old}}}\big[\rho(y)A(y)\big],\qquad \rho(y)=\frac{\pi_\theta(y\mid x)}{\pi_{\text{old}}(y\mid x)}.
+\]
+代理目标（surrogate）$L(\theta)=\mathbb E_{\pi_{\text{old}}}[\rho A]$ 的梯度为 $\mathbb E_{\pi_{\text{old}}}[\rho\,\nabla\log\pi_\theta\,A]$，在 $\theta=\theta_{\text{old}}$ 处 $\rho=1$，恰好等于策略梯度。但 $\theta$ 离开 $\theta_{\text{old}}$ 越远，这个代理越不可靠。PPO 的截断目标为（按词元计算）
+\begin{equation}
+L^{\text{CLIP}}=\mathbb E\Big[\min\big(\rho_t\hat A_t,\ \mathrm{clip}(\rho_t,1-\epsilon,1+\epsilon)\hat A_t\big)\Big].
+\label{eq:adv-16-ppo}
+\end{equation}
+分两种情况看：
+\begin{itemize}
+  \item $\hat A>0$：$\min(\rho,\mathrm{clip}(\rho))\hat A=\min(\rho,1+\epsilon)\hat A$。当 $\rho>1+\epsilon$ 时目标变平、梯度为零：已经提高得够多了，不再奖励继续提高。当 $\rho<1-\epsilon$ 时取未截断的 $\rho\hat A$，梯度仍在，允许把概率“拉回来”。
+  \item $\hat A<0$：$\min(\rho\hat A,\mathrm{clip}(\rho)\hat A)=\hat A\cdot\max(\rho,1-\epsilon)$。当 $\rho<1-\epsilon$ 时变平；当 $\rho$ 变大时一直有梯度把它压下去。
+\end{itemize}
+所以 $L^{\text{CLIP}}$ 是未截断目标的一个\textbf{悲观下界}：只在“对自己不利”的方向上保留梯度。
+
+\paragraph{GRPO 的完整目标与 KL 估计量。} DeepSeekMath 中的 GRPO 对每个问题采样 $G$ 个输出 $o_i$，目标为
+\begin{equation}
+\frac1G\sum_{i=1}^G\frac{1}{|o_i|}\sum_{t=1}^{|o_i|}\Big[\min\big(\rho_{i,t}\hat A_i,\ \mathrm{clip}(\rho_{i,t},1-\epsilon,1+\epsilon)\hat A_i\big)-\beta\,\widehat{D}_{\text{KL}}\Big],
+\label{eq:adv-16-grpo}
+\end{equation}
+其中同一回答的所有词元共享 $\hat A_i$（结果监督）。KL 惩罚不放进奖励，而是直接加在损失里，用的估计量是
+\[
+\widehat D_{\text{KL}}=\frac{\pi_{\text{ref}}}{\pi_\theta}-\log\frac{\pi_{\text{ref}}}{\pi_\theta}-1 .
+\]
+记 $u=\pi_{\text{ref}}/\pi_\theta$。它\textbf{非负}，因为对 $u>0$ 有 $u-\log u-1\ge0$（$\log u\le u-1$）；它在 $y\sim\pi_\theta$ 下\textbf{无偏}，因为 $\mathbb E_{\pi_\theta}[u]=\sum_y\pi_{\text{ref}}(y)=1$，所以 $\mathbb E[u-\log u-1]=-\mathbb E_{\pi_\theta}[\log u]=\mathrm{KL}(\pi_\theta\,\|\,\pi_{\text{ref}})$。
+
+\subsection{复杂度分析}
+
+记每步 $B$ 个问题、每题 $G$ 个样本、平均回答长度 $T$、模型参数量 $P$。前向传播每个词元约 $2P$ 次浮点运算，前向加反向约 $6P$。
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{l>{\raggedright\arraybackslash}p{0.3\linewidth}X}
+\toprule
+阶段 & 计算量 & 说明 \\
+\midrule
+采样（生成） & $\approx 2P\cdot BGT$ & 逐词元顺序解码，受显存带宽限制，墙钟时间常占大头 \\
+策略更新 & $\approx 6P\cdot BGT$（每个 epoch） & PPO/GRPO 对同一批数据可做多个 epoch \\
+参考模型 & $\approx 2P\cdot BGT$ & 计算 KL 所需的 $\log\pi_{\text{ref}}$ \\
+奖励 & 规则：几乎为零；奖励模型：$\approx 2P_{\text{RM}}\cdot BGT$ & RLVR 用程序判分 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{center}\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.3\linewidth}XX}
+\toprule
+& PPO（RLHF 式） & GRPO（RLVR 式） \\
+\midrule
+需要驻留的模型 & 策略、参考、奖励模型、评论家 & 策略、参考 \\
+需要训练（带优化器状态）的模型 & 策略、评论家 & 策略 \\
+优势估计 & 评论家 + GAE，$O(T)$ 每条 & 组内均值/标准差，$O(G)$ 每题 \\
+\bottomrule
+\end{tabularx}
+\end{center}
+评论家通常与策略同等规模，所以去掉它大约省下一个模型的参数、梯度和优化器状态，这是 GRPO 在大模型上受欢迎的主要原因。代价是每题要采 $G$ 个样本，生成量是单样本方法的 $G$ 倍；并且全对或全错的题目贡献为零梯度，等于浪费了这些生成。
+
+\subsection{PyTorch 实现：玩具“答题”赌博机}
+
+下面的程序构造 16 道“题”，每道有 8 个候选答案，只有一个正确（这就是可验证奖励）。策略是一个表格型 softmax（每道题 8 个 logit）。我们比较三种估计量：无基线 REINFORCE、留一基线（RLOO）、GRPO 式的“减均值再除标准差”，并给所有回答加一个常数奖励 $c$ 来模拟“格式分”。
+
+\begin{lstlisting}
+# REINFORCE vs. leave-one-out baseline vs. GRPO-style group normalization
+# on a toy "answer a question" bandit with a verifiable 0/1 reward.
+import torch
+
+torch.manual_seed(0)
+torch.set_num_threads(1)                       # tiny tensors: avoid thread overhead
+Q, K, G = 16, 8, 8          # questions, candidate answers per question, samples per question
+correct = torch.randint(0, K, (Q,))            # index of the right answer (the "verifier")
+init = 1.5 * torch.randn(Q, K)                 # random initial logits -> varied difficulty
+
+def reward(q, a, c):           # verifiable reward: 1 if right, plus a constant c
+    return (a == correct[q]).float() + c   # (c = e.g. a format bonus every answer gets)
+
+def estimate_grad(theta, method, c=0.0):
+    """One stochastic policy-gradient estimate (gradient of J, to be ascended)."""
+    theta = theta.detach().requires_grad_(True)
+    logp_all = torch.log_softmax(theta, dim=1)                     # (Q, K)
+    a = torch.multinomial(logp_all.exp().detach(), G, replacement=True)  # (Q, G)
+    r = reward(torch.arange(Q)[:, None], a, c)                      # (Q, G)
+    if method == "reinforce":
+        adv = r
+    elif method == "rloo":                                         # leave-one-out baseline
+        adv = r - (r.sum(1, keepdim=True) - r) / (G - 1)
+    elif method == "grpo":                                         # (r - mean) / (std + eps)
+        adv = (r - r.mean(1, keepdim=True)) / (r.std(1, keepdim=True) + 1e-4)
+    logp = logp_all.gather(1, a)                                   # log pi(a_i | q)
+    obj = (adv.detach() * logp).mean(1).sum()                      # average over the group
+    obj.backward()
+    return theta.grad.clone(), r.mean().item()
+
+def exact_grad(theta):
+    theta = theta.detach().requires_grad_(True)
+    p = torch.softmax(theta, 1)
+    J = p[torch.arange(Q), correct].sum()                          # expected reward, summed
+    J.backward()
+    return theta.grad.clone()
+
+# 1) Estimator quality at the initial policy (many independent draws).
+g_true = exact_grad(init).flatten()
+print("expected accuracy at init: %.3f" % torch.softmax(init, 1)[torch.arange(Q), correct].mean())
+for c in [0.0, 1.0]:
+  for m in ["reinforce", "rloo", "grpo"]:
+    gs = torch.stack([estimate_grad(init, m, c)[0].flatten() for _ in range(2000)])
+    bias = (gs.mean(0) - g_true).norm() / g_true.norm()
+    var = gs.var(0).sum()                                          # trace of covariance
+    cos = torch.nn.functional.cosine_similarity(gs, g_true[None], dim=1).mean()
+    print("c=%.0f %-9s rel.bias=%.3f total var=%.4f mean cos=%.3f" % (c, m, bias, var, cos))
+
+# 2) Learning curves with plain gradient ascent, same lr and sample budget.
+for c, m in [(0.0, "reinforce"), (1.0, "reinforce"), (1.0, "rloo"), (1.0, "grpo")]:
+    torch.manual_seed(1)
+    theta, lr, curve = init.clone(), 0.5, []
+    for step in range(301):
+        if step % 50 == 0:
+            acc = torch.softmax(theta, 1)[torch.arange(Q), correct].mean().item()
+            curve.append("%.2f" % acc)
+        g, _ = estimate_grad(theta, m, c)
+        theta = theta + lr * g
+    print("c=%.0f %-9s acc at steps 0,50,...,300: %s" % (c, m, " ".join(curve)))
+\end{lstlisting}
+
+在 CPU 上运行约 3 秒，实际输出如下：
+\begin{lstlisting}[numbers=none]
+expected accuracy at init: 0.214
+c=0 reinforce rel.bias=0.015 total var=0.1592 mean cos=0.845
+c=0 rloo      rel.bias=0.016 total var=0.1878 mean cos=0.814
+c=0 grpo      rel.bias=0.936 total var=0.6732 mean cos=0.817
+c=1 reinforce rel.bias=0.047 total var=1.8145 mean cos=0.401
+c=1 rloo      rel.bias=0.021 total var=0.1873 mean cos=0.814
+c=1 grpo      rel.bias=0.931 total var=0.6756 mean cos=0.816
+c=0 reinforce acc at steps 0,50,...,300: 0.21 0.72 0.85 0.87 0.90 0.93 0.93
+c=1 reinforce acc at steps 0,50,...,300: 0.21 0.70 0.79 0.80 0.81 0.87 0.93
+c=1 rloo      acc at steps 0,50,...,300: 0.21 0.72 0.85 0.87 0.91 0.93 0.93
+c=1 grpo      acc at steps 0,50,...,300: 0.21 0.86 0.90 0.94 0.99 1.00 1.00
+\end{lstlisting}
+
+怎么读这些数字：
+\begin{itemize}
+  \item \textbf{无偏性}：REINFORCE 和 RLOO 的相对偏差只有 0.01 到 0.05，这是 2000 次蒙特卡洛平均剩下的噪声（方差越大，剩余噪声越大）。GRPO 的“偏差”约 0.93，主要因为除以标准差改变了梯度的\textbf{尺度}；它与真实梯度的平均余弦相似度（0.82）和 RLOO 相当，说明方向基本正确。
+  \item \textbf{基线的真正作用}：$c=0$ 时，RLOO 的方差（0.188）反而略高于无基线（0.159）：正确率只有约 21\%，答错的样本在无基线时贡献为零，而有基线时它们得到负优势，也带来噪声；这与式~\eqref{eq:adv-16-bstar} 一致：均值不是最优基线。但加上常数 $c=1$ 后，无基线方差暴涨到 1.81、余弦降到 0.40，学习明显变慢；RLOO 的学习曲线则\textbf{不受 $c$ 影响}：常数在 $r_i-b_i$ 中被精确抵消，用同一随机种子单独运行 $c=0$ 与 $c=1$ 的 RLOO，得到逐位相同的曲线（上面只列出 $c=1$），并且与 $c=0$ 的 REINFORCE 几乎一样。
+  \item \textbf{学习曲线}：同样学习率下 GRPO 学得最快，300 步后期望正确率到 1.00。原因之一是除以 $s\le 0.5$ 相当于放大了步长，并把力气集中到还没学会的题上。所以这不是“同等步长”的公平比较，读者可以试着给 RLOO 调大学习率（练习~5 的思路）。
+\end{itemize}
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Schulman, Wolski, Dhariwal, Radford, Klimov (2017). Proximal Policy Optimization Algorithms}]
+\textbf{问题}：策略梯度方法每批数据只能用一次，步子大了容易崩；TRPO 用 KL 约束解决稳定性，但需要二阶优化，实现复杂。\par
+\textbf{核心思想}：用截断的概率比构造代理目标（式~\eqref{eq:adv-16-ppo}），只用一阶优化器，就能在同一批数据上做多个 epoch 的小批量更新，同时避免策略一次走太远。\par
+\textbf{怎么做}：演员-评论家结构；用 GAE（广义优势估计）计算 $\hat A_t$；损失 = 截断策略项 + 价值函数误差 + 熵奖励。\par
+\textbf{结果}：论文报告在连续控制（MuJoCo）和 Atari 游戏上，PPO 的表现与当时的方法相当或更好，而实现简单得多。后来成为 InstructGPT 式 RLHF 的默认算法。\par
+\textbf{局限与批评}：对实现细节很敏感；Engstrom 等（2020，“Implementation Matters in Deep Policy Gradients”）发现很多性能提升来自代码层面的技巧而非截断本身。截断也不能严格保证新旧策略足够接近。\par
+\textbf{阅读重点}：画出 $L^{\text{CLIP}}$ 随 $\rho$ 变化的那张图，自己验证两种符号下的分段形状；比较文中“截断”和“自适应 KL 惩罚”两种变体。\par
+链接：\href{https://arxiv.org/abs/1707.06347}{arXiv:1707.06347}
+\end{paperbox}
+
+\begin{paperbox}[title={Shao, Wang, Zhu, Xu, Song, et al. (2024). DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models}]
+\textbf{问题}：开源模型的数学推理能力明显落后于闭源模型。\par
+\textbf{核心思想}：两件事。其一是数据：用 fastText 分类器从 Common Crawl 中迭代地挖出大规模数学网页语料，继续预训练一个 7B 模型；其二是 GRPO：去掉评论家，用组内平均奖励做基线（式~\eqref{eq:adv-16-grpo-adv}、\eqref{eq:adv-16-grpo}），大幅减少显存。\par
+\textbf{怎么做}：SFT 之后做 GRPO 强化学习；论文还把 SFT、拒绝采样微调、DPO、PPO、GRPO 写成统一的形式：它们都是“数据来源 × 奖励函数 × 梯度系数”的不同选择。\par
+\textbf{结果}：论文报告 7B 模型在竞赛级 MATH 基准上超过 50\% 的准确率（不借助外部工具），接近当时的闭源强模型。\par
+\textbf{局限与讨论}：论文自己观察到，强化学习提升了 Maj@K（多数投票），却没有明显提升 Pass@K，于是推测强化学习主要是让输出分布更“稳”，把本来就在前 K 个里的正确答案推到前面。这正是入门部分提到的“磨尖还是新能力”之争的早期证据。\par
+\textbf{阅读重点}：GRPO 的算法框和目标公式；“统一范式”那一节的梯度系数表；Maj@K 与 Pass@K 的对比图。\par
+链接：\href{https://arxiv.org/abs/2402.03300}{arXiv:2402.03300}
+\end{paperbox}
+
+\begin{paperbox}[title={DeepSeek-AI (2025). DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning}]
+\textbf{问题}：能否不依赖人工写的推理示范，仅靠强化学习让模型学会长链推理？\par
+\textbf{核心思想}：R1-Zero 直接在 DeepSeek-V3-Base 上做 GRPO，奖励只有基于规则的准确性奖励和格式奖励，不使用神经网络奖励模型，以避免奖励被“钻空子”（reward hacking）。\par
+\textbf{怎么做}：训练中回答长度自然增长，出现反思和回溯（论文称之为“aha moment”）；为改善可读性和语言混杂，R1 增加冷启动 SFT、语言一致性奖励、拒绝采样再 SFT、以及最后一轮全场景强化学习；再把 R1 的输出蒸馏到小模型。\par
+\textbf{结果}：论文报告 R1 在数学、编程等推理基准上与 OpenAI o1 相当；蒸馏得到的小模型也很强，并且在他们的实验中，对小模型而言蒸馏比直接做大规模强化学习更有效。\par
+\textbf{局限}：论文专门列出了“失败的尝试”：过程奖励模型（PRM）和蒙特卡洛树搜索（MCTS）在他们的设定中没有带来预期收益；R1-Zero 的输出可读性差。\par
+\textbf{阅读重点}：R1-Zero 的训练曲线（准确率与回答长度一起上升）；多阶段配方的每一步分别解决了什么问题；“失败的尝试”一节。\par
+链接：\href{https://arxiv.org/abs/2501.12948}{arXiv:2501.12948}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（softmax 的得分函数）表格策略 $\pi_k=e^{\theta_k}/\sum_j e^{\theta_j}$。(a) 证明 $\partial\log\pi_a/\partial\theta_k=\mathbb 1[a=k]-\pi_k$，并直接验证 $\mathbb E_{a\sim\pi}[\nabla\log\pi_a]=0$。(b) 若只有答案 $c$ 得 1 分，证明 $\nabla J=\pi_c(e_c-\pi)$，其中 $e_c$ 是第 $c$ 个单位向量。(c) $K=3$，$\theta=0$，$c=1$（第一个答案），算出 $\nabla J$。
+\end{exercise}
+\begin{solution}
+(a) $\log\pi_a=\theta_a-\log\sum_je^{\theta_j}$，对 $\theta_k$ 求导得 $\mathbb 1[a=k]-e^{\theta_k}/\sum_je^{\theta_j}=\mathbb 1[a=k]-\pi_k$。期望：$\sum_a\pi_a(\mathbb 1[a=k]-\pi_k)=\pi_k-\pi_k\sum_a\pi_a=0$。\\
+(b) $\nabla J=\mathbb E[R\,\nabla\log\pi_a]=\pi_c\cdot1\cdot(e_c-\pi)$（只有 $a=c$ 时 $R\neq0$）。也可直接对 $J=\pi_c$ 求导验证。\\
+(c) $\pi=(1/3,1/3,1/3)$，$\nabla J=\frac13\big(\frac23,-\frac13,-\frac13\big)=\big(\frac29,-\frac19,-\frac19\big)$。
+\end{solution}
+
+\begin{exercise}
+（二值奖励下的 GRPO 优势）一组 $G$ 个回答中有比例 $\hat p$ 答对（奖励 1），其余为 0。用总体标准差。(a) 证明答对、答错的优势分别为 $\sqrt{(1-\hat p)/\hat p}$ 和 $-\sqrt{\hat p/(1-\hat p)}$，且组内优势之和为 0。(b) $G=8$、只有 1 个答对时，算出两个数值并解释含义。
+\end{exercise}
+\begin{solution}
+(a) 均值 $\hat p$，方差 $\hat p(1-\hat p)^2+(1-\hat p)\hat p^2=\hat p(1-\hat p)$，$s=\sqrt{\hat p(1-\hat p)}$。答对：$(1-\hat p)/s=\sqrt{(1-\hat p)/\hat p}$；答错：$-\hat p/s=-\sqrt{\hat p/(1-\hat p)}$。总和 $G[\hat p\sqrt{(1-\hat p)/\hat p}-(1-\hat p)\sqrt{\hat p/(1-\hat p)}]=G[\sqrt{\hat p(1-\hat p)}-\sqrt{\hat p(1-\hat p)}]=0$。\\
+(b) $\hat p=1/8$：答对 $\sqrt7\approx2.646$，每个答错 $-\sqrt{1/7}\approx-0.378$；$2.646-7\times0.378\approx0$。难题上罕见的成功被强力鼓励，而每个失败只被轻微惩罚。（代码中 \texttt{torch.std} 默认用 $G-1$ 做分母，数值会略有不同。）
+\end{solution}
+
+\begin{exercise}
+（包含自身的组均值）证明式~\eqref{eq:adv-16-selfmean}：$\mathbb E[(r_i-\bar r)g_i]=(1-1/G)\nabla J$。
+\end{exercise}
+\begin{solution}
+$\mathbb E[(r_i-\bar r)g_i]=\mathbb E[r_ig_i]-\frac1G\mathbb E[r_ig_i]-\frac1G\sum_{j\neq i}\mathbb E[r_jg_i]$。对 $j\ne i$，$r_j$ 与 $g_i$ 独立，$\mathbb E[r_jg_i]=\mathbb E[r_j]\,\mathbb E[g_i]=0$（基线引理）。而 $\mathbb E[r_ig_i]=\nabla J$。所以结果为 $(1-1/G)\nabla J$。
+\end{solution}
+
+\begin{exercise}
+（PPO 截断）取 $\epsilon=0.2$。对 $\hat A=+2$ 与 $\hat A=-2$，分别计算 $\rho\in\{0.7,1.0,1.3\}$ 时 $L^{\text{CLIP}}$ 的值和它对 $\rho$ 的导数。
+\end{exercise}
+\begin{solution}
+$\hat A=+2$：$\rho=0.7$：$\min(1.4,\,0.8\times2=1.6)=1.4$，导数 $2$；$\rho=1.0$：$2$，导数 $2$；$\rho=1.3$：$\min(2.6,\,1.2\times2=2.4)=2.4$，导数 $0$。\\
+$\hat A=-2$：$\rho=0.7$：$\min(-1.4,\,-1.6)=-1.6$，导数 $0$；$\rho=1.0$：$-2$，导数 $-2$；$\rho=1.3$：$\min(-2.6,\,-2.4)=-2.6$，导数 $-2$。\\
+规律：只有当继续移动会让“好事更好”（$\hat A>0$ 且 $\rho$ 已大）或“坏事更少”（$\hat A<0$ 且 $\rho$ 已小）超过阈值时，梯度才被截掉。
+\end{solution}
+
+\begin{exercise}
+（编程）在上面的赌博机代码中加入 PPO 式更新：每一步先用当前策略采样一批（作为 $\pi_{\text{old}}$），然后在同一批数据上做 4 次梯度上升，目标为式~\eqref{eq:adv-16-ppo}，优势用 RLOO。写出关键几行，并说明为什么 $\epsilon$ 太大会削弱这种机制。
+\end{exercise}
+\begin{solution}
+关键代码（\texttt{a}, \texttt{adv}, \texttt{logp\_old} 在采样时计算并 detach）：
+\begin{lstlisting}
+logp_old = torch.log_softmax(theta, 1).gather(1, a).detach()
+for epoch in range(4):
+    th = theta.detach().requires_grad_(True)
+    logp = torch.log_softmax(th, 1).gather(1, a)
+    ratio = torch.exp(logp - logp_old)
+    obj = torch.min(ratio * adv, ratio.clamp(1 - eps, 1 + eps) * adv)
+    obj.mean(1).sum().backward()
+    theta = theta + lr * th.grad
+\end{lstlisting}
+第一个 epoch 时 $\rho=1$，等同于普通策略梯度；之后 $\rho$ 偏离 1，被截断的样本不再贡献梯度。$\epsilon$ 越大，允许的偏离越大，截断几乎不触发，多 epoch 重复使用同一批数据就可能过拟合这批样本、让策略走得过远。
+\end{solution}
+
+\begin{exercise}
+（开放题）入门部分问：强化学习是让模型学会了新推理能力，还是把已有能力“磨尖”？结合本节，设计一个实验来区分这两种说法。
+\end{exercise}
+\begin{solution}
+一种思路是比较基础模型与强化学习后模型的 pass@$k$ 曲线（$k$ 从 1 到很大，例如数百）。若强化学习只是“磨尖”，则在小 $k$ 上它更强，但在大 $k$ 上基础模型能追上甚至反超，因为正确答案原本就在基础模型的采样支撑集中；DeepSeekMath 中 Maj@K 升、Pass@K 不升的观察就属于这一类证据。若强化学习带来新能力，应出现基础模型在任意大的 $k$ 下都解不出、而训练后模型能解的题。还要控制：题目不能被污染进训练数据；采样温度要分别调优；最好用可验证奖励的任务以避免判分噪声。从赌博机的角度看，表格策略只能重新分配已有答案的概率：任何从不被采样到的答案永远得不到梯度，这正是“探索”问题的缩影。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Sutton \& Barto,《Reinforcement Learning: An Introduction》第 2 版，第 13 章（策略梯度方法）：\href{http://incompleteideas.net/book/the-book-2nd.html}{incompleteideas.net/book}
+  \item OpenAI Spinning Up 的策略梯度推导与 PPO 讲解：\href{https://spinningup.openai.com/}{spinningup.openai.com}
+\end{itemize}

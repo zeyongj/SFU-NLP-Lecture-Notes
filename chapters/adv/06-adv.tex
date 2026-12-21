@@ -1,0 +1,288 @@
+\advsection{word2vec、PMI 与 GloVe 的数学联系}
+\label{sec:adv-06}
+
+本节假设你熟悉线性代数（点积、矩阵分解、秩）、多元微积分和基础概率，并读过上一章的逻辑回归梯度。入门部分介绍了两条路线：计数法（共现矩阵、PPMI、SVD）和预测法（word2vec）。这里我们推导 skip-gram 的梯度，证明 Levy 和 Goldberg 的“负采样 = 隐式分解平移 PMI 矩阵”，再勾勒 GloVe 目标函数的来历，最后解释词类比为什么能用向量加减来做。除特别说明，本节的 $\log$ 都是自然对数。
+
+\subsection{完整推导}
+
+\subsubsection{完整 softmax 的梯度：“观察值减期望值”}
+
+记中心词 $t$ 的向量为 $\bm u_t$，上下文词 $k$ 的向量为 $\bm v_k$。一对 $(t,c)$ 的损失是
+\[
+J_{t,c}=-\log\frac{\exp(\bm u_t\cdot\bm v_c)}{\sum_{k\in V}\exp(\bm u_t\cdot\bm v_k)}=-\bm u_t\cdot\bm v_c+\log\sum_{k\in V}\exp(\bm u_t\cdot\bm v_k).
+\]
+对 $\bm u_t$ 求导，第二项按链式法则给出 softmax 加权和：
+\begin{equation}
+\frac{\partial J_{t,c}}{\partial\bm u_t}=-\bm v_c+\sum_{k\in V}P(k\mid t)\,\bm v_k=\mathbb E_{k\sim P(\cdot\mid t)}[\bm v_k]-\bm v_c ,
+\label{eq:adv-06-softmax-grad}
+\end{equation}
+对上下文向量则有 $\partial J_{t,c}/\partial\bm v_k=\big(P(k\mid t)-\mathbb 1[k=c]\big)\bm u_t$。这和上一章 softmax 回归的 $\bm p-\bm y$ 完全一样：梯度把 $\bm u_t$ 推向真实上下文 $\bm v_c$，推离“模型目前预期的上下文”的平均。问题在于那个期望要对整个词表求和，每一对都要 $O(|V|d)$ 的计算。
+
+\subsubsection{负采样的梯度}
+
+\textbf{负采样}（skip-gram with negative sampling，SGNS）把问题改成二分类：真实的 $(t,c)$ 标为 1，从噪声分布 $P_n$ 抽出的 $K$ 个 $(t,n_i)$ 标为 0。记 $s_c=\bm u_t\cdot\bm v_c$，$s_i=\bm u_t\cdot\bm v_{n_i}$，
+\begin{equation}
+\ell=-\log\sigma(s_c)-\sum_{i=1}^{K}\log\sigma(-s_i).
+\label{eq:adv-06-sgns-loss}
+\end{equation}
+利用 $\frac{d}{ds}[-\log\sigma(s)]=\sigma(s)-1$ 和 $\frac{d}{ds}[-\log\sigma(-s)]=\sigma(s)$（都由 $\sigma'=\sigma(1-\sigma)$ 得到）：
+\begin{align}
+\frac{\partial\ell}{\partial\bm u_t}&=\big(\sigma(s_c)-1\big)\bm v_c+\sum_{i=1}^{K}\sigma(s_i)\,\bm v_{n_i},\label{eq:adv-06-grad-u}\\
+\frac{\partial\ell}{\partial\bm v_c}&=\big(\sigma(s_c)-1\big)\bm u_t,\qquad
+\frac{\partial\ell}{\partial\bm v_{n_i}}=\sigma(s_i)\,\bm u_t .\label{eq:adv-06-grad-v}
+\end{align}
+每一项都是上一章的“（预测概率 $-$ 标签）$\times$ 另一侧的向量”：SGNS 就是 $K+1$ 个共享参数的逻辑回归。计算量从 $O(|V|d)$ 降到 $O((K+1)d)$。
+
+\subsubsection{Levy--Goldberg：SGNS 隐式分解平移 PMI 矩阵}
+
+设语料中所有（中心词，上下文）对构成多重集 $D$，$\#(w,c)$ 是对 $(w,c)$ 的出现次数，$\#(w)=\sum_c\#(w,c)$，$\#(c)=\sum_w\#(w,c)$。每个真实对配 $K$ 个负例，负例的上下文从 $P_n$ 中抽，中心词保持为 $w$。于是在期望意义下，要\textbf{最大化}的总体目标是
+\[
+\mathcal L=\sum_{w}\sum_{c}\#(w,c)\log\sigma(\bm u_w\cdot\bm v_c)+\sum_w K\,\#(w)\,\mathbb E_{c'\sim P_n}\big[\log\sigma(-\bm u_w\cdot\bm v_{c'})\big].
+\]
+把期望展开成 $\sum_cP_n(c)\log\sigma(-\bm u_w\cdot\bm v_c)$，$\mathcal L$ 就拆成了每个 $(w,c)$ 一项：
+\begin{equation}
+\mathcal L=\sum_{w,c}\Big[\#(w,c)\log\sigma(x_{wc})+K\,\#(w)\,P_n(c)\log\sigma(-x_{wc})\Big],\qquad x_{wc}=\bm u_w\cdot\bm v_c .
+\label{eq:adv-06-global}
+\end{equation}
+关键假设：向量维度足够高，每个 $x_{wc}$ 可以被独立地取任何值。于是逐项对 $x=x_{wc}$ 求导并令其为零（用 $\frac{d}{dx}\log\sigma(x)=\sigma(-x)$，$\frac{d}{dx}\log\sigma(-x)=-\sigma(x)$）：
+\[
+\#(w,c)\,\sigma(-x)-K\,\#(w)\,P_n(c)\,\sigma(x)=0\quad\Longrightarrow\quad e^{x}=\frac{\sigma(x)}{\sigma(-x)}=\frac{\#(w,c)}{K\,\#(w)\,P_n(c)} .
+\]
+（二阶导数 $-[\#(w,c)+K\#(w)P_n(c)]\sigma(x)\sigma(-x)<0$，所以是最大值。）若 $P_n$ 就是上下文的一元分布 $P_n(c)=\#(c)/|D|$，则
+\begin{equation}
+\bm u_w\cdot\bm v_c=\log\frac{\#(w,c)\,|D|}{\#(w)\,\#(c)}-\log K=\mathrm{PMI}(w,c)-\log K .
+\label{eq:adv-06-shifted-pmi}
+\end{equation}
+也就是说，SGNS 的最优解满足 $UV^\top=M^{\mathrm{PMI}}-\log K$：它在隐式地分解一个整体向下平移了 $\log K$ 的 PMI 矩阵。几点推论：
+\begin{itemize}
+  \item 若 $P_n(c)\propto\#(c)^{0.75}$（word2vec 的默认做法），式~\eqref{eq:adv-06-shifted-pmi} 中的 $\#(c)/|D|$ 被换成平滑后的分布，相当于“上下文分布平滑”的 PMI，它削弱了 PMI 偏爱罕见上下文的毛病。
+  \item 从未共现的对 $\#(w,c)=0$ 的最优值是 $x\to-\infty$（PMI 为 $-\infty$）。低维向量无法做到这一点，这正是“低秩近似”介入的地方；Levy 和 Goldberg 据此提出直接对稀疏矩阵 $\mathrm{SPPMI}=\max(\mathrm{PMI}-\log K,0)$ 做 SVD 作为显式替代。
+  \item 计数法和预测法不是两种哲学，而是同一个目标的两种优化方式：一个先数完再分解，一个边扫语料边做随机梯度。
+\end{itemize}
+
+\subsubsection{GloVe 目标函数的来历（推导概要）}
+
+Pennington 等人从\textbf{共现概率之比}出发。设 $X_{ik}$ 为词 $i$ 与 $k$ 的共现次数，$X_i=\sum_kX_{ik}$，$P_{ik}=X_{ik}/X_i$。对两个词 $i,j$（如 ice 和 steam），比值 $P_{ik}/P_{jk}$ 在 $k$ 只与 $i$ 有关（solid）时很大，只与 $j$ 有关（gas）时很小，两者都相关（water）或都不相关（fashion）时接近 1。这个比值才是携带“区别信息”的量。于是要求
+\[
+F\big((\bm w_i-\bm w_j)\cdot\tilde{\bm w}_k\big)=\frac{P_{ik}}{P_{jk}} .
+\]
+左边的参数是“差”，右边是“商”。要让 $F(a-b)=F(a)/F(b)$ 对所有 $a,b$ 成立，$F$ 必须把加法变成乘法，连续解就是 $F=\exp$（在比例常数意义下）。于是 $\bm w_i\cdot\tilde{\bm w}_k=\log P_{ik}=\log X_{ik}-\log X_i$。$\log X_i$ 与 $k$ 无关，可以吸收进偏置 $b_i$；为了 $i,k$ 对称，再加一个 $\tilde b_k$：
+\begin{equation}
+\bm w_i\cdot\tilde{\bm w}_k+b_i+\tilde b_k=\log X_{ik} .
+\label{eq:adv-06-glove-eq}
+\end{equation}
+这个等式不可能对所有词对都精确成立，于是用加权最小二乘去拟合：
+\begin{equation}
+J=\sum_{i,j:\,X_{ij}>0}f(X_{ij})\big(\bm w_i\cdot\tilde{\bm w}_j+b_i+\tilde b_j-\log X_{ij}\big)^2,\qquad
+f(x)=\begin{cases}(x/x_{\max})^{\alpha}, & x<x_{\max}\\ 1, & \text{否则}\end{cases}
+\label{eq:adv-06-glove}
+\end{equation}
+论文取 $\alpha=3/4$，$x_{\max}=100$。权重函数的作用：$X_{ij}=0$ 的项不参与（$\log0$ 无定义，且省下大量计算）；罕见共现噪声大，权重小；极高频的词对权重封顶，不至于主导整个目标。训练后用 $\bm W+\tilde{\bm W}$ 作为最终词向量。和式~\eqref{eq:adv-06-shifted-pmi} 对比：GloVe 拟合的是 $\log X_{ij}$（加偏置），SGNS 隐式拟合的是 $\mathrm{PMI}-\log K$；由于 $\mathrm{PMI}=\log X_{ij}-\log X_i-\log X_j+\log|D|$，两者只差可以被偏置吸收的项，本质上非常接近。
+
+\subsubsection{词类比为什么能做“向量算术”}
+
+3CosAdd 方法用下式回答“$a$ 之于 $a^\ast$，如 $b$ 之于？”：
+\begin{equation}
+b^\ast=\argmax_{x\in V\setminus\{a,a^\ast,b\}}\cos\big(\bm u_x,\ \bm u_b-\bm u_a+\bm u_{a^\ast}\big).
+\label{eq:adv-06-3cosadd}
+\end{equation}
+注意要把三个查询词排除在外，否则答案往往就是 $b$ 本身。为什么加减法有意义？用式~\eqref{eq:adv-06-shifted-pmi} 的近似，并注意 $\mathrm{PMI}(w,c)=\log P(c\mid w)-\log P(c)$，对任意上下文 $c$：
+\[
+(\bm u_{\text{king}}-\bm u_{\text{man}}+\bm u_{\text{woman}}-\bm u_{\text{queen}})\cdot\bm v_c\approx\log\frac{P(c\mid\text{king})\,P(c\mid\text{woman})}{P(c\mid\text{man})\,P(c\mid\text{queen})} .
+\]
+如果对绝大多数上下文 $c$，“king 比 man 多出来的那部分上下文”和“queen 比 woman 多出来的”大致相同，即 $\frac{P(c\mid\text{king})}{P(c\mid\text{man})}\approx\frac{P(c\mid\text{queen})}{P(c\mid\text{woman})}$，右边就接近 0；而上下文向量 $\{\bm v_c\}$ 张成整个空间，一个与所有 $\bm v_c$ 点积都接近 0 的向量本身就接近 $\bm 0$，所以 $\bm u_{\text{king}}-\bm u_{\text{man}}+\bm u_{\text{woman}}\approx\bm u_{\text{queen}}$。这只是一个直观的论证：它解释了类比为什么\textbf{可能}成立，也解释了为什么它常常不成立（比值条件被破坏时）。
+
+\subsection{复杂度分析}
+
+记语料词数 $T$、窗口半径 $m$、向量维度 $d$、词表大小 $|V|$、负例数 $K$、共现矩阵的非零元个数 $\mathrm{nnz}(X)$、训练轮数 $E$。每轮的训练对数约为 $2mT$。
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+方法 & 时间 & 内存\\
+\midrule
+skip-gram，完整 softmax & $O(E\cdot2mT\cdot|V|d)$ & $O(|V|d)$\\
+skip-gram，层次 softmax & $O(E\cdot2mT\cdot d\log|V|)$ & $O(|V|d)$\\
+SGNS & $O(E\cdot2mT\cdot(K+1)d)$ & $O(|V|d)$\\
+PPMI + 完整 SVD & 计数 $O(mT)$，SVD $O(|V|^3)$ & $O(|V|^2)$（稠密）\\
+PPMI + 截断稀疏 SVD & 计数 $O(mT)$，约 $O(\mathrm{nnz}\cdot d)$ 每次迭代 & $O(\mathrm{nnz}+|V|d)$\\
+GloVe & 计数 $O(mT)$，每轮 $O(\mathrm{nnz}(X)\,d)$ & $O(\mathrm{nnz}(X)+|V|d)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+要点：SGNS 的代价与语料长度成正比、与词表大小无关；GloVe 的代价在计数之后只与非零共现数有关，而 $\mathrm{nnz}(X)$ 通常远小于 $|V|^2$，也远小于 $2mT$（重复的词对被合并了）。这就是入门部分说“GloVe 训练快、适合大语料”的原因。
+
+\subsection{PyTorch 实现}
+
+下面的代码在一个人工合成的小语料上训练 SGNS：语料由“动物、水果、交通工具”三类句子组成，三类共享虚词 the 和 a。代码直接用式~\eqref{eq:adv-06-sgns-loss} 作为损失（梯度交给 autograd，它算出的正是式~\eqref{eq:adv-06-grad-u}--\eqref{eq:adv-06-grad-v}），负例按词频的 0.75 次方抽取。训练后做两件检查：(1) 用余弦相似度找最近邻；(2) 对出现至少 20 次的词对，比较学到的点积 $\bm u_w\cdot\bm v_c$ 与理论最优值 $\log\frac{\#(w,c)}{K\,\#(w)\,P_n(c)}$（即式~\eqref{eq:adv-06-shifted-pmi} 在平滑噪声分布下的版本）。
+
+\begin{lstlisting}
+# Skip-gram with negative sampling (SGNS) on a tiny synthetic corpus.
+import math, random
+from collections import Counter
+import torch
+random.seed(0); torch.manual_seed(0); torch.set_num_threads(1)
+
+# 1) toy corpus: three topics that share the function words "the" and "a"
+groups = {"animal": ["cat", "dog", "horse", "cow"],
+          "fruit": ["apple", "banana", "mango", "grape"],
+          "vehicle": ["car", "bus", "truck", "train"]}
+verbs = {"animal": ["eats", "runs", "sleeps"], "fruit": ["is", "tastes", "grows"],
+         "vehicle": ["drives", "stops", "parks"]}
+tails = {"animal": ["grass", "farm"], "fruit": ["sweet", "fresh"], "vehicle": ["road", "fast"]}
+sents = []
+for _ in range(3000):
+    g = random.choice(list(groups))
+    sents.append(["the", random.choice(groups[g]), random.choice(verbs[g]), "a", random.choice(tails[g])])
+words = sorted({w for s in sents for w in s}); idx = {w: i for i, w in enumerate(words)}
+V, window, K, dim = len(words), 2, 5, 16
+
+# 2) (center, context) pairs and the unigram^0.75 noise distribution
+pairs = [(idx[s[i]], idx[s[j]]) for s in sents for i in range(len(s))
+         for j in range(max(0, i - window), min(len(s), i + window + 1)) if j != i]
+pairs = torch.tensor(pairs)
+freq = Counter(w for s in sents for w in s)
+noise = torch.tensor([freq[w] ** 0.75 for w in words]); noise /= noise.sum()
+
+# 3) model: U = center vectors, Vc = context vectors
+U = torch.nn.Parameter(0.1 * torch.randn(V, dim))
+Vc = torch.nn.Parameter(0.1 * torch.randn(V, dim))
+opt = torch.optim.Adam([U, Vc], lr=0.01)
+for epoch in range(30):
+    perm = torch.randperm(len(pairs)); total = 0.0
+    for b in range(0, len(pairs), 512):
+        t, c = pairs[perm[b:b + 512]].T
+        neg = torch.multinomial(noise, len(t) * K, replacement=True).view(len(t), K)
+        pos_score = (U[t] * Vc[c]).sum(1)                       # u_t . v_c
+        neg_score = (Vc[neg] * U[t].unsqueeze(1)).sum(2)              # u_t . v_neg
+        loss = -(torch.nn.functional.logsigmoid(pos_score)
+                 + torch.nn.functional.logsigmoid(-neg_score).sum(1)).mean()
+        opt.zero_grad(); loss.backward(); opt.step(); total += loss.item() * len(t)
+    if epoch % 10 == 0 or epoch == 29:
+        print("epoch %2d  loss %.4f" % (epoch, total / len(pairs)))
+
+# 4) nearest neighbours by cosine similarity of the center vectors
+E = torch.nn.functional.normalize(U.detach(), dim=1)
+for q in ["cat", "apple", "bus", "eats"]:
+    sims = E @ E[idx[q]]; sims[idx[q]] = -2
+    top = sims.topk(3).indices.tolist()
+    print(q, "->", [(words[i], round(sims[i].item(), 2)) for i in top])
+
+# 5) Levy-Goldberg check: at the optimum u_w . v_c = log(#(w,c) / (K * #(w) * Pn(c))),
+#    i.e. PMI(w, c) - log K when Pn is the plain unigram distribution
+cnt = Counter(map(tuple, pairs.tolist())); cw = Counter(pairs[:, 0].tolist())
+xs, ys = [], []
+for (w, c), n in cnt.items():
+    if n >= 20:
+        xs.append(math.log(n / (K * cw[w] * noise[c].item())))
+        ys.append((U[w] @ Vc[c]).item())
+xs, ys = torch.tensor(xs), torch.tensor(ys)
+r = torch.corrcoef(torch.stack([xs, ys]))[0, 1].item()
+print("pairs: %d  Pearson r = %.3f  mean |dot - target| = %.3f"
+      % (len(xs), r, (xs - ys).abs().mean().item()))
+\end{lstlisting}
+
+运行 \texttt{python3 sgns.py}（单线程 CPU 约 6 秒），实际输出如下：
+\begin{lstlisting}
+epoch  0  loss 2.9512
+epoch 10  loss 1.9847
+epoch 20  loss 1.9820
+epoch 29  loss 1.9754
+cat -> [('horse', 0.99), ('cow', 0.99), ('dog', 0.98)]
+apple -> [('mango', 1.0), ('grape', 0.99), ('banana', 0.99)]
+bus -> [('truck', 0.99), ('car', 0.98), ('train', 0.97)]
+eats -> [('sleeps', 0.99), ('runs', 0.99), ('mango', 0.43)]
+pairs: 204  Pearson r = 0.933  mean |dot - target| = 0.126
+\end{lstlisting}
+观察：(1) 每个词的三个最近邻都是同一类别的词，动词 eats 的近邻是同类动词 sleeps、runs，模型从未被告知类别，只看了上下文；(2) 204 个常见词对上，学到的点积与 Levy--Goldberg 理论值的皮尔逊相关系数为 $0.933$，平均绝对误差约 $0.13$。之所以不完全相等，是因为维度只有 16（小于词表大小 28，不满足“每个 $x_{wc}$ 可独立取值”的假设），而且训练用的是带噪声的随机梯度。（注意：代码用 \texttt{torch.set\_num\_threads(1)} 设为单线程。在编写本节时使用的机器上，多线程反而让这类小张量运算慢了上百倍。）
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Mikolov, Sutskever, Chen, Corrado \& Dean (2013). Distributed Representations of Words and Phrases and their Compositionality}]
+\textbf{问题}：同年稍早的论文（Mikolov 等，arXiv:1301.3781）提出了 CBOW 和 skip-gram，但完整 softmax 太慢，而且高频词（the、a）浪费了大量计算。\\
+\textbf{核心想法}：(1) 负采样：把噪声对比估计（NCE）简化为式~\eqref{eq:adv-06-sgns-loss}；(2) 噪声分布取一元分布的 $3/4$ 次方，论文报告这比一元分布和均匀分布都好；(3) 高频词下采样：每个词以 $1-\sqrt{t/f(w)}$ 的概率被丢弃（$f(w)$ 为词频，$t$ 为小阈值），既加速又提升了罕见词向量质量；(4) 用简单的共现统计把“New York”这类短语合并成一个词。\\
+\textbf{结果}：论文报告 SGNS 在词类比任务上表现很好、训练很快；还展示了向量相加的组合性，例如把一个国家名和 capital 的向量相加，最近邻里会出现这个国家的首都。\\
+\textbf{局限与后续}：每个词一个静态向量，无法区分多义；后来的分析（Levy、Goldberg 等）表明很多收益来自下采样、噪声分布等“工程细节”，把这些细节移植到计数法上，差距会大大缩小。\\
+\textbf{阅读重点}：负采样目标的形式、$3/4$ 次方和下采样公式，以及论文对这些选择的实验对比。\\
+链接：\href{https://arxiv.org/abs/1310.4546}{arXiv:1310.4546}
+\end{paperbox}
+
+\begin{paperbox}[title={Pennington, Socher \& Manning (2014). GloVe: Global Vectors for Word Representation}]
+\textbf{问题}：计数法利用了全局统计但类比效果差，预测法类比好却只看局部窗口、没有直接用全局计数。能否兼得？\\
+\textbf{核心想法}：从共现概率之比出发（论文第一张表就是 ice、steam 与 solid、gas、water、fashion 的例子），推出式~\eqref{eq:adv-06-glove-eq}，再用加权最小二乘式~\eqref{eq:adv-06-glove} 只在非零共现上训练。\\
+\textbf{结果}：论文报告在词类比、词相似度和命名实体识别上取得了很强的结果，并且训练成本与非零共现数成正比，可以扩展到数百亿乃至更多词的语料；发布的预训练向量被广泛使用。\\
+\textbf{局限与后续}：Levy、Goldberg 和 Dagan（2015）在统一调参后发现，GloVe 相对 SGNS 并没有一致的优势；推导中“$F$ 必须是指数函数”的论证依赖于作者预先要求的对称性和形式，是动机而不是证明。\\
+\textbf{阅读重点}：从概率之比到式~\eqref{eq:adv-06-glove} 的推导链，以及论文把 skip-gram 改写成全局加权交叉熵、与 GloVe 对照的部分，它和本节 Levy--Goldberg 的推导互相印证。\\
+链接：\href{https://aclanthology.org/D14-1162/}{ACL Anthology D14-1162}
+\end{paperbox}
+
+\begin{paperbox}[title={Levy \& Goldberg (2014). Neural Word Embedding as Implicit Matrix Factorization}]
+\textbf{问题}：SGNS 这个“预测模型”到底在优化什么？它和传统的 PMI 矩阵有什么关系？\\
+\textbf{核心想法}：把 SGNS 的目标写成对所有词对的求和（式~\eqref{eq:adv-06-global}），在维度足够高的假设下逐项求最优，得到式~\eqref{eq:adv-06-shifted-pmi}。\\
+\textbf{结果}：证明 SGNS 隐式分解平移 PMI 矩阵；提出显式的 SPPMI 矩阵及其 SVD 分解作为替代。论文报告这些显式方法在部分词相似度任务上与 SGNS 相当，但并不在所有任务上都更好；论文也讨论了 SGNS 与 SVD 对不同词对误差加权方式的差别。\\
+\textbf{局限与后续}：分析假设每个点积可以独立取值，而实际的低维嵌入做不到；它解释了“最优解是什么”，但没有完全解释低秩约束和随机梯度带来的泛化。后续 Levy、Goldberg 和 Dagan（2015）把这一思路扩展为系统的超参数对比。\\
+\textbf{阅读重点}：论文中关于 SGNS 最优解的推导（本节已完整复现），以及关于“不同方法隐式地对矩阵中不同格子加了不同权重”的讨论。\\
+链接：\href{https://papers.nips.cc/paper_files/paper/2014}{NeurIPS 2014 论文集（按标题查找）}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（计算）设 $d=2$，$\bm u_t=(1,0)$，真实上下文 $\bm v_c=(0.5,0.5)$，一个负例 $\bm v_n=(-1,1)$。求式~\eqref{eq:adv-06-sgns-loss} 的损失和三个梯度。
+\end{exercise}
+\begin{solution}
+$s_c=0.5$，$\sigma(0.5)\approx0.6225$；$s_n=-1$，$\sigma(-1)\approx0.2689$。损失 $=-\log0.6225-\log\sigma(1)\approx0.474+0.313=0.787$。由式~\eqref{eq:adv-06-grad-u}：$\partial\ell/\partial\bm u_t=(0.6225-1)(0.5,0.5)+0.2689(-1,1)\approx(-0.458,\ 0.080)$。由式~\eqref{eq:adv-06-grad-v}：$\partial\ell/\partial\bm v_c=(0.6225-1)(1,0)\approx(-0.378,0)$，$\partial\ell/\partial\bm v_n=0.2689\,(1,0)\approx(0.269,0)$。梯度下降沿负梯度走：$\bm u_t$ 向 $\bm v_c$ 靠近、离开 $\bm v_n$；$\bm v_c$ 向 $\bm u_t$ 靠近；$\bm v_n$ 远离 $\bm u_t$。
+\end{solution}
+
+\begin{exercise}
+（计算）入门部分的例子里，“信息”与“数据”共现 6 次，“信息”共 11 次，“数据”共 7 次，总共 19 次。(a) 用自然对数求 PMI，并与入门部分的 $\log_2$ 结果核对。(b) 若用 $K=5$ 的 SGNS（噪声分布为一元分布），两者的点积会收敛到多少？(c) $K$ 取多少时它恰好为 0？
+\end{exercise}
+\begin{solution}
+(a) $\mathrm{PMI}=\ln\frac{6\times19}{11\times7}=\ln\frac{114}{77}\approx\ln1.4805\approx0.392$；换成以 2 为底是 $0.392/\ln2\approx0.566$，与入门部分的 $0.57$ 一致。(b) 由式~\eqref{eq:adv-06-shifted-pmi}，$0.392-\ln5\approx0.392-1.609=-1.217$。即使两个词比偶然更常一起出现，SGNS 也会给它们一个负的点积，因为平移了 $\log K$。(c) $\ln K=0.392$，$K=114/77\approx1.48$。一般地，SGNS 的点积为正当且仅当 $\mathrm{PMI}>\log K$。
+\end{solution}
+
+\begin{exercise}
+（推导）推导式~\eqref{eq:adv-06-softmax-grad}，并证明：对完整 softmax 的 skip-gram，所有上下文向量梯度之和 $\sum_k\partial J_{t,c}/\partial\bm v_k$ 等于 $\bm 0$。这说明了什么？
+\end{exercise}
+\begin{solution}
+推导见正文：$\frac{\partial}{\partial\bm u_t}\log\sum_k e^{\bm u_t\cdot\bm v_k}=\frac{\sum_k e^{\bm u_t\cdot\bm v_k}\bm v_k}{\sum_k e^{\bm u_t\cdot\bm v_k}}=\sum_kP(k\mid t)\bm v_k$。上下文梯度之和为 $\sum_k\big(P(k\mid t)-\mathbb 1[k=c]\big)\bm u_t=(1-1)\bm u_t=\bm 0$。说明一次更新只是在上下文向量之间“重新分配”：真实上下文被拉近多少，其余上下文按各自的预测概率一共被推开多少，全体上下文向量的和保持不变。负采样只抽 $K$ 个词来近似这个“推开”，因此代价小得多。
+\end{solution}
+
+\begin{exercise}
+（计算与思考）按式~\eqref{eq:adv-06-glove}（$\alpha=3/4$，$x_{\max}=100$），求 $X_{ij}=1,10,100,1000$ 时的权重 $f(X_{ij})$。如果直接用 $f(x)=x$ 加权，会出现什么问题？
+\end{exercise}
+\begin{solution}
+$f(1)=0.01^{0.75}\approx0.0316$，$f(10)=0.1^{0.75}\approx0.178$，$f(100)=1$，$f(1000)=1$（封顶）。若用 $f(x)=x$，形如（the，of）这种共现上百万次的词对会主导整个目标，模型几乎只学习虚词之间的关系；而封顶后，所有足够常见的词对权重相同，罕见词对按次线性权重参与，兼顾了可靠性与覆盖面。
+\end{solution}
+
+\begin{exercise}
+（编程）为上面训练好的 SGNS 写一个 3CosAdd 类比函数（式~\eqref{eq:adv-06-3cosadd}），并解释为什么必须排除三个查询词。
+\end{exercise}
+\begin{solution}
+关键几行（\texttt{E} 为按行归一化的中心词向量）：
+\begin{lstlisting}
+def analogy(a, a_star, b, k=3):
+    q = E[idx[b]] - E[idx[a]] + E[idx[a_star]]
+    sims = E @ torch.nn.functional.normalize(q, dim=0)
+    for w in (a, a_star, b):
+        sims[idx[w]] = -2          # exclude the query words
+    return [words[i] for i in sims.topk(k).indices.tolist()]
+# analogy("dog", "grass", "car")  -> ['road', 'fast', 'train']
+# analogy("cat", "eats", "apple") -> ['sleeps', 'runs', 'mango']
+\end{lstlisting}
+在训练好的空间里，$\bm u_b-\bm u_a+\bm u_{a^\ast}$ 通常仍然离 $\bm u_b$（或 $\bm u_{a^\ast}$）最近，因为偏移量 $\bm u_{a^\ast}-\bm u_a$ 往往比词与词之间的距离小。不排除查询词，答案多半就是 $b$ 本身。后来的研究也提醒，类比基准的高分在很大程度上依赖这一排除规则，所以类比准确率应当谨慎解读。我们在上面训练好的模型上实际运行了这两个查询（结果写在代码注释里）：“dog 之于 grass，如 car 之于？”第一名是 road，类比成功；“cat 之于 eats，如 apple 之于？”却返回 sleeps、runs，因为查询向量仍落在动物动词的簇里，偏移量 $\bm u_{\text{apple}}-\bm u_{\text{cat}}$ 不足以把它带到水果动词那边。类比算术并不总是可靠，这本身就是一个值得记住的观察。
+\end{solution}
+
+\begin{exercise}
+（开放题）SGNS 的噪声分布用词频的 $0.75$ 次方。(a) 若两个词的频次分别是 100 和 1，原始一元分布下它们被抽为负例的概率之比是多少？取 $0.75$ 次方后呢？(b) 结合式~\eqref{eq:adv-06-shifted-pmi}，说明这个选择如何影响罕见上下文的 PMI。
+\end{exercise}
+\begin{solution}
+(a) 原始比为 $100:1$；取 $0.75$ 次方后为 $100^{0.75}:1\approx31.6:1$，罕见词被抽中的相对机会提高了约 3 倍。(b) 由推导过程，最优点积是 $\log\frac{\#(w,c)}{K\#(w)P_n(c)}$。对罕见上下文 $c$，平滑后的 $P_n(c)$ 比原始一元概率大，于是分母变大、目标值变小，相当于把罕见上下文的 PMI 往下压。这正好缓解了入门部分指出的“PMI 偏爱罕见词”的问题。Levy、Goldberg 和 Dagan（2015）把同样的技巧（上下文分布平滑）用在显式 PPMI 上，也得到了提升。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Jurafsky \& Martin，\textit{Speech and Language Processing}（第 3 版草稿）中“向量语义与词嵌入”一章：\url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item Levy, Goldberg \& Dagan (2015). Improving Distributional Similarity with Lessons Learned from Word Embeddings. \href{https://aclanthology.org/Q15-1016/}{TACL (ACL Anthology Q15-1016)}
+  \item Stanford CS224N 课程网页（词向量讲义）：\url{https://web.stanford.edu/class/cs224n/}
+\end{itemize}

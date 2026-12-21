@@ -1,0 +1,24 @@
+{
+ "nodes": [
+  [
+   "semiring",
+   "半环动态规划",
+   "Semiring DP",
+   "seq"
+  ]
+ ],
+ "edges": [
+  [
+   "viterbi",
+   "semiring",
+   "推广",
+   "generalizes to"
+  ],
+  [
+   "cky",
+   "semiring",
+   "推广",
+   "generalizes to"
+  ]
+ ]
+}

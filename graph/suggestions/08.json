@@ -1,0 +1,6 @@
+{"nodes": [["bptt", "随时间反向传播", "BPTT", "seq"],
+           ["clip", "梯度裁剪", "Gradient clipping", "seq"]],
+ "edges": [["backprop", "bptt", "推广", "generalizes to"],
+           ["bptt", "rnn", "训练", "trains"],
+           ["bptt", "vanish", "问题", "problem"],
+           ["clip", "vanish", "缓解爆炸", "tames exploding"]]}

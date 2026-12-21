@@ -1,0 +1,274 @@
+\advsection{BM25 的来历、对比学习与检索评测}
+\label{sec:adv-20}
+
+本节假设读者熟悉线性代数、多元微积分和概率论，并读过本章前面的入门部分（RAG 流程、BM25、稠密检索、InfoNCE、MRR 与 nDCG、近似最近邻）。我们会看到：BM25 那个看似“拍脑袋”的公式其实有概率论的来历；InfoNCE 就是一个 softmax 分类问题；而检索系统的速度来自对数据结构的精心设计。
+
+\subsection{完整推导}
+
+\subsubsection{第一步：概率排序原则}
+
+设 $R\in\{0,1\}$ 表示文档 $d$ 对查询 $q$ 是否相关。\textbf{概率排序原则}（probability ranking principle）说：按 $P(R=1\mid q,d)$ 从大到小排序，在一定假设下能让期望效用最大。排序只关心先后，所以任何单调变换都可以用。取几率（odds）并用贝叶斯公式：
+\begin{equation}\label{eq:adv-20-odds}
+  \frac{P(R=1\mid q,d)}{P(R=0\mid q,d)}
+  =\frac{P(d\mid R=1,q)}{P(d\mid R=0,q)}\cdot\frac{P(R=1\mid q)}{P(R=0\mid q)} .
+\end{equation}
+第二个因子对同一个查询下的所有文档都一样，可以丢掉。
+
+\subsubsection{第二步：二元独立模型与 IDF 的来历}
+
+最简单的假设：把文档看成一个 0/1 向量 $x_t$（词 $t$ 出没出现），并且在给定相关性的条件下各个词相互独立（与朴素贝叶斯相同的假设）。记
+\[ p_t=P(x_t=1\mid R=1),\qquad u_t=P(x_t=1\mid R=0). \]
+于是似然比是各词因子的乘积。再假设不在查询里的词在相关和不相关文档中分布相同（$p_t=u_t$，因子为 1），取对数并去掉与文档无关的常数，得到
+\begin{equation}\label{eq:adv-20-rsj}
+  \log\frac{P(d\mid R=1)}{P(d\mid R=0)}\ \stackrel{\text{rank}}{=}\ \sum_{t\in q\cap d}\ \underbrace{\log\frac{p_t(1-u_t)}{u_t(1-p_t)}}_{w_t} .
+\end{equation}
+$w_t$ 叫 Robertson--Spärck Jones 权重。没有任何相关性标注时，常用两个估计：$p_t=0.5$（不知道就猜一半），以及“几乎所有文档都不相关”，所以 $u_t$ 约等于含 $t$ 的文档比例。用加 0.5 的平滑 $u_t=(\text{df}_t+0.5)/(N+1)$，代入得
+\begin{equation}\label{eq:adv-20-idf}
+  w_t=\log\frac{1-u_t}{u_t}=\log\frac{N-\text{df}_t+0.5}{\text{df}_t+0.5} ,
+\end{equation}
+这正是 BM25 的 IDF。它的直觉是：一个词越稀有，“出现了它”就越能把相关文档和不相关文档区分开。注意当 $\text{df}_t>N/2$ 时它是负数，许多实现（如 Lucene，也包括下面的代码）改用 $\log\big(1+\frac{N-\text{df}_t+0.5}{\text{df}_t+0.5}\big)$ 保证非负。
+
+\subsubsection{第三步：词频的饱和}
+
+二元模型只看“有没有”，不看“几次”。Robertson 等人引入“精英性”（eliteness）这个隐变量：文档要么真的在讲这个词的主题（精英），要么只是顺带提到；词频在两种情况下服从不同的泊松分布（2-泊松模型）。完整推导出的权重很复杂，但它的形状有三个性质：$\text{tf}=0$ 时为 0；随 tf 单调递增；tf 很大时趋于一个上限（再多出现几次，“是不是精英”的证据也不会无限增加）。满足这三点的最简单函数是
+\begin{equation}\label{eq:adv-20-sat}
+  \frac{\text{tf}\,(k_1+1)}{\text{tf}+k_1},
+\end{equation}
+乘以 $(k_1+1)$ 是为了让 $\text{tf}=1$ 时值恰好为 1（与二元模型一致），上限是 $k_1+1$。$k_1$ 控制饱和得多快：$k_1\to0$ 退化为二元模型，$k_1\to\infty$ 接近线性的原始词频。
+
+\subsubsection{第四步：文档长度归一化}
+
+长文档里任何词的词频都会偏高，但这不一定说明它更相关（可能只是话多）。BM25 把 $k_1$ 换成随长度变化的
+\begin{equation}\label{eq:adv-20-len}
+  K=k_1\Big(1-b+b\,\frac{|d|}{\text{avgdl}}\Big),\qquad 0\le b\le1,
+\end{equation}
+文档越长，要达到同样的饱和程度就需要越多的出现次数。$b=0$ 不做长度归一化，$b=1$ 完全按长度缩放。把 \eqref{eq:adv-20-idf}--\eqref{eq:adv-20-len} 组合起来，就得到入门部分的 BM25 公式。整个推导告诉我们：BM25 是“有概率论根据的启发式”，它的两个参数 $k_1,b$ 正好对应两个可解释的假设。
+
+\subsubsection{第五步：InfoNCE 就是 softmax 交叉熵}
+
+给定查询 $q$ 和候选 $d_0=d^+,d_1,\dots,d_K$（一个正例、$K$ 个负例），打分 $s_j=s(q,d_j)/\tau$。InfoNCE 损失
+\begin{equation}\label{eq:adv-20-infonce}
+  \mathcal L=-\log\frac{e^{s_0}}{\sum_{j=0}^{K}e^{s_j}}=-\log p_0,\qquad p_j=\softmax(s)_j,
+\end{equation}
+正是“在 $K+1$ 个候选里猜哪个是正例”的多类交叉熵，标签为 0。对打分求导（与第 5 章 softmax 回归的梯度相同）：
+\begin{equation}\label{eq:adv-20-grad}
+  \frac{\partial\mathcal L}{\partial s_j}=p_j-\mathbb 1[j=0] .
+\end{equation}
+所以正例被往上拉，力度是 $1-p_0$；每个负例被往下推，力度是它当前的概率 $p_j$。这解释了为什么\textbf{难负例}重要：容易的负例 $p_j\approx0$，几乎不贡献梯度。温度 $\tau$ 越小，softmax 越尖锐，梯度越集中在最难的几个负例上。对向量本身，若 $s(q,d)=\bm q^\top\bm d$，则 $\partial\mathcal L/\partial\bm q=\frac1\tau\big(\sum_j p_j\bm d_j-\bm d_0\big)$：把查询向量推向正例、推离负例的加权平均。
+
+\textbf{批内负例}：一个批次有 $B$ 对 $(q_i,d_i^+)$。把所有查询向量堆成 $Q\in\R^{B\times h}$，文档向量堆成 $D\in\R^{B\times h}$，一次矩阵乘法得到 $S=QD^\top/\tau$，第 $i$ 行的正例在第 $i$ 列。损失就是对每一行做标签为 $i$ 的交叉熵（代码里的 \texttt{F.cross\_entropy(logits, arange(B))}）。每个查询“免费”得到 $B-1$ 个负例，额外代价只是一个 $B\times B$ 的矩阵。
+
+\textbf{它在估计什么}：理想的训练目标是在整个语料库 $\mathcal C$ 上做 softmax，$-\log\frac{e^{s(q,d^+)}}{\sum_{d\in\mathcal C}e^{s(q,d)}}$，但分母要对上千万篇文档求和。InfoNCE 用 $K$ 个样本近似这个分母，是一个有偏但便宜的估计；$K$ 越大越接近。从信息论看，van den Oord 等（2018）证明了 $I(q;d)\ge\log(K+1)-\mathcal L$，所以最小化 InfoNCE 在最大化查询与正例之间互信息的一个下界；而且在负例从 $p(d)$ 中采样时，最优打分函数等于 $\log\frac{p(d\mid q)}{p(d)}$ 加上一个与 $d$ 无关的常数，与第 6 章 word2vec 负采样学到的 PMI 是同一类量。批内负例的隐患是\textbf{假负例}：如果批里另一个查询的正例恰好也与本查询相关，模型会被错误地惩罚。
+
+\subsubsection{第六步：评测指标的性质}
+
+\textbf{MRR} 是 $\mathbb E[1/\text{rank}]$，只看第一个相关结果，适合“只要一个答案”的问答。若多篇文档同分，排名不确定，公平的做法是取平均名次（代码就是这样做的），否则同分时的处理方式会左右结果。\textbf{nDCG@$k$} 用 $1/\log_2(i+1)$ 给第 $i$ 位打折，并除以理想排序的 DCG，所以取值在 $[0,1]$，不同查询之间可以平均；另一个常见版本用增益 $2^{\text{rel}}-1$ 代替 rel，更强调高度相关的文档。\textbf{Recall@$k$} 对 RAG 尤其重要：生成器只能看到前 $k$ 篇，没被召回的证据无论如何都用不上。
+
+\subsubsection{第七步：HNSW 为什么快（直觉）}
+
+HNSW 借鉴了\textbf{跳表}（skip list）：每个点被随机分配一个最高层数，层数服从几何分布，所以第 $\ell$ 层的点数大约是 $N\cdot c^{\ell}$（$c<1$），总层数约 $O(\log N)$。每层是一张近邻图，每个点最多连 $M$ 条边。查询从最高层的入口出发，在每一层贪心地走向离查询更近的邻居，走不动了就下降一层。高层的边很“长”，一步跨越很远；低层的边很“短”，用来精细定位。经验上每层只需走常数步，所以一次查询大约访问 $O(M\log N)$ 个点、每次算一个 $d$ 维距离。这不是最坏情况的保证：近邻图上的贪心可能停在局部最优，HNSW 用一个大小为 \texttt{ef} 的候选队列来减少这种情况，\texttt{ef} 越大召回率越高、越慢。
+
+\subsection{复杂度分析}
+
+记 $N$ 为文档数，$h$ 为向量维度，$|q|$、$|d|$ 为查询和文档的词数，$\text{df}_t$ 为词 $t$ 的文档频率，$k$ 为重排序的候选数，$B$ 为批大小。
+\begin{center}
+\small
+\begin{tabular}{p{3.6cm}p{3.6cm}p{3.2cm}p{3.6cm}}
+\toprule
+方法 & 每次查询的时间 & 索引内存 & 备注\\
+\midrule
+BM25 + 倒排索引 & $O(\sum_{t\in q}\text{df}_t)$ & $O(\text{总词数})$ & 只遍历含查询词的文档\\
+稠密检索，暴力 & $O(Nh)$ & $O(Nh)$ & 一次矩阵--向量乘法，精确\\
+稠密检索，HNSW & 约 $O(Mh\log N)$ & $O(N(h+M))$ & 近似，召回率可调\\
+乘积量化（PQ） & $O(N m)$ 查表 & $O(Nm)$ 字节 & 每个向量压到 $m$ 字节\\
+交叉编码器重排序 & $k$ 次完整前向 & 无索引 & 每对都要跑一遍 Transformer\\
+ColBERT 延迟交互 & $O(|q|\,|d|\,h)$ 每篇 & $O(N|d|h)$ & 每个词一个向量，内存大\\
+批内 InfoNCE 训练 & $O(B^2h)$ + 编码器 & $O(B^2)$ & 打分矩阵 $B\times B$\\
+\bottomrule
+\end{tabular}
+\end{center}
+一个直观的数字：$10^9$ 个 768 维的 float32 向量需要约 $3$ TB 内存，所以大规模检索几乎必须做压缩（见习题）。交叉编码器最准但最贵，于是工业界普遍采用“便宜的召回 + 昂贵的精排”两级流水线。
+
+\subsection{PyTorch 实现}
+
+下面的程序构造了一个“同义词世界”：40 个概念，每个概念有一个“文档用词”和一个“查询用词”（如 car / automobile）。每篇文档含 3 个概念词和 4 个虚词；每个查询取文档中的 2 个概念，每个词有 70\% 的概率换成同义词。BM25 只能做字面匹配；双塔编码器（dual encoder，查询和文档共用一个词袋编码器）用批内 InfoNCE 训练 300 步，学会把同义词映射到相近的向量。评测在没见过的 200 篇文档上进行，指标是 MRR（同分取平均名次）。
+
+\begin{lstlisting}
+import math, random
+from collections import Counter
+import torch, torch.nn.functional as F
+
+random.seed(0); torch.manual_seed(0); torch.set_num_threads(1)
+# Toy world: 40 "concepts", each with a document word and a query synonym.
+pairs = [("car", "automobile"), ("buy", "purchase"), ("big", "large"), ("doctor", "physician"),
+         ("film", "movie"), ("fast", "quick"), ("child", "kid"), ("start", "begin"),
+         ("help", "assist"), ("house", "home"), ("job", "work"), ("shop", "store"),
+         ("road", "street"), ("smart", "clever"), ("sick", "ill"), ("rich", "wealthy"),
+         ("cash", "money"), ("trip", "journey"), ("idea", "notion"), ("error", "mistake")]
+pairs += [("topic%d" % i, "subject%d" % i) for i in range(20)]
+filler = ["the", "a", "of", "and", "to", "in", "is", "for", "on", "with"]
+
+def make_doc():
+    cs = random.sample(range(len(pairs)), 3)
+    return cs, [pairs[c][0] for c in cs] + random.sample(filler, 4)
+def make_query(cs):  # two concepts of the doc; each word is a synonym with prob 0.7
+    return [pairs[c][1] if random.random() < 0.7 else pairs[c][0] for c in random.sample(cs, 2)]
+
+train = [make_doc() for _ in range(2000)]
+docs = [make_doc() for _ in range(200)]                 # held-out search corpus
+tests = [(make_query(cs), i) for i, (cs, _) in enumerate(docs)]
+
+class BM25:
+    def __init__(self, corpus, k1=1.5, b=0.75):
+        self.N, self.avg = len(corpus), sum(map(len, corpus)) / len(corpus)
+        self.df = Counter(t for d in corpus for t in set(d))
+        self.tfs, self.lens, self.k1, self.b = [Counter(d) for d in corpus], [len(d) for d in corpus], k1, b
+    def idf(self, t):
+        return math.log(1 + (self.N - self.df[t] + 0.5) / (self.df[t] + 0.5))
+    def __call__(self, q):
+        out = torch.zeros(self.N)
+        for j, tf in enumerate(self.tfs):
+            norm = self.k1 * (1 - self.b + self.b * self.lens[j] / self.avg)
+            out[j] = sum(self.idf(t) * tf[t] * (self.k1 + 1) / (tf[t] + norm) for t in q if tf[t])
+        return out
+
+def mrr(score_fn):   # mean reciprocal rank of the gold doc; ties get the average rank
+    rr = []
+    for q, gold in tests:
+        s = score_fn(q)
+        higher, ties = int((s > s[gold]).sum()), int((s == s[gold]).sum())
+        rr.append(1.0 / (higher + (ties + 1) / 2))
+    return sum(rr) / len(rr)
+
+vocab = {w: i for i, w in enumerate(sorted({w for p in pairs for w in p} | set(filler)))}
+ids = lambda ws: torch.tensor([vocab[w] for w in ws])
+class Encoder(torch.nn.Module):          # bag-of-words encoder, shared by query and doc
+    def __init__(self, V, d=32):
+        super().__init__(); self.emb = torch.nn.EmbeddingBag(V, d, mode="mean")
+        self.proj = torch.nn.Linear(d, d)
+    def forward(self, batch):            # batch: list of word lists
+        flat = torch.cat([ids(x) for x in batch])
+        offs = torch.tensor([0] + [len(x) for x in batch[:-1]]).cumsum(0)
+        return F.normalize(self.proj(self.emb(flat, offs)), dim=-1)
+
+enc, tau, B = Encoder(len(vocab)), 0.05, 64
+opt = torch.optim.Adam(enc.parameters(), lr=1e-2)
+for step in range(300):
+    batch = random.sample(train, B)
+    q = enc([make_query(cs) for cs, _ in batch]); d = enc([w for _, w in batch])
+    logits = q @ d.T / tau                       # row i: positive at column i
+    loss = F.cross_entropy(logits, torch.arange(B))  # in-batch InfoNCE
+    opt.zero_grad(); loss.backward(); opt.step()
+    if step % 100 == 0 or step == 299:
+        print("step %3d  InfoNCE loss %.3f" % (step, loss.item()))
+
+with torch.no_grad():
+    D = enc([w for _, w in docs])
+    dense = lambda q: (enc([q]) @ D.T)[0]
+    bm25 = BM25([w for _, w in docs])
+    miss = sum(not set(q) & set(docs[g][1]) for q, g in tests) / len(tests)
+    print("queries sharing no word with their gold doc: %.2f" % miss)
+    print("MRR  BM25   = %.3f" % mrr(bm25))
+    print("MRR  dense  = %.3f" % mrr(dense))
+    print("MRR  hybrid = %.3f" % mrr(lambda q: dense(q) + 0.1 * bm25(q)))
+\end{lstlisting}
+
+真实运行输出（CPU 上约 4 秒）：
+\begin{lstlisting}[language={},numbers=none]
+step   0  InfoNCE loss 6.607
+step 100  InfoNCE loss 0.738
+step 200  InfoNCE loss 0.355
+step 299  InfoNCE loss 0.349
+queries sharing no word with their gold doc: 0.56
+MRR  BM25   = 0.112
+MRR  dense  = 0.833
+MRR  hybrid = 0.835
+\end{lstlisting}
+解读：初始损失 6.6 高于 $\log 64\approx4.16$（随机猜），因为 $\tau=0.05$ 把随机的余弦相似度放大了 20 倍，softmax 一开始就很“自信”地猜错。56\% 的查询与正确文档没有任何共同词，BM25 对它们完全无能为力，所以 MRR 只有 0.11；训练后的稠密检索达到 0.83。这个玩具例子故意放大了词汇不匹配（vocabulary mismatch）问题；在真实数据上，关键词精确匹配（人名、型号、罕见术语）常常是 BM25 的强项，所以混合检索在实践中很常见。这里混合只带来很小的提升，因为在这个玩具数据上，字面匹配能提供的信息稠密模型基本都已学到。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Robertson \& Zaragoza (2009). The Probabilistic Relevance Framework: BM25 and Beyond}]
+\textbf{问题}：BM25 用了几十年，它从哪里来？参数该怎么理解？面对有多个字段（标题、正文、锚文本）的文档该怎么扩展？\\
+\textbf{核心想法}：从概率排序原则和“相关性是一个隐藏的二元变量”出发，系统推出二元独立模型、Robertson--Spärck Jones 权重、精英性与 2-泊松模型，最后用简单的饱和函数和长度归一化近似复杂的理论公式，得到 BM25。\\
+\textbf{细节}：讨论了有相关性反馈时如何重新估计 $p_t$，以及多字段版本 BM25F：先在各字段内按权重合并词频，再做一次饱和（而不是对各字段的 BM25 分数直接求和，因为那样会重复饱和）。\\
+\textbf{影响}：这是理解经典信息检索最好的综述之一；BM25 至今仍是检索研究里必须比较的强基线，也是许多 RAG 系统的召回模块。\\
+\textbf{局限}：词袋假设，不懂同义词和语序；参数需要按语料调；理论推导中的独立性假设并不真实成立。\\
+\textbf{阅读重点}：从几率到 RSJ 权重的推导；饱和函数为什么长这样；BM25F 为什么要先合并再饱和。链接：\href{https://doi.org/10.1561/1500000019}{Foundations and Trends in IR, doi:10.1561/1500000019}。
+\end{paperbox}
+
+\begin{paperbox}[title={Karpukhin et al. (2020). Dense Passage Retrieval for Open-Domain Question Answering}]
+\textbf{问题}：开放域问答长期依赖 BM25 召回。只用问题--段落对、不做额外预训练，稠密检索能否超过它？\\
+\textbf{核心想法}：两个独立的 BERT 编码器分别编码问题和段落，取 \texttt{[CLS]} 向量，用点积打分；训练目标就是本节的 InfoNCE，负例由批内负例加上一个 BM25 找出的难负例组成。段落向量离线算好，用 FAISS 建索引。\\
+\textbf{细节}：把维基百科切成约 100 词一段，共约 2100 万段；作者比较了多种负例构造方式，发现“批内负例 + 一个 BM25 难负例”简单有效；更大的批次带来更多负例，效果更好。\\
+\textbf{结果}：论文报告在 Natural Questions 等多个问答数据集上，前 20、前 100 的检索准确率明显高于 BM25，并带动端到端问答的准确率提升。一个例外是 SQuAD：它的问题是看着段落写的，与段落字面重合度高，BM25 在那里依然很强。\\
+\textbf{局限}：单个向量压缩整段信息，对精确匹配（实体名、数字）不如 BM25；跨领域迁移会退化，后来的 BEIR 基准系统地展示了这一点。\\
+\textbf{阅读重点}：负例实验的表格；点积与余弦的选择；为什么只用一个 BM25 难负例就够了。链接：\href{https://arxiv.org/abs/2004.04906}{arXiv:2004.04906}。
+\end{paperbox}
+
+\begin{paperbox}[title={Lewis et al. (2020). Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks}]
+\textbf{问题}：参数里的知识难以更新、难以溯源。能不能把“可微的检索器 + 生成器”端到端地一起训练？\\
+\textbf{核心想法}：把检索到的段落 $z$ 当作隐变量，$p(y\mid x)\approx\sum_{z\in\text{top-}k}p_\eta(z\mid x)\,p_\theta(y\mid x,z)$。检索器用 DPR，生成器用 BART。两种变体：RAG-Sequence 整个答案用同一篇段落再对段落求和；RAG-Token 每生成一个词都可以换一篇段落。\\
+\textbf{细节}：只微调查询编码器，文档编码器和索引保持不变，避免反复重建索引；检索分布 $p_\eta(z\mid x)\propto\exp(\bm q^\top\bm d_z)$，梯度通过这个 softmax 传给查询编码器，不需要“哪篇段落是对的”这种标注。\\
+\textbf{结果}：论文报告在多个开放域问答数据集上取得了当时最好或接近最好的结果，并且生成的内容比纯参数模型更具体、更符合事实；替换检索索引就能更新模型的知识。\\
+\textbf{局限}：只在开头检索一次；top-$k$ 求和的近似忽略了没检索到的段落；检索错误会直接传给生成器。后续的 FLARE、Self-RAG 等工作研究“何时检索、检索什么”。\\
+\textbf{阅读重点}：两种边缘化方式的公式；为什么固定文档编码器；“热替换索引”实验。链接：\href{https://arxiv.org/abs/2005.11401}{arXiv:2005.11401}。
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+语料有 $N=1000$ 篇文档，词“cat”出现在其中 10 篇。某文档长 50 词（平均长度 100），含“cat” 3 次。取 $k_1=1.2$，$b=0.75$，用式 \eqref{eq:adv-20-idf} 的 IDF，算查询“cat”的 BM25 分数。如果这个词出现无穷多次，分数的上限是多少？
+\end{exercise}
+\begin{solution}
+$\text{IDF}=\ln\frac{1000-10+0.5}{10+0.5}=\ln 94.33\approx4.547$。$K=1.2\times(0.25+0.75\times0.5)=0.75$。词频部分 $\frac{3\times2.2}{3+0.75}=1.76$。分数 $\approx4.547\times1.76\approx8.00$。上限为 $\text{IDF}\times(k_1+1)\approx4.547\times2.2\approx10.0$。作为对比，$\text{tf}=1,10,100$ 时词频部分分别约为 1.26、2.05、2.18：迅速饱和。
+\end{solution}
+
+\begin{exercise}
+证明：在式 \eqref{eq:adv-20-rsj} 中取 $p_t=0.5$、$u_t=(\text{df}_t+0.5)/(N+1)$，恰好得到式 \eqref{eq:adv-20-idf}。并解释 $\text{df}_t>N/2$ 时权重为负意味着什么。
+\end{exercise}
+\begin{solution}
+$p_t=0.5$ 时 $\frac{p_t}{1-p_t}=1$，所以 $w_t=\log\frac{1-u_t}{u_t}$。$1-u_t=\frac{N+1-\text{df}_t-0.5}{N+1}=\frac{N-\text{df}_t+0.5}{N+1}$，相除得 $\frac{N-\text{df}_t+0.5}{\text{df}_t+0.5}$。$\text{df}_t>N/2$ 时，“出现这个词”在不相关文档里比在相关文档里（假设的 50\%）更常见，所以它反而成了“不相关”的证据。实际中这类词多是虚词，通常截断为非负。
+\end{solution}
+
+\begin{exercise}
+某查询的打分（已除以温度）为 $s=(2,1,0,0)$，第 0 个是正例。求 InfoNCE 损失和对每个 $s_j$ 的梯度。如果把第 1 个负例的分数从 1 提到 2，梯度怎样变化？
+\end{exercise}
+\begin{solution}
+$\sum e^{s_j}=e^2+e+2\approx12.107$，$p\approx(0.610,0.225,0.083,0.083)$，$\mathcal L=-\ln0.610\approx0.494$。由式 \eqref{eq:adv-20-grad}，梯度为 $(p_0-1,p_1,p_2,p_3)\approx(-0.390,0.225,0.083,0.083)$。分数改为 $(2,2,0,0)$ 后，$\sum=2e^2+2\approx16.78$，$p\approx(0.440,0.440,0.060,0.060)$，这个难负例的梯度从 0.225 增到 0.440，正例的拉力从 0.390 增到 0.560：难负例主导学习。
+\end{solution}
+
+\begin{exercise}
+（编程）批内负例有“假负例”问题：如果一个批次里有两条查询的正例是同一篇文档，会发生什么？修改代码中的损失，使批内与本查询正例相同的其他列不被当作负例。
+\end{exercise}
+\begin{solution}
+同一篇文档在第 $i$ 行既在正例列 $i$，又在另一列 $j$ 被当作负例，梯度会互相抵消，并且模型被要求区分两个完全相同的向量，损失无法降到 0。做法是用掩码把这些列的 logit 设为 $-\infty$：
+\begin{lstlisting}
+doc_ids = torch.tensor(batch_doc_ids)            # id of each positive doc
+same = doc_ids[:, None] == doc_ids[None, :]      # (B, B) duplicates
+mask = same & ~torch.eye(B, dtype=torch.bool)    # keep the diagonal
+logits = logits.masked_fill(mask, float("-inf"))
+loss = F.cross_entropy(logits, torch.arange(B))
+\end{lstlisting}
+\end{solution}
+
+\begin{exercise}
+三个查询的第一个相关结果分别排在第 1、第 3 位，以及“前 10 名里没有”（记倒数为 0）。求 MRR。另一个查询返回的前三篇相关度为 $(2,0,1)$，而所有文档中只有一篇相关度为 2、一篇相关度为 1，求 nDCG@3（增益用 rel，折扣用 $\log_2(i+1)$）。
+\end{exercise}
+\begin{solution}
+$\text{MRR}=(1+\frac13+0)/3\approx0.444$。$\text{DCG}=\frac{2}{1}+0+\frac{1}{\log_2 4}=2.5$；理想排序 $(2,1,0)$：$\text{iDCG}=2+\frac{1}{\log_2 3}\approx2.631$；$\text{nDCG@3}\approx0.950$。
+\end{solution}
+
+\begin{exercise}
+（开放题 + 估算）$10^9$ 个 768 维向量用 float32 存储需要多少内存？若用乘积量化把每个向量压到 64 字节呢？结合本节内容，讨论 RAG 为什么通常只微调查询编码器。
+\end{exercise}
+\begin{solution}
+$10^9\times768\times4$ 字节 $\approx3.07\times10^{12}$ 字节，约 3 TB；压到 64 字节后约 64 GB，可以放进一台大内存服务器。因为索引里的文档向量是用文档编码器算出来的：一旦更新文档编码器，十亿个向量都要重新计算，HNSW 图或量化码本也要重建，代价极高。只更新查询编码器时索引不变，训练信号仍可通过检索分布的 softmax 传给查询编码器。代价是查询与文档表示的“对齐”只能单方面调整。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Manning、Raghavan \& Schütze，\emph{Introduction to Information Retrieval}（2008），第 6、11 章讲向量空间模型与概率模型：\href{https://nlp.stanford.edu/IR-book/}{在线版}。
+  \item van den Oord、Li \& Vinyals（2018），\emph{Representation Learning with Contrastive Predictive Coding}，InfoNCE 与互信息下界的出处：\href{https://arxiv.org/abs/1807.03748}{arXiv:1807.03748}。
+  \item Malkov \& Yashunin（2018），HNSW 原论文：\href{https://arxiv.org/abs/1603.09320}{arXiv:1603.09320}。
+\end{itemize}

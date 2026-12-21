@@ -1,0 +1,288 @@
+\advsection{The Mathematical Links Between word2vec, PMI and GloVe}
+\label{sec:adv-06}
+
+This section assumes you know linear algebra (dot products, matrix factorization, rank), multivariable calculus and basic probability, and have read the logistic-regression gradient of the previous chapter. The beginner part introduced two routes: counting (co-occurrence matrix, PPMI, SVD) and prediction (word2vec). Here we derive the skip-gram gradients, prove Levy and Goldberg's result ``negative sampling = implicit factorization of a shifted PMI matrix'', sketch where the GloVe objective comes from, and finally explain why word analogies can be solved by adding and subtracting vectors. Unless stated otherwise, $\log$ in this section is the natural logarithm.
+
+\subsection{Derivations}
+
+\subsubsection{The full-softmax gradient: ``observed minus expected''}
+
+Write $\bm u_t$ for the vector of centre word $t$ and $\bm v_k$ for the vector of context word $k$. The loss of one pair $(t,c)$ is
+\[
+J_{t,c}=-\log\frac{\exp(\bm u_t\cdot\bm v_c)}{\sum_{k\in V}\exp(\bm u_t\cdot\bm v_k)}=-\bm u_t\cdot\bm v_c+\log\sum_{k\in V}\exp(\bm u_t\cdot\bm v_k).
+\]
+Differentiating with respect to $\bm u_t$, the chain rule turns the second term into a softmax-weighted sum:
+\begin{equation}
+\frac{\partial J_{t,c}}{\partial\bm u_t}=-\bm v_c+\sum_{k\in V}P(k\mid t)\,\bm v_k=\mathbb E_{k\sim P(\cdot\mid t)}[\bm v_k]-\bm v_c ,
+\label{eq:adv-06-softmax-grad}
+\end{equation}
+and for the context vectors $\partial J_{t,c}/\partial\bm v_k=\big(P(k\mid t)-\mathbb 1[k=c]\big)\bm u_t$. This is exactly the $\bm p-\bm y$ of softmax regression in the previous chapter: the gradient pulls $\bm u_t$ towards the real context $\bm v_c$ and away from the average of ``the contexts the model currently expects''. The problem is that the expectation sums over the whole vocabulary, costing $O(|V|d)$ for every pair.
+
+\subsubsection{The gradients of negative sampling}
+
+\textbf{Skip-gram with negative sampling} (SGNS) turns the problem into binary classification: the real pair $(t,c)$ is labelled 1, and $K$ pairs $(t,n_i)$ with $n_i$ drawn from a noise distribution $P_n$ are labelled 0. With $s_c=\bm u_t\cdot\bm v_c$ and $s_i=\bm u_t\cdot\bm v_{n_i}$,
+\begin{equation}
+\ell=-\log\sigma(s_c)-\sum_{i=1}^{K}\log\sigma(-s_i).
+\label{eq:adv-06-sgns-loss}
+\end{equation}
+Using $\frac{d}{ds}[-\log\sigma(s)]=\sigma(s)-1$ and $\frac{d}{ds}[-\log\sigma(-s)]=\sigma(s)$ (both follow from $\sigma'=\sigma(1-\sigma)$):
+\begin{align}
+\frac{\partial\ell}{\partial\bm u_t}&=\big(\sigma(s_c)-1\big)\bm v_c+\sum_{i=1}^{K}\sigma(s_i)\,\bm v_{n_i},\label{eq:adv-06-grad-u}\\
+\frac{\partial\ell}{\partial\bm v_c}&=\big(\sigma(s_c)-1\big)\bm u_t,\qquad
+\frac{\partial\ell}{\partial\bm v_{n_i}}=\sigma(s_i)\,\bm u_t .\label{eq:adv-06-grad-v}
+\end{align}
+Every term is the previous chapter's ``(predicted probability $-$ label) $\times$ the vector on the other side'': SGNS is just $K+1$ logistic regressions with shared parameters. The cost drops from $O(|V|d)$ to $O((K+1)d)$.
+
+\subsubsection{Levy--Goldberg: SGNS implicitly factorizes a shifted PMI matrix}
+
+Let $D$ be the multiset of all (centre, context) pairs in the corpus, $\#(w,c)$ the number of occurrences of the pair $(w,c)$, $\#(w)=\sum_c\#(w,c)$ and $\#(c)=\sum_w\#(w,c)$. Each real pair gets $K$ negatives whose contexts are drawn from $P_n$ while the centre word stays $w$. In expectation, the global objective to \textbf{maximize} is
+\[
+\mathcal L=\sum_{w}\sum_{c}\#(w,c)\log\sigma(\bm u_w\cdot\bm v_c)+\sum_w K\,\#(w)\,\mathbb E_{c'\sim P_n}\big[\log\sigma(-\bm u_w\cdot\bm v_{c'})\big].
+\]
+Expanding the expectation as $\sum_cP_n(c)\log\sigma(-\bm u_w\cdot\bm v_c)$ splits $\mathcal L$ into one term per $(w,c)$:
+\begin{equation}
+\mathcal L=\sum_{w,c}\Big[\#(w,c)\log\sigma(x_{wc})+K\,\#(w)\,P_n(c)\log\sigma(-x_{wc})\Big],\qquad x_{wc}=\bm u_w\cdot\bm v_c .
+\label{eq:adv-06-global}
+\end{equation}
+The key assumption: the dimension is high enough that each $x_{wc}$ can take any value independently. Then differentiate term by term with respect to $x=x_{wc}$ and set it to zero (using $\frac{d}{dx}\log\sigma(x)=\sigma(-x)$ and $\frac{d}{dx}\log\sigma(-x)=-\sigma(x)$):
+\[
+\#(w,c)\,\sigma(-x)-K\,\#(w)\,P_n(c)\,\sigma(x)=0\quad\Longrightarrow\quad e^{x}=\frac{\sigma(x)}{\sigma(-x)}=\frac{\#(w,c)}{K\,\#(w)\,P_n(c)} .
+\]
+(The second derivative is $-[\#(w,c)+K\#(w)P_n(c)]\sigma(x)\sigma(-x)<0$, so this is a maximum.) If $P_n$ is simply the unigram distribution of contexts, $P_n(c)=\#(c)/|D|$, then
+\begin{equation}
+\bm u_w\cdot\bm v_c=\log\frac{\#(w,c)\,|D|}{\#(w)\,\#(c)}-\log K=\mathrm{PMI}(w,c)-\log K .
+\label{eq:adv-06-shifted-pmi}
+\end{equation}
+In other words, the optimum of SGNS satisfies $UV^\top=M^{\mathrm{PMI}}-\log K$: it implicitly factorizes the PMI matrix shifted down by $\log K$. Some consequences:
+\begin{itemize}
+  \item If $P_n(c)\propto\#(c)^{0.75}$ (word2vec's default), the $\#(c)/|D|$ in Eq.~\eqref{eq:adv-06-shifted-pmi} is replaced by the smoothed distribution, giving a ``context-distribution-smoothed'' PMI that weakens PMI's preference for rare contexts.
+  \item For pairs that never co-occur, $\#(w,c)=0$, the optimum is $x\to-\infty$ (PMI is $-\infty$). Low-dimensional vectors cannot do that, and this is where the ``low-rank approximation'' comes in. Based on this, Levy and Goldberg proposed applying SVD directly to the sparse matrix $\mathrm{SPPMI}=\max(\mathrm{PMI}-\log K,0)$ as an explicit alternative.
+  \item Counting and prediction are not two philosophies but two ways of optimizing the same objective: one counts everything first and then factorizes, the other does stochastic gradient steps while scanning the corpus.
+\end{itemize}
+
+\subsubsection{Where the GloVe objective comes from (derivation sketch)}
+
+Pennington et al.\ start from \textbf{ratios of co-occurrence probabilities}. Let $X_{ik}$ be the co-occurrence count of words $i$ and $k$, $X_i=\sum_kX_{ik}$ and $P_{ik}=X_{ik}/X_i$. For two words $i,j$ (say ice and steam), the ratio $P_{ik}/P_{jk}$ is large when $k$ relates only to $i$ (solid), small when $k$ relates only to $j$ (gas), and close to 1 when $k$ relates to both (water) or neither (fashion). It is this ratio that carries the ``distinguishing information''. So we ask for
+\[
+F\big((\bm w_i-\bm w_j)\cdot\tilde{\bm w}_k\big)=\frac{P_{ik}}{P_{jk}} .
+\]
+The argument on the left is a difference and the right is a quotient. For $F(a-b)=F(a)/F(b)$ to hold for all $a,b$, $F$ must turn addition into multiplication, and the continuous solution is $F=\exp$ (up to a constant in the exponent). Hence $\bm w_i\cdot\tilde{\bm w}_k=\log P_{ik}=\log X_{ik}-\log X_i$. Since $\log X_i$ does not depend on $k$, it can be absorbed into a bias $b_i$; for symmetry between $i$ and $k$ add $\tilde b_k$ as well:
+\begin{equation}
+\bm w_i\cdot\tilde{\bm w}_k+b_i+\tilde b_k=\log X_{ik} .
+\label{eq:adv-06-glove-eq}
+\end{equation}
+This cannot hold exactly for every pair, so it is fitted by weighted least squares:
+\begin{equation}
+J=\sum_{i,j:\,X_{ij}>0}f(X_{ij})\big(\bm w_i\cdot\tilde{\bm w}_j+b_i+\tilde b_j-\log X_{ij}\big)^2,\qquad
+f(x)=\begin{cases}(x/x_{\max})^{\alpha}, & x<x_{\max}\\ 1, & \text{otherwise}\end{cases}
+\label{eq:adv-06-glove}
+\end{equation}
+The paper uses $\alpha=3/4$ and $x_{\max}=100$. What the weighting does: terms with $X_{ij}=0$ are left out ($\log0$ is undefined, and skipping them saves a great deal of computation); rare co-occurrences are noisy and get small weights; very frequent pairs are capped so they cannot dominate the objective. After training, $\bm W+\tilde{\bm W}$ is used as the final word vectors. Compare with Eq.~\eqref{eq:adv-06-shifted-pmi}: GloVe fits $\log X_{ij}$ (with biases) and SGNS implicitly fits $\mathrm{PMI}-\log K$; since $\mathrm{PMI}=\log X_{ij}-\log X_i-\log X_j+\log|D|$, the two differ only by terms that biases can absorb, so they are very close in essence.
+
+\subsubsection{Why word analogies work as ``vector arithmetic''}
+
+The 3CosAdd method answers ``$a$ is to $a^\ast$ as $b$ is to ?'' with
+\begin{equation}
+b^\ast=\argmax_{x\in V\setminus\{a,a^\ast,b\}}\cos\big(\bm u_x,\ \bm u_b-\bm u_a+\bm u_{a^\ast}\big).
+\label{eq:adv-06-3cosadd}
+\end{equation}
+Note that the three query words must be excluded, otherwise the answer is usually $b$ itself. Why do sums and differences mean anything? Use the approximation of Eq.~\eqref{eq:adv-06-shifted-pmi} and note that $\mathrm{PMI}(w,c)=\log P(c\mid w)-\log P(c)$; for any context $c$:
+\[
+(\bm u_{\text{king}}-\bm u_{\text{man}}+\bm u_{\text{woman}}-\bm u_{\text{queen}})\cdot\bm v_c\approx\log\frac{P(c\mid\text{king})\,P(c\mid\text{woman})}{P(c\mid\text{man})\,P(c\mid\text{queen})} .
+\]
+If for most contexts $c$, ``what king has beyond man'' is about the same as ``what queen has beyond woman'', that is, $\frac{P(c\mid\text{king})}{P(c\mid\text{man})}\approx\frac{P(c\mid\text{queen})}{P(c\mid\text{woman})}$, the right-hand side is close to 0. Since the context vectors $\{\bm v_c\}$ span the whole space, a vector whose dot product with every $\bm v_c$ is near 0 is itself near $\bm 0$, so $\bm u_{\text{king}}-\bm u_{\text{man}}+\bm u_{\text{woman}}\approx\bm u_{\text{queen}}$. This is only an intuitive argument: it explains why analogies \textbf{can} work, and also why they often fail (when the ratio condition breaks).
+
+\subsection{Complexity}
+
+Let $T$ be the number of tokens in the corpus, $m$ the window radius, $d$ the vector dimension, $|V|$ the vocabulary size, $K$ the number of negatives, $\mathrm{nnz}(X)$ the number of non-zero entries of the co-occurrence matrix, and $E$ the number of epochs. Each epoch has about $2mT$ training pairs.
+
+\begin{center}\small
+\begin{tabular}{lll}
+\toprule
+Method & Time & Memory\\
+\midrule
+skip-gram, full softmax & $O(E\cdot2mT\cdot|V|d)$ & $O(|V|d)$\\
+skip-gram, hier.\ softmax & $O(E\cdot2mT\cdot d\log|V|)$ & $O(|V|d)$\\
+SGNS & $O(E\cdot2mT\cdot(K+1)d)$ & $O(|V|d)$\\
+PPMI + full SVD & counting $O(mT)$; SVD $O(|V|^3)$ & $O(|V|^2)$ (dense)\\
+PPMI + sparse truncated SVD & counting $O(mT)$; $O(\mathrm{nnz}\cdot d)$ per iter.\ & $O(\mathrm{nnz}+|V|d)$\\
+GloVe & counting $O(mT)$; $O(\mathrm{nnz}(X)\,d)$ per epoch & $O(\mathrm{nnz}(X)+|V|d)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+Key points: the cost of SGNS is proportional to corpus length and independent of vocabulary size; after counting, the cost of GloVe depends only on the number of non-zero co-occurrences, and $\mathrm{nnz}(X)$ is usually far smaller than $|V|^2$ and also smaller than $2mT$ (repeated pairs are merged). That is why the beginner part says ``GloVe trains fast and suits large corpora''.
+
+\subsection{PyTorch implementation}
+
+The code below trains SGNS on a tiny synthetic corpus made of three kinds of sentences, ``animals, fruit, vehicles'', which share the function words the and a. It uses Eq.~\eqref{eq:adv-06-sgns-loss} directly as the loss (autograd computes exactly Eqs.~\eqref{eq:adv-06-grad-u}--\eqref{eq:adv-06-grad-v}), and draws negatives in proportion to word frequency raised to the power 0.75. After training it runs two checks: (1) nearest neighbours by cosine similarity; (2) for word pairs seen at least 20 times, it compares the learned dot product $\bm u_w\cdot\bm v_c$ with the theoretical optimum $\log\frac{\#(w,c)}{K\,\#(w)\,P_n(c)}$ (Eq.~\eqref{eq:adv-06-shifted-pmi} under the smoothed noise distribution).
+
+\begin{lstlisting}
+# Skip-gram with negative sampling (SGNS) on a tiny synthetic corpus.
+import math, random
+from collections import Counter
+import torch
+random.seed(0); torch.manual_seed(0); torch.set_num_threads(1)
+
+# 1) toy corpus: three topics that share the function words "the" and "a"
+groups = {"animal": ["cat", "dog", "horse", "cow"],
+          "fruit": ["apple", "banana", "mango", "grape"],
+          "vehicle": ["car", "bus", "truck", "train"]}
+verbs = {"animal": ["eats", "runs", "sleeps"], "fruit": ["is", "tastes", "grows"],
+         "vehicle": ["drives", "stops", "parks"]}
+tails = {"animal": ["grass", "farm"], "fruit": ["sweet", "fresh"], "vehicle": ["road", "fast"]}
+sents = []
+for _ in range(3000):
+    g = random.choice(list(groups))
+    sents.append(["the", random.choice(groups[g]), random.choice(verbs[g]), "a", random.choice(tails[g])])
+words = sorted({w for s in sents for w in s}); idx = {w: i for i, w in enumerate(words)}
+V, window, K, dim = len(words), 2, 5, 16
+
+# 2) (center, context) pairs and the unigram^0.75 noise distribution
+pairs = [(idx[s[i]], idx[s[j]]) for s in sents for i in range(len(s))
+         for j in range(max(0, i - window), min(len(s), i + window + 1)) if j != i]
+pairs = torch.tensor(pairs)
+freq = Counter(w for s in sents for w in s)
+noise = torch.tensor([freq[w] ** 0.75 for w in words]); noise /= noise.sum()
+
+# 3) model: U = center vectors, Vc = context vectors
+U = torch.nn.Parameter(0.1 * torch.randn(V, dim))
+Vc = torch.nn.Parameter(0.1 * torch.randn(V, dim))
+opt = torch.optim.Adam([U, Vc], lr=0.01)
+for epoch in range(30):
+    perm = torch.randperm(len(pairs)); total = 0.0
+    for b in range(0, len(pairs), 512):
+        t, c = pairs[perm[b:b + 512]].T
+        neg = torch.multinomial(noise, len(t) * K, replacement=True).view(len(t), K)
+        pos_score = (U[t] * Vc[c]).sum(1)                       # u_t . v_c
+        neg_score = (Vc[neg] * U[t].unsqueeze(1)).sum(2)              # u_t . v_neg
+        loss = -(torch.nn.functional.logsigmoid(pos_score)
+                 + torch.nn.functional.logsigmoid(-neg_score).sum(1)).mean()
+        opt.zero_grad(); loss.backward(); opt.step(); total += loss.item() * len(t)
+    if epoch % 10 == 0 or epoch == 29:
+        print("epoch %2d  loss %.4f" % (epoch, total / len(pairs)))
+
+# 4) nearest neighbours by cosine similarity of the center vectors
+E = torch.nn.functional.normalize(U.detach(), dim=1)
+for q in ["cat", "apple", "bus", "eats"]:
+    sims = E @ E[idx[q]]; sims[idx[q]] = -2
+    top = sims.topk(3).indices.tolist()
+    print(q, "->", [(words[i], round(sims[i].item(), 2)) for i in top])
+
+# 5) Levy-Goldberg check: at the optimum u_w . v_c = log(#(w,c) / (K * #(w) * Pn(c))),
+#    i.e. PMI(w, c) - log K when Pn is the plain unigram distribution
+cnt = Counter(map(tuple, pairs.tolist())); cw = Counter(pairs[:, 0].tolist())
+xs, ys = [], []
+for (w, c), n in cnt.items():
+    if n >= 20:
+        xs.append(math.log(n / (K * cw[w] * noise[c].item())))
+        ys.append((U[w] @ Vc[c]).item())
+xs, ys = torch.tensor(xs), torch.tensor(ys)
+r = torch.corrcoef(torch.stack([xs, ys]))[0, 1].item()
+print("pairs: %d  Pearson r = %.3f  mean |dot - target| = %.3f"
+      % (len(xs), r, (xs - ys).abs().mean().item()))
+\end{lstlisting}
+
+Running \texttt{python3 sgns.py} (about 6 seconds on a single CPU thread) printed exactly:
+\begin{lstlisting}
+epoch  0  loss 2.9512
+epoch 10  loss 1.9847
+epoch 20  loss 1.9820
+epoch 29  loss 1.9754
+cat -> [('horse', 0.99), ('cow', 0.99), ('dog', 0.98)]
+apple -> [('mango', 1.0), ('grape', 0.99), ('banana', 0.99)]
+bus -> [('truck', 0.99), ('car', 0.98), ('train', 0.97)]
+eats -> [('sleeps', 0.99), ('runs', 0.99), ('mango', 0.43)]
+pairs: 204  Pearson r = 0.933  mean |dot - target| = 0.126
+\end{lstlisting}
+Observations: (1) each word's three nearest neighbours belong to its own category, and the verb eats has the verbs sleeps and runs as neighbours, even though the model was never told the categories and only saw contexts. (2) On 204 frequent pairs, the Pearson correlation between the learned dot products and the Levy--Goldberg optimum is $0.933$, with a mean absolute error of about $0.13$. They are not exactly equal because the dimension is only 16 (smaller than the vocabulary size 28, so the assumption ``each $x_{wc}$ can be chosen independently'' fails) and training uses noisy stochastic gradients. (Note: the code sets \texttt{torch.set\_num\_threads(1)}. On the machine used to write this section, multi-threading made this kind of tiny-tensor computation more than a hundred times slower.)
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Mikolov, Sutskever, Chen, Corrado \& Dean (2013). Distributed Representations of Words and Phrases and their Compositionality}]
+\textbf{Problem}: an earlier paper the same year (Mikolov et al., arXiv:1301.3781) introduced CBOW and skip-gram, but the full softmax is too slow, and frequent words (the, a) waste a lot of computation.\\
+\textbf{Key idea}: (1) negative sampling, a simplification of noise-contrastive estimation (NCE) into Eq.~\eqref{eq:adv-06-sgns-loss}; (2) a noise distribution equal to the unigram distribution raised to the $3/4$ power, which the paper reports beats both the unigram and the uniform distribution; (3) subsampling of frequent words: each word is dropped with probability $1-\sqrt{t/f(w)}$ ($f(w)$ is its frequency, $t$ a small threshold), which both speeds things up and improves the vectors of rare words; (4) merging phrases such as ``New York'' into single tokens using simple co-occurrence statistics.\\
+\textbf{Result}: the paper reports that SGNS does very well on word analogies and trains fast; it also shows additive compositionality, for example adding the vectors of a country name and ``capital'' puts that country's capital among the nearest neighbours.\\
+\textbf{Limitations and later work}: one static vector per word cannot separate senses; later analysis (Levy, Goldberg and others) showed that much of the gain comes from ``engineering details'' such as subsampling and the noise distribution, and that porting these details to count-based methods closes much of the gap.\\
+\textbf{What to focus on}: the form of the negative-sampling objective, the $3/4$ power and the subsampling formula, and the paper's experiments comparing these choices.\\
+Link: \href{https://arxiv.org/abs/1310.4546}{arXiv:1310.4546}
+\end{paperbox}
+
+\begin{paperbox}[title={Pennington, Socher \& Manning (2014). GloVe: Global Vectors for Word Representation}]
+\textbf{Problem}: count-based methods use global statistics but do poorly on analogies; prediction methods do well on analogies but look only at local windows and do not use the global counts directly. Can we have both?\\
+\textbf{Key idea}: start from ratios of co-occurrence probabilities (the paper's first table is the ice, steam with solid, gas, water, fashion example), derive Eq.~\eqref{eq:adv-06-glove-eq}, and train with the weighted least squares of Eq.~\eqref{eq:adv-06-glove} on non-zero co-occurrences only.\\
+\textbf{Result}: the paper reports strong results on word analogy, word similarity and named-entity recognition, with a training cost proportional to the number of non-zero co-occurrences, so that it scales to corpora of tens of billions of words and more; the released pretrained vectors became very widely used.\\
+\textbf{Limitations and later work}: Levy, Goldberg and Dagan (2015) found that, with hyperparameters tuned comparably, GloVe has no consistent advantage over SGNS; and the argument that ``$F$ must be the exponential'' rests on symmetry and form requirements chosen by the authors in advance, so it is a motivation rather than a proof.\\
+\textbf{What to focus on}: the chain of reasoning from probability ratios to Eq.~\eqref{eq:adv-06-glove}, and the part where the paper rewrites skip-gram as a global weighted cross-entropy and compares it with GloVe; it and this section's Levy--Goldberg derivation confirm each other.\\
+Link: \href{https://aclanthology.org/D14-1162/}{ACL Anthology D14-1162}
+\end{paperbox}
+
+\begin{paperbox}[title={Levy \& Goldberg (2014). Neural Word Embedding as Implicit Matrix Factorization}]
+\textbf{Problem}: what is SGNS, a ``prediction model'', actually optimizing, and how does it relate to the traditional PMI matrix?\\
+\textbf{Key idea}: write the SGNS objective as a sum over all word pairs (Eq.~\eqref{eq:adv-06-global}) and, assuming a high enough dimension, optimize each term separately, which gives Eq.~\eqref{eq:adv-06-shifted-pmi}.\\
+\textbf{Result}: it proves that SGNS implicitly factorizes the shifted PMI matrix, and proposes the explicit SPPMI matrix and its SVD as alternatives. The paper reports that these explicit methods match SGNS on some word-similarity tasks but are not better on all tasks; it also discusses how SGNS and SVD weight the errors on different word pairs differently.\\
+\textbf{Limitations and later work}: the analysis assumes each dot product can be set independently, which real low-dimensional embeddings cannot do; it explains ``what the optimum is'' but does not fully explain the generalization that comes from the low-rank constraint and stochastic gradients. Levy, Goldberg and Dagan (2015) later extended this line into a systematic comparison of hyperparameters.\\
+\textbf{What to focus on}: the paper's derivation of the SGNS optimum (reproduced in full in this section), and the discussion of how different methods implicitly put different weights on different cells of the matrix.\\
+Link: \href{https://papers.nips.cc/paper_files/paper/2014}{NeurIPS 2014 proceedings (search by title)}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+(Calculation) Let $d=2$, $\bm u_t=(1,0)$, the real context $\bm v_c=(0.5,0.5)$, and one negative $\bm v_n=(-1,1)$. Find the loss of Eq.~\eqref{eq:adv-06-sgns-loss} and the three gradients.
+\end{exercise}
+\begin{solution}
+$s_c=0.5$, $\sigma(0.5)\approx0.6225$; $s_n=-1$, $\sigma(-1)\approx0.2689$. Loss $=-\log0.6225-\log\sigma(1)\approx0.474+0.313=0.787$. By Eq.~\eqref{eq:adv-06-grad-u}: $\partial\ell/\partial\bm u_t=(0.6225-1)(0.5,0.5)+0.2689(-1,1)\approx(-0.458,\ 0.080)$. By Eq.~\eqref{eq:adv-06-grad-v}: $\partial\ell/\partial\bm v_c=(0.6225-1)(1,0)\approx(-0.378,0)$ and $\partial\ell/\partial\bm v_n=0.2689\,(1,0)\approx(0.269,0)$. Gradient descent moves against the gradient: $\bm u_t$ moves towards $\bm v_c$ and away from $\bm v_n$; $\bm v_c$ moves towards $\bm u_t$; $\bm v_n$ moves away from $\bm u_t$.
+\end{solution}
+
+\begin{exercise}
+(Calculation) In the beginner part's example, ``information'' and ``data'' co-occur 6 times, ``information'' takes part 11 times, ``data'' 7 times, out of 19 in total. (a) Compute the PMI with the natural log and check it against the beginner part's $\log_2$ result. (b) With SGNS and $K=5$ (unigram noise distribution), what does their dot product converge to? (c) For which $K$ would it be exactly 0?
+\end{exercise}
+\begin{solution}
+(a) $\mathrm{PMI}=\ln\frac{6\times19}{11\times7}=\ln\frac{114}{77}\approx\ln1.4805\approx0.392$; in base 2 this is $0.392/\ln2\approx0.566$, matching the beginner part's $0.57$. (b) By Eq.~\eqref{eq:adv-06-shifted-pmi}, $0.392-\ln5\approx0.392-1.609=-1.217$. Even though the two words co-occur more often than chance, SGNS gives them a negative dot product, because of the $\log K$ shift. (c) $\ln K=0.392$, so $K=114/77\approx1.48$. In general, the SGNS dot product is positive exactly when $\mathrm{PMI}>\log K$.
+\end{solution}
+
+\begin{exercise}
+(Derivation) Derive Eq.~\eqref{eq:adv-06-softmax-grad}, and prove that for full-softmax skip-gram the sum of the gradients of all context vectors, $\sum_k\partial J_{t,c}/\partial\bm v_k$, equals $\bm 0$. What does this tell you?
+\end{exercise}
+\begin{solution}
+The derivation is in the text: $\frac{\partial}{\partial\bm u_t}\log\sum_k e^{\bm u_t\cdot\bm v_k}=\frac{\sum_k e^{\bm u_t\cdot\bm v_k}\bm v_k}{\sum_k e^{\bm u_t\cdot\bm v_k}}=\sum_kP(k\mid t)\bm v_k$. The sum of the context gradients is $\sum_k\big(P(k\mid t)-\mathbb 1[k=c]\big)\bm u_t=(1-1)\bm u_t=\bm 0$. So one update only ``redistributes'' among context vectors: however much the real context is pulled in, the other contexts are pushed away by the same total amount in proportion to their predicted probabilities, and the sum of all context vectors stays the same. Negative sampling approximates this ``pushing away'' with only $K$ sampled words, which is why it is so much cheaper.
+\end{solution}
+
+\begin{exercise}
+(Calculation and reflection) With Eq.~\eqref{eq:adv-06-glove} ($\alpha=3/4$, $x_{\max}=100$), find the weights $f(X_{ij})$ for $X_{ij}=1,10,100,1000$. What would go wrong if we simply weighted by $f(x)=x$?
+\end{exercise}
+\begin{solution}
+$f(1)=0.01^{0.75}\approx0.0316$, $f(10)=0.1^{0.75}\approx0.178$, $f(100)=1$, $f(1000)=1$ (capped). With $f(x)=x$, pairs such as (the, of) that co-occur millions of times would dominate the objective and the model would learn almost nothing but relations between function words. With the cap, all sufficiently common pairs get the same weight and rare pairs take part with sublinear weights, balancing reliability against coverage.
+\end{solution}
+
+\begin{exercise}
+(Coding) Write a 3CosAdd analogy function (Eq.~\eqref{eq:adv-06-3cosadd}) for the trained SGNS above, and explain why the three query words must be excluded.
+\end{exercise}
+\begin{solution}
+The key lines (\texttt{E} holds the row-normalized centre vectors):
+\begin{lstlisting}
+def analogy(a, a_star, b, k=3):
+    q = E[idx[b]] - E[idx[a]] + E[idx[a_star]]
+    sims = E @ torch.nn.functional.normalize(q, dim=0)
+    for w in (a, a_star, b):
+        sims[idx[w]] = -2          # exclude the query words
+    return [words[i] for i in sims.topk(k).indices.tolist()]
+# analogy("dog", "grass", "car")  -> ['road', 'fast', 'train']
+# analogy("cat", "eats", "apple") -> ['sleeps', 'runs', 'mango']
+\end{lstlisting}
+In a trained space, $\bm u_b-\bm u_a+\bm u_{a^\ast}$ usually stays closest to $\bm u_b$ (or $\bm u_{a^\ast}$), because the offset $\bm u_{a^\ast}-\bm u_a$ tends to be smaller than the distances between words. Without the exclusion, the answer would mostly be $b$ itself. Later work also warned that high scores on analogy benchmarks depend heavily on this exclusion rule, so analogy accuracy should be read with care. We actually ran these two queries on the model trained above (results in the code comments): for ``dog is to grass as car is to ?'' the top answer is road, so the analogy works; but ``cat is to eats as apple is to ?'' returns sleeps and runs, because the query vector still sits in the cluster of animal verbs and the offset $\bm u_{\text{apple}}-\bm u_{\text{cat}}$ is not enough to carry it to the fruit verbs. Analogy arithmetic is not always reliable, and that is itself an observation worth remembering.
+\end{solution}
+
+\begin{exercise}
+(Open question) The SGNS noise distribution uses word frequency raised to the power 0.75. (a) If two words have frequencies 100 and 1, what is the ratio of their probabilities of being drawn as negatives under the raw unigram distribution? And after the 0.75 power? (b) Using Eq.~\eqref{eq:adv-06-shifted-pmi}, explain how this choice affects the PMI of rare contexts.
+\end{exercise}
+\begin{solution}
+(a) The raw ratio is $100:1$; after the 0.75 power it is $100^{0.75}:1\approx31.6:1$, so the rare word's relative chance of being drawn rises by about a factor of 3. (b) From the derivation, the optimal dot product is $\log\frac{\#(w,c)}{K\#(w)P_n(c)}$. For a rare context $c$, the smoothed $P_n(c)$ is larger than the raw unigram probability, so the denominator grows and the target shrinks, which pushes down the PMI of rare contexts. This mitigates exactly the problem noted in the beginner part, that ``PMI favours rare words''. Levy, Goldberg and Dagan (2015) applied the same trick (context-distribution smoothing) to explicit PPMI and also saw improvements.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Jurafsky \& Martin, \textit{Speech and Language Processing} (3rd ed.\ draft), the chapter ``Vector Semantics and Embeddings'': \url{https://web.stanford.edu/~jurafsky/slp3/}
+  \item Levy, Goldberg \& Dagan (2015). Improving Distributional Similarity with Lessons Learned from Word Embeddings. \href{https://aclanthology.org/Q15-1016/}{TACL (ACL Anthology Q15-1016)}
+  \item The Stanford CS224N course page (notes on word vectors): \url{https://web.stanford.edu/class/cs224n/}
+\end{itemize}

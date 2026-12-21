@@ -1,0 +1,269 @@
+\advsection{LoRA 的数学、微调的账本与自洽性}
+\label{sec:adv-13}
+
+本节假设你已经熟悉线性代数（矩阵乘法、秩、奇异值分解）、多元微积分（链式法则、矩阵求导）和基础概率（期望、大数定律）；概念层面的介绍请先读本章前面的入门部分（第~\ref{ch:peft}~章）。下面我们把 LoRA 从“一个公式”拆成可以推导、可以计数、可以写代码验证的对象，并把自洽性解释为一种对推理路径的边缘化。
+
+\subsection{完整推导}
+
+\subsubsection{LoRA 的前向与反向}
+
+设一个线性层的预训练权重为 $W_0\in\R^{d\times k}$（输出维 $d$，输入维 $k$），输入 $\bm x\in\R^{k}$。LoRA 把输出写成
+\begin{equation}
+\bm h=W_0\bm x+s\,BA\bm x,\qquad B\in\R^{d\times r},\ A\in\R^{r\times k},\ s=\frac{\alpha}{r}.
+\label{eq:adv-13-lora}
+\end{equation}
+记上游传来的梯度为 $\bm g=\partial\mathcal L/\partial\bm h\in\R^{d}$，中间量 $\bm u=A\bm x\in\R^{r}$。由 $\bm h$ 对 $B$ 是线性的，$\partial h_i/\partial B_{ij}=s\,u_j$，所以
+\begin{equation}
+\frac{\partial\mathcal L}{\partial B}=s\,\bm g\,\bm u^{\top}=s\,\bm g\,(A\bm x)^{\top}.
+\label{eq:adv-13-gradB}
+\end{equation}
+再对 $A$ 求导：$\bm h$ 通过 $\bm u$ 依赖 $A$，$\partial\mathcal L/\partial\bm u=s\,B^{\top}\bm g$，而 $\bm u=A\bm x$ 对 $A$ 的导数与普通线性层相同，于是
+\begin{equation}
+\frac{\partial\mathcal L}{\partial A}=s\,B^{\top}\bm g\,\bm x^{\top}.
+\label{eq:adv-13-gradA}
+\end{equation}
+$W_0$ 被冻结，不计算 $\partial\mathcal L/\partial W_0$；但为了把梯度传到更低的层，仍然要计算 $\partial\mathcal L/\partial\bm x=W_0^{\top}\bm g+s\,A^{\top}B^{\top}\bm g$。
+
+\paragraph{为什么一个初始化为零、另一个随机？} LoRA 令 $B=0$、$A$ 随机。这样 \eqref{eq:adv-13-lora} 在初始时恰好等于原模型（训练从预训练点出发）。由 \eqref{eq:adv-13-gradA}，$B=0$ 时 $\partial\mathcal L/\partial A=0$；由 \eqref{eq:adv-13-gradB}，只要 $A\bm x\neq0$，$\partial\mathcal L/\partial B\neq0$。所以第一步只有 $B$ 在动，之后两者一起动。若 $A,B$ 都为零，两式的梯度永远为零，参数卡死在鞍点；若两者都随机，初始时模型就已经被扰动，失去“从原模型出发”的保证。
+
+\subsubsection{缩放因子 $\alpha/r$ 的作用}
+
+为什么要乘 $s=\alpha/r$，而不是把它吸收进学习率？考虑用 Adam 训练：Adam 每一步对每个参数的更新量大约是学习率 $\eta$ 量级，和梯度的绝对大小无关。第一步之后 $B$ 的每个元素约为 $\pm\eta$，而 $\bm u=A\bm x$ 的每个分量是 $O(1)$。于是 $(BA\bm x)_i=\sum_{j=1}^{r}B_{ij}u_j$ 是 $r$ 项之和；由于 Adam 的更新方向与 $\bm g\bm u^\top$ 的符号一致，这 $r$ 项符号相关、不会相互抵消，总量随 $r$ 线性增长，约为 $r\eta$。乘上 $1/r$ 后，模型输出的初始变化量大致与 $r$ 无关。这样做实验时换 $r$ 不必重新调学习率，只需固定 $\alpha$（常取 $\alpha=r$ 或 $2r$）。后来的 rsLoRA 工作从训练稳定性的角度论证，在 $r$ 很大时应改用 $\alpha/\sqrt r$；这说明 $\alpha/r$ 是一个经验上好用的约定，而不是定理。
+
+\subsubsection{低秩为什么够用：Eckart--Young 视角}
+
+$BA$ 的秩不超过 $r$。设全量微调得到的“理想更新”是 $\Delta W^\star$，奇异值为 $\sigma_1\ge\sigma_2\ge\cdots$。Eckart--Young--Mirsky 定理说，在所有秩不超过 $r$ 的矩阵中，与 $\Delta W^\star$ 的 Frobenius 距离最小的是截断 SVD，误差为
+\begin{equation}
+\min_{\operatorname{rank}(M)\le r}\|\Delta W^\star-M\|_F=\Big(\sum_{i>r}\sigma_i^2\Big)^{1/2}.
+\label{eq:adv-13-ey}
+\end{equation}
+因此 LoRA 好用的前提是：$\Delta W^\star$ 的奇异值衰减得很快。Aghajanyan 等人（2020）的“内在维度”实验从另一个方向支持这一点：在一个很低维的随机子空间里优化，就能达到全量微调的大部分效果。后面的代码会直接展示：真实更新是秩 2 时，用 $r=4$ 学到的 $sBA$ 只有 2 个明显非零的奇异值。
+
+\subsubsection{合并与切换}
+
+训练结束后令 $W'=W_0+sBA$。由矩阵乘法的分配律，对任意 $\bm x$ 都有 $W'\bm x=W_0\bm x+sBA\bm x$，所以合并后的输出与未合并时\textbf{在数学上完全相同}，推理时没有额外的计算。在浮点数中两种计算的舍入顺序不同，会有约 $10^{-7}$（fp32）的差异；在 bf16 下差异更大。如果基座被量化成 4 比特（如 QLoRA），$W_0+sBA$ 需要重新量化，合并就不再是无损的。多任务部署时可以存一份 $W_0$ 和多组 $(A_t,B_t)$，按需加上或减去 $sB_tA_t$。
+
+\subsubsection{自洽性：对推理路径做边缘化}
+
+把思维链看成隐变量：模型先生成推理过程 $z$，再给出答案 $y$。我们真正关心的是答案的边缘概率
+\begin{equation}
+p(y\mid x)=\sum_{z}p(z,y\mid x).
+\label{eq:adv-13-marg}
+\end{equation}
+贪心解码近似地寻找联合分布的众数 $\argmax_{z,y}p(z,y\mid x)$，这和边缘分布的众数 $\argmax_y p(y\mid x)$ 可以不同。例如：一条推理路径以概率 $0.3$ 得到答案 7；另外三条不同的路径各以概率 $0.2$ 得到答案 9。贪心会选 7，但 $p(9\mid x)=0.6>0.3$。
+
+自洽性独立采样 $N$ 条 $(z_i,y_i)\sim p(\cdot\mid x)$，用频率 $\hat p(y)=\frac1N\sum_i\mathbb 1[y_i=y]$ 估计 \eqref{eq:adv-13-marg}。$\hat p(y)$ 是 $p(y\mid x)$ 的无偏估计，方差为 $p(1-p)/N$；多数投票就是对这个蒙特卡洛估计取 $\argmax$。（实际采样常用温度 $<1$ 或 top-$k$，此时估计的是一个被“锐化”了的分布，但思路相同。）
+
+多数投票出错的概率随 $N$ 指数下降。只看两个候选答案 $y_1,y_2$，设 $p_1>p_2$，令 $X_i=\mathbb 1[y_i=y_1]-\mathbb 1[y_i=y_2]\in[-1,1]$，$\mathbb E X_i=\mu=p_1-p_2$。投票输给 $y_2$（或打平）当且仅当 $\sum_iX_i\le0$。由 Hoeffding 不等式（每个 $X_i$ 的取值区间宽度为 2）：
+\begin{equation}
+P\Big(\sum_{i=1}^{N}X_i\le0\Big)\le\exp\Big(-\frac{2(N\mu)^2}{N\cdot 2^2}\Big)=\exp\Big(-\frac{N\mu^2}{2}\Big).
+\label{eq:adv-13-hoeff}
+\end{equation}
+反过来，如果模型最常给出的答案本身就是错的，投票越多只会越确定地选错。自洽性提升的是“把模型已有的倾向读准”，而不能凭空创造正确性。
+
+\subsection{复杂度分析}
+
+\paragraph{单个矩阵} 对 $W\in\R^{d\times k}$：全量微调训练 $dk$ 个参数；LoRA 训练 $r(d+k)$ 个；瓶颈维为 $m$ 的 Adapter（降维 + 升维，带偏置）训练 $2dm+d+m$ 个（这里 $d=k$）。前向多出的计算：LoRA 每个词元多 $r(d+k)$ 次乘加（合并后为 0）；Adapter 多 $2dm$ 次，而且是\textbf{串行}插入的新层，无法合并，推理时会增加延迟。
+
+\paragraph{一个 7B 级模型} 设 $d=4096$，32 层。按 LoRA 原文的做法只在 $W_q,W_v$ 上加 $r=8$：每个矩阵 $2\times4096\times8=65{,}536$，每层两个，共 $32\times131{,}072=4{,}194{,}304\approx4.2$M 个参数。若每层插两个 $m=64$ 的 Adapter：每个 $2\times4096\times64+4096+64=528{,}448$，共 $64\times528{,}448\approx33.8$M。前缀长度 10 的 Prefix tuning：每层 $2\times10\times4096$ 个键值向量元素，共约 2.6M（还会占用上下文长度）；Prompt tuning 只有 $10\times4096=40{,}960$ 个。
+
+\paragraph{显存账本} 用 Adam 和混合精度做全量微调时，常见的估算是每个参数约 16 字节：bf16 权重 2、bf16 梯度 2、fp32 主权重 4、Adam 的两个动量 $4+4$。7B 模型就是约 112\,GB，还不算激活值。LoRA 下冻结的 $W_0$ 只需 bf16 存储（约 14\,GB），梯度和优化器状态只针对 4.2M 个参数（约 67\,MB）。
+
+\begin{center}
+\begin{tabular}{lrrl}
+\toprule
+方法（7B 示例） & 可训练参数 & 权重+梯度+优化器状态 & 推理额外开销\\
+\midrule
+全量微调 & 7B & $\approx$112\,GB & 无\\
+Adapter（$m=64$） & 33.8M & $\approx$14\,GB + 0.5\,GB & 串行小层，有延迟\\
+LoRA（$W_q,W_v$，$r=8$） & 4.2M & $\approx$14\,GB + 67\,MB & 合并后为零\\
+Prompt tuning（10 个向量） & 41K & $\approx$14\,GB & 占用 10 个位置\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{激活值和反向计算} LoRA 并不显著减少激活值显存：要把梯度传到最底层的 $A,B$，仍需对整个网络做反向传播，保存每层的激活。反向传播对一个线性层通常包括两部分：对输入的梯度和对权重的梯度，各约等于一次前向的计算量。冻结 $W_0$ 省掉了后者，所以每步训练的计算量大约从“$1$ 前向 $+2$ 前向”降到“$1+1$”，约为全量微调的 $2/3$。
+
+\paragraph{自洽性} 采样 $N$ 条长度为 $T$ 的推理链，解码成本是单次的 $N$ 倍，即 $O(NT)$ 个生成步；提示部分的 KV 缓存可以在 $N$ 条链之间共享。
+
+\subsection{PyTorch 实现}
+
+下面的代码把一个冻结的 \texttt{nn.Linear} 包装成 LoRA 层，在一个玩具回归任务上训练：目标权重等于“预训练”权重加一个秩 2 的改动。代码检查三件事：只有 $A,B$ 可训练；训练前后 $W_0$ 一字不变；合并后的输出与未合并时一致。
+
+\begin{lstlisting}
+import torch
+import torch.nn as nn
+
+torch.manual_seed(0)
+
+class LoRALinear(nn.Module):
+    """Wrap a frozen nn.Linear: y = x W^T + b + (alpha/r) * x A^T B^T."""
+    def __init__(self, base: nn.Linear, r: int = 4, alpha: float = 8.0):
+        super().__init__()
+        self.base = base
+        for p in self.base.parameters():
+            p.requires_grad_(False)              # freeze W and b
+        d_out, d_in = base.weight.shape
+        self.r, self.scale = r, alpha / r
+        self.A = nn.Parameter(torch.randn(r, d_in) / d_in ** 0.5)  # random init
+        self.B = nn.Parameter(torch.zeros(d_out, r))               # zero init
+        self.merged = False
+
+    def forward(self, x):
+        y = self.base(x)
+        if not self.merged:
+            y = y + self.scale * (x @ self.A.t()) @ self.B.t()
+        return y
+
+    @torch.no_grad()
+    def merge(self):
+        # fold the low-rank update into W: no extra cost at inference
+        self.base.weight += self.scale * self.B @ self.A
+        self.merged = True
+
+# Toy task: a "pretrained" layer W0; the new task needs W0 + a rank-2 change.
+d_in, d_out, n = 64, 32, 512
+base = nn.Linear(d_in, d_out)
+W_task = base.weight.detach() + 0.5 * torch.randn(d_out, 2) @ torch.randn(2, d_in) / 8
+X = torch.randn(n, d_in)
+Y = X @ W_task.t() + base.bias.detach()
+
+model = LoRALinear(base, r=4, alpha=8.0)
+trainable = [name for name, p in model.named_parameters() if p.requires_grad]
+n_train = sum(p.numel() for p in model.parameters() if p.requires_grad)
+n_all = sum(p.numel() for p in model.parameters())
+print("trainable tensors:", trainable)
+print("trainable params: %d of %d (%.1f%%)" % (n_train, n_all, 100 * n_train / n_all))
+
+W_before = model.base.weight.detach().clone()
+opt = torch.optim.Adam([model.A, model.B], lr=1e-2)
+for step in range(301):
+    loss = ((model(X) - Y) ** 2).mean()
+    opt.zero_grad(); loss.backward(); opt.step()
+    if step in (0, 25, 50, 100, 300):
+        print("step %3d  mse %.2e" % (step, loss.item()))
+
+print("frozen W unchanged during training:", torch.equal(W_before, model.base.weight))
+delta = (model.scale * model.B @ model.A).detach()
+print("singular values of learned update:", [round(s, 3) for s in torch.linalg.svdvals(delta)[:5].tolist()])
+
+x_test = torch.randn(8, d_in)
+with torch.no_grad():
+    y_unmerged = model(x_test)
+    model.merge()
+    y_merged = model(x_test)
+print("max |merged - unmerged| = %.2e" % (y_merged - y_unmerged).abs().max().item())
+\end{lstlisting}
+
+实际运行（CPU，PyTorch 2.x）得到的输出：
+\begin{lstlisting}
+trainable tensors: ['A', 'B']
+trainable params: 384 of 2464 (15.6%)
+step   0  mse 3.79e-01
+step  25  mse 4.93e-02
+step  50  mse 2.98e-03
+step 100  mse 1.42e-05
+step 300  mse 4.74e-08
+frozen W unchanged during training: True
+singular values of learned update: [3.239, 1.537, 0.0, 0.0, 0.0]
+max |merged - unmerged| = 5.36e-07
+\end{lstlisting}
+几点观察：(1) 可训练的只有 \texttt{A}、\texttt{B}，共 $4\times(64+32)=384$ 个参数；这个玩具层很小，所以占比 15.6\% 看起来不低，换成 $4096\times4096$ 的矩阵就只有约 0.2\%。(2) 均方误差在 100 步内降到 $10^{-5}$ 量级，冻结的权重逐位不变。(3) 虽然给了秩 4 的容量，学到的更新只有 2 个非零奇异值，正好是任务真实改动的秩，呼应 \eqref{eq:adv-13-ey}。(4) 合并前后的最大差异约 $5\times10^{-7}$，是 fp32 舍入误差。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Hu et al. (2021). LoRA: Low-Rank Adaptation of Large Language Models}]
+\textbf{链接}：\href{https://arxiv.org/abs/2106.09685}{arXiv:2106.09685}（ICLR 2022）\par
+\textbf{问题}：对 GPT-3 175B 这样的模型做全量微调，每个任务都要存一份完整副本，显存也难以承受；Adapter 会增加推理延迟，前缀类方法占用序列长度且不易优化。\par
+\textbf{核心想法}：冻结预训练权重，把权重的改变量写成低秩乘积 $BA$，$B$ 零初始化，输出乘 $\alpha/r$。\par
+\textbf{怎么做}：主要实验只在注意力的 $W_q,W_v$ 上加 LoRA；在 RoBERTa、DeBERTa、GPT-2 和 GPT-3 上与全量微调、Adapter、前缀微调等比较。\par
+\textbf{结果}：论文报告，在 GPT-3 175B 上可训练参数减少约一万倍、显存需求约为原来的三分之一，效果与全量微调相当或更好；很小的秩（甚至 $r=1,2$）在一些任务上就够用。论文还分析了不同 $r$ 学到的子空间高度重合，以及 $\Delta W$ 倾向于放大 $W$ 中原本不突出的方向。\par
+\textbf{局限与后续}：秩、作用在哪些矩阵上都要人工选择（AdaLoRA 等试图自动化）；不同任务的 LoRA 若已合并，就不能在同一个批次里混合服务；后续研究（如 Biderman 等 2024）指出 LoRA 在需要学习大量新知识的任务上不如全量微调，但遗忘也更少。QLoRA 把它与 4 比特量化结合，使单卡微调大模型成为可能。\par
+\textbf{阅读重点}：第 4 节的方法与初始化；第 7 节对 $\Delta W$ 的秩与子空间的分析。
+\end{paperbox}
+
+\begin{paperbox}[title={Brown et al. (2020). Language Models are Few-Shot Learners}]
+\textbf{链接}：\href{https://arxiv.org/abs/2005.14165}{arXiv:2005.14165}（NeurIPS 2020）\par
+\textbf{问题}：预训练 + 微调需要每个任务的标注数据；能否只靠提示里的说明和几个示例完成新任务？\par
+\textbf{核心想法}：把模型规模推到 1750 亿参数，系统地评测零样本、单样本、少样本三种上下文学习设置，完全不更新参数。\par
+\textbf{怎么做}：训练一系列规模从约 1 亿到 1750 亿的自回归 Transformer，在翻译、问答、完形填空、算术、新词使用等几十个任务上评测。\par
+\textbf{结果}：论文报告，少样本性能随模型规模增长得比零样本更快，大模型在不少任务上接近当时微调模型的水平；同时在自然语言推理、部分阅读理解任务上仍明显落后。\par
+\textbf{局限与后续}：论文本身就讨论了测试集污染、成本以及偏见与滥用风险；“少样本”对示例的顺序和格式很敏感，后续工作（如本章入门部分提到的 Min 等人 2022）研究了上下文学习到底学到了什么。\par
+\textbf{阅读重点}：图 1.2 与图 3.x 中“随规模变化”的曲线；第 5 节局限性和第 6 节社会影响。
+\end{paperbox}
+
+\begin{paperbox}[title={Wei et al. (2022). Chain-of-Thought Prompting Elicits Reasoning in Large Language Models}]
+\textbf{链接}：\href{https://arxiv.org/abs/2201.11903}{arXiv:2201.11903}（NeurIPS 2022）\par
+\textbf{问题}：大模型在多步算术、常识和符号推理上表现不佳，单纯扩大规模提升有限。\par
+\textbf{核心想法}：在少样本示例中写出中间推理步骤，让模型模仿“先推理、再作答”。\par
+\textbf{怎么做}：在 GSM8K 等数学应用题、常识推理和符号操作任务上，对比标准少样本提示和思维链提示，覆盖多种规模的模型。\par
+\textbf{结果}：论文报告，思维链的收益在小模型上几乎没有，到约千亿参数量级才明显出现；用 PaLM 540B 加思维链在 GSM8K 上取得了当时的最好成绩。\par
+\textbf{局限与后续}：生成的推理链未必忠实反映模型真实的计算过程；小模型会写出流畅但错误的推理。后续的自洽性（Wang 等，\href{https://arxiv.org/abs/2203.11171}{arXiv:2203.11171}）、零样本“一步步想”（Kojima 等 2022）和思维树都建立在它之上。\par
+\textbf{阅读重点}：消融实验（只给方程、只加省略号等）说明“自然语言的中间步骤”本身有用，而不仅是多生成了几个词。
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+（推导）设 LoRA 层按 \eqref{eq:adv-13-lora} 初始化：$B=0$，$A$ 随机。(a) 证明第一次反向传播后 $\partial\mathcal L/\partial A=0$。(b) 若改为 $A=0$、$B$ 随机，会怎样？(c) 若 $A=B=0$ 呢？
+\end{exercise}
+\begin{solution}
+(a) 由 \eqref{eq:adv-13-gradA}，$\partial\mathcal L/\partial A=sB^\top\bm g\bm x^\top$，$B=0$ 时为零。(b) 对称地，$\partial\mathcal L/\partial B=s\bm g(A\bm x)^\top=0$，而 $\partial\mathcal L/\partial A=sB^\top\bm g\bm x^\top\neq0$；同样从原模型出发，也能训练，只是先动的变成了 $A$。(c) 两个梯度都恒为零，梯度下降永远不会离开这一点：$(A,B)=(0,0)$ 是损失函数关于 $(A,B)$ 的一个驻点（鞍点）。
+\end{solution}
+
+\begin{exercise}
+（计算）LLaMA-7B 的 MLP 上投影矩阵形状为 $4096\times11008$。(a) 用 $r=16$ 的 LoRA，可训练参数有多少，占这个矩阵的百分之几？(b) 按“每个可训练参数 16 字节”估算，7B 模型全量微调的权重、梯度和优化器状态共多少显存？
+\end{exercise}
+\begin{solution}
+(a) $r(d+k)=16\times(4096+11008)=16\times15104=241{,}664$；矩阵本身 $4096\times11008=45{,}088{,}768$；比例约 $0.536\%$。(b) $7\times10^9\times16$ 字节 $=1.12\times10^{11}$ 字节 $\approx112$\,GB，还不含激活值；这就是为什么全量微调 7B 模型通常需要多张 80\,GB 显卡或 ZeRO 一类的分片技术。
+\end{solution}
+
+\begin{exercise}
+（计算）一个模型对某题的答案分布是：正确答案 $0.5$，错误答案甲 $0.3$，错误答案乙 $0.2$。(a) 采样 $N=3$ 次做多数投票，平局时随机挑一个，正确率是多少？(b) 只比较正确答案与错误答案甲，用 \eqref{eq:adv-13-hoeff} 求让“投票输给甲”的概率上界不超过 $0.05$ 所需的 $N$。
+\end{exercise}
+\begin{solution}
+(a) 三票全对：$0.5^3=0.125$。恰好两票对：$3\times0.5^2\times0.5=0.375$。恰好一票对且另两票分别是甲和乙：排列数 $3!=6$，概率 $6\times0.5\times0.3\times0.2=0.18$，三方平局，随机挑中正确答案的概率为 $1/3$，贡献 $0.06$。其他情况都输。合计 $0.125+0.375+0.06=0.56$，高于单次采样的 $0.5$。(b) $\mu=0.5-0.3=0.2$，要求 $\exp(-N\mu^2/2)\le0.05$，即 $N\ge2\ln20/0.04\approx149.8$，取 $N=150$。这个界很松：实际需要的 $N$ 要小得多，但它说明了“指数下降”的趋势。
+\end{solution}
+
+\begin{exercise}
+（推导）两个任务分别训练了 LoRA：$s_1B_1A_1$（秩 $r_1$）和 $s_2B_2A_2$（秩 $r_2$）。(a) 证明把两者同时加到 $W_0$ 上等价于一个秩不超过 $r_1+r_2$ 的 LoRA，并写出对应的 $B,A$。(b) 一般能否用一个秩为 $\max(r_1,r_2)$ 的 LoRA 精确表示？(c) 为什么基座为 4 比特量化时“合并”不是无损的？
+\end{exercise}
+\begin{solution}
+(a) 令 $B=[\,s_1B_1\ \ s_2B_2\,]\in\R^{d\times(r_1+r_2)}$，$A=\begin{bmatrix}A_1\\A_2\end{bmatrix}\in\R^{(r_1+r_2)\times k}$，则 $BA=s_1B_1A_1+s_2B_2A_2$（分块乘法），秩 $\le r_1+r_2$。(b) 一般不能：两个更新的列空间不重合时，和的秩可以达到 $r_1+r_2$，超过 $\max(r_1,r_2)$。(c) 量化权重只能取有限个离散值。$W_0+sBA$ 一般不在这个网格上，存回 4 比特时要重新取整，所以合并后的输出与“量化 $W_0$ + 全精度 LoRA 分支”不完全相同；常见做法是先把基座反量化为 bf16 再合并。
+\end{solution}
+
+\begin{exercise}
+（编程）写一个函数 \texttt{add\_lora(model, names, r, alpha)}，把 \texttt{model} 中名字以 \texttt{names} 里任一字符串结尾的 \texttt{nn.Linear} 全部替换成上文的 \texttt{LoRALinear}，并冻结其余所有参数。
+\end{exercise}
+\begin{solution}
+关键是先收集所有目标子模块，再用 \texttt{setattr} 原地替换（边遍历边修改容易出错）：
+\begin{lstlisting}
+def add_lora(model, names=("q_proj", "v_proj"), r=8, alpha=16.0):
+    for p in model.parameters():
+        p.requires_grad_(False)          # freeze everything first
+    targets = [(parent, name, child)
+               for parent in model.modules()
+               for name, child in parent.named_children()
+               if isinstance(child, nn.Linear) and name.endswith(names)]
+    for parent, name, child in targets:  # replace after collecting
+        setattr(parent, name, LoRALinear(child, r, alpha))
+    return model
+\end{lstlisting}
+注意先冻结、后替换：新建的 \texttt{A}、\texttt{B} 默认 \texttt{requires\_grad=True}，不会被前面的循环冻结。可以用 \texttt{sum(p.numel() for p in model.parameters() if p.requires\_grad)} 检查数量是否等于 $\sum r(d+k)$。
+\end{solution}
+
+\begin{exercise}
+（开放）LoRA 大幅减少了优化器状态，但几乎不减少激活值显存。(a) 解释原因。(b) 在长序列微调中，显存的主要瓶颈会变成什么？可以用哪些办法缓解？
+\end{exercise}
+\begin{solution}
+(a) 计算 $\partial\mathcal L/\partial A$ 需要该层的输入 $\bm x$；要得到低层的梯度，还要把 $\bm g$ 反向传过所有上层，而这需要各层保存的激活（注意力概率、MLP 的中间值等）。这些和参数是否冻结无关。(b) 激活值随批大小和序列长度线性增长（若显式存储注意力矩阵，还随长度平方增长），长序列时会远超 LoRA 的参数开销。缓解办法：梯度检查点（用重算换显存）、FlashAttention 一类不存完整注意力矩阵的实现、减小微批量配合梯度累积、把基座量化（QLoRA）以腾出空间。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Houlsby 等（2019），Adapter：\href{https://arxiv.org/abs/1902.00751}{arXiv:1902.00751}。
+  \item Li \& Liang（2021），Prefix-Tuning：\href{https://arxiv.org/abs/2101.00190}{arXiv:2101.00190}。
+  \item Dettmers 等（2023），QLoRA：\href{https://arxiv.org/abs/2305.14314}{arXiv:2305.14314}。
+  \item Aghajanyan 等（2020），微调的内在维度：\href{https://arxiv.org/abs/2012.13255}{arXiv:2012.13255}。
+  \item Hugging Face PEFT 库文档：\href{https://huggingface.co/docs/peft}{huggingface.co/docs/peft}。
+\end{itemize}

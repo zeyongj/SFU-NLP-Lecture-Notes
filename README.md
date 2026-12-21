@@ -5,8 +5,8 @@ Beginner-friendly notes for two SFU courses taught by Angel Xuan Chang in Spring
 - **CMPT 413/713 Natural Language Processing** — [schedule](https://angelxuanchang.github.io/nlp-class/schedule.html)
 - **CMPT 839 Advanced NLP and Understanding** — [course page](https://angelxuanchang.github.io/cmpt839/sp2026) (no slides published; notes follow the syllabus readings)
 
-📄 **中文版 PDF：[`nlp-lecture-notes.pdf`](nlp-lecture-notes.pdf)**（129 页）
-📄 **English edition PDF: [`nlp-lecture-notes-en.pdf`](nlp-lecture-notes-en.pdf)** (134 pages, source in [`en/`](en/))
+📄 **中文版 PDF：[`nlp-lecture-notes.pdf`](nlp-lecture-notes.pdf)**（335 页）
+📄 **English edition PDF: [`nlp-lecture-notes-en.pdf`](nlp-lecture-notes-en.pdf)** (331 pages, source in [`en/`](en/))
 
 ## 内容
 
@@ -22,17 +22,38 @@ Beginner-friendly notes for two SFU courses taught by Angel Xuan Chang in Spring
 
 写作原则：读者设定为刚高中毕业；先讲直觉、再讲公式；数学现用现教；每章有“动手算一算”的小例子和小结。
 
+### 从入门到精通：每章的进阶部分
+
+第 1–24 章在入门讲解之后各有一节“进阶”（English: “Advanced”），面向具备线性代数、微积分和概率基础的读者：
+
+- **完整推导**：正文只给结论的公式一步步推出来
+- **复杂度分析**：时间与内存开销
+- **PyTorch 实现**：可直接运行的小程序，文中数字来自实际运行（代码在 [`code/`](code/)，按章节编号存放）
+- **论文精读**：每章 3 篇必读论文
+- **习题与答案**：每章 6 道，含推导、计算和编程
+
+第一遍可以跳过所有进阶部分。
+
 每章末尾的“三位导师怎么看”是根据 Christopher Manning、Geoffrey Hinton、Yann LeCun 公开发表的研究和公开观点写的综合点评，**不是他们本人的评论**。
 
 ## 知识图谱
 
-`graph/concepts.json` 是唯一的数据源（100 个概念、118 条带标签的关系），其余文件由脚本生成：
+`graph/concepts.json` 是唯一的数据源（137 个概念、192 条带标签的关系），其余文件由脚本生成：
 
 - `graph/knowledge_graph.svg` / `.pdf`：全图（SVG 可在浏览器中放大）
 - `graph/part1–3.svg` / `.pdf`：三个分区的放大图
 - `graph/knowledge_graph.graphml`：可导入 Gephi、yEd、Cytoscape、NetworkX
 - `graph/*.dot`：Graphviz 源文件
 - 文件名带 `_en` 的是英文标签版本（English-labelled versions end in `_en`, e.g. `graph/knowledge_graph_en.svg`）
+
+## 运行代码
+
+```bash
+pip install torch numpy
+python3 code/15/dpo_toy.py     # 例如：第 15 章的 DPO 玩具实验
+```
+
+所有脚本只用 CPU，几秒到二十秒内跑完。文件名以 `ex_` 开头的是习题答案里的代码片段。
 
 ## 编译
 

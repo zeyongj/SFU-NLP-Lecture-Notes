@@ -1,0 +1,287 @@
+\advsection{语言的统计规律、信息论与形式语言}
+\label{sec:adv-02}
+
+本节假设你熟悉概率、对数和基本的极限运算，并已读过本章入门部分（尤其是“长尾与稀疏”一条和 ELIZA 的介绍）。入门部分说语言“难”；这里我们把“难”变成可以计算的量：词频服从什么规律（Zipf 与 Heaps 定律），语言到底有多少“不确定性”（熵率与 Shannon 的估计），以及从形式语言的角度看，不同模型能表达多复杂的结构（Chomsky 层级）。
+
+\subsection{完整推导}
+
+\paragraph{1. Zipf 定律与“头部词覆盖率”。}
+把词按频率从高到低排序，第 $r$ 名的相对频率记为 $f(r)$。\textbf{Zipf 定律}（Zipf's law）说
+\begin{equation}
+f(r)=\frac{C}{r^{s}},\qquad s\approx1 ,
+\label{eq:adv-02-zipf}
+\end{equation}
+两边取对数得 $\log f(r)=\log C-s\log r$：在双对数坐标里是一条斜率为 $-s$ 的直线，这正是代码里拟合的方式。
+
+设词表大小为 $N$、$s=1$。由 $\sum_{r=1}^Nf(r)=1$ 得 $C=1/H_N$，其中 $H_N=\sum_{r=1}^N\frac1r$ 是调和数。因为 $\frac1r$ 是递减函数，可以用积分夹住它：$\ln(N+1)\le H_N\le1+\ln N$；更精确地 $H_N=\ln N+\gamma+O(1/N)$，$\gamma\approx0.5772$ 是欧拉常数。于是最常见的 $k$ 个词覆盖的文本比例为
+\begin{equation}
+\mathrm{cover}(k)=\frac{H_k}{H_N}\approx\frac{\ln k+\gamma}{\ln N+\gamma}.
+\label{eq:adv-02-cover}
+\end{equation}
+例如 $N=50{,}000$、$k=100$：$H_{100}\approx5.187$，$H_{50000}\approx11.397$，覆盖率约 $45\%$。只有 100 个词，就占了将近一半的文本！反过来，剩下的 49{,}900 个词分享另一半，每个都很罕见，这就是稀疏问题的数学根源。还要注意分母随 $N$ 以 $\ln N$ 的速度增长而没有上界：$s=1$ 时，词表越大，头部词的份额越小，长尾永远“拖”着。
+
+\paragraph{2. Heaps 定律，以及它和 Zipf 的关系。}
+\textbf{Heaps 定律}（Heaps' law）描述“读了 $n$ 个词之后见过多少个不同的词”：
+\begin{equation}
+V(n)=K\,n^{\beta},\qquad 0<\beta<1 .
+\label{eq:adv-02-heaps}
+\end{equation}
+它可以从 Zipf 定律粗略推出。设词按概率 $p_r=Cr^{-s}$ 独立抽取（$s>1$，词表无限）。第 $r$ 名的词在 $n$ 次抽样中至少出现一次的概率是 $1-(1-p_r)^n$，所以
+\[
+\mathbb E[V(n)]=\sum_{r\ge1}\big[1-(1-p_r)^n\big].
+\]
+当 $np_r\gg1$ 时这一项接近 1，当 $np_r\ll1$ 时接近 $np_r$。分界点在 $np_r\approx1$，即 $r^*\approx(Cn)^{1/s}$。前 $r^*$ 个词几乎都见过了，贡献约 $r^*$；后面的项之和约为 $\sum_{r>r^*}nCr^{-s}\approx\frac{nC\,(r^*)^{1-s}}{s-1}=\frac{r^*}{s-1}$，也与 $r^*$ 同阶。所以
+\begin{equation}
+\mathbb E[V(n)]\propto n^{1/s},\qquad\text{即}\ \beta\approx1/s .
+\label{eq:adv-02-heaps-zipf}
+\end{equation}
+这只是渐近的启发式推导：真实文本不是独立抽样（同一主题会反复出现同一批词），语料也是混合的，所以实测的 $\beta$ 和 $1/s$ 往往对不上（下面的代码就是一例）。但定性结论是可靠的：\textbf{词表永远在增长，只是越来越慢}。因此无论语料多大，测试时都会遇到没见过的词，必须有 \texttt{<UNK>} 或子词切分。
+
+\paragraph{3. 语言的熵率与 Shannon 的 $F_N$。}
+把文本看成随机过程 $X_1,X_2,\dots$（$X_i$ 是字母或词）。它的\textbf{熵率}（entropy rate）定义为
+\[
+H=\lim_{n\to\infty}\frac1nH(X_1,\dots,X_n).
+\]
+Shannon 定义 $F_N=H(X_N\mid X_1,\dots,X_{N-1})$，即“已知前 $N-1$ 个符号时，下一个符号的不确定性”。两个关键事实：
+
+(a) \textbf{$F_N$ 单调不增。}因为“条件越多，熵不增”：$H(X\mid Y,Z)\le H(X\mid Y)$。证明：$H(X\mid Y)-H(X\mid Y,Z)=I(X;Z\mid Y)$ 是条件互信息，可以写成 KL 散度的期望，由上一章的吉布斯不等式非负。对平稳过程，$F_{N+1}=H(X_{N+1}\mid X_1,\dots,X_N)\le H(X_{N+1}\mid X_2,\dots,X_N)=F_N$，后一个等号用了平稳性（时间平移不改变分布）。
+
+(b) \textbf{$F_N\to H$。}由链式法则 $\frac1nH(X_1,\dots,X_n)=\frac1n\sum_{N=1}^{n}F_N$，这是单调序列 $F_N$ 的平均（Cesàro 平均），极限与 $F_N$ 的极限相同。
+
+(c) \textbf{任何模型都给出上界。}若模型 $q$ 对真实过程 $p$ 的每符号交叉熵为 $\frac1n\mathbb E_p[-\log q(X_1,\dots,X_n)]$，由上一章的 $H(p,q)=H(p)+D_{\mathrm{KL}}(p\|q)\ge H(p)$，它总是不小于熵率。所以\textbf{一个语言模型的每字符交叉熵（bits per character）越低，就给出了英语熵率越紧的上界}，这是“语言模型越好、压缩越好”的数学含义。
+
+Shannon 1951 年的实验让人逐个猜下一个字母，根据猜对所需次数的分布，得到英语（26 个字母加空格）在长上下文下大约每字母 $0.6$ 到 $1.3$ 比特的上下界估计；而完全不看上下文、只按字母等概率时 $F_0=\log_227\approx4.75$ 比特。差距说明：英语的大部分“字母”是可以从上下文预测的，冗余度很高。
+
+\paragraph{4. Chomsky 层级与“为什么 n-gram 不够”。}
+\textbf{Chomsky 层级}（Chomsky hierarchy）按生成规则的限制把形式语言分为四级，每级对应一种识别它的自动机：
+
+\begin{center}\small
+\begin{tabular}{llll}
+\toprule
+类型 & 语言类 & 识别器 & 一般的识别复杂度\\
+\midrule
+3 & 正则语言 & 有限状态自动机 & $O(n)$\\
+2 & 上下文无关语言 & 下推自动机（带一个栈） & $O(n^3)$（CKY，见第 19 章）\\
+1 & 上下文有关语言 & 线性有界自动机 & PSPACE 完全\\
+0 & 递归可枚举语言 & 图灵机 & 不可判定（只能半判定）\\
+\bottomrule
+\end{tabular}
+\end{center}
+包含关系为 正则 $\subsetneq$ 上下文无关 $\subsetneq$ 上下文有关 $\subsetneq$ 递归可枚举。n-gram 模型（以及任何只有有限个状态的模型，包括 HMM）本质上是概率化的有限状态机，只能表示正则语言的结构。
+
+关键推导：\textbf{$L=\{a^nb^n:n\ge0\}$ 不是正则语言。}用泵引理（pumping lemma）：若 $L$ 正则，则存在常数 $p$，使任何长度 $\ge p$ 的串 $w\in L$ 都能写成 $w=xyz$，满足 $|xy|\le p$、$|y|\ge1$，且对一切 $i\ge0$ 有 $xy^iz\in L$。取 $w=a^pb^p$。由 $|xy|\le p$，$y$ 只含 $a$，设 $y=a^k$，$k\ge1$。取 $i=2$ 得 $a^{p+k}b^p\notin L$，矛盾。直觉：有限状态机只有 $p$ 个状态，“数不清”任意多个 $a$。
+
+这和自然语言有什么关系？英语允许\textbf{中心嵌套}（center embedding）：“the rat [the cat [the dog chased] bit] died”。主语与动词像括号一样成对、嵌套，结构上类似 $a^nb^n$。所以在理想化的“允许任意深度”下，英语不是正则的，n-gram 原则上无法捕捉。（现实中人类很难理解超过两三层的中心嵌套，这也是 Manning 等人常提醒的“能力”与“表现”之分。）语言学界还发现了超出上下文无关的现象：Shieber（1985）用瑞士德语的交叉依存（cross-serial dependencies）论证了这一点，因此有人主张自然语言属于“轻度上下文有关”（mildly context-sensitive）一类。
+
+\subsection{复杂度分析}
+
+设语料共 $n$ 个词例（token）、$V$ 个词型（type）。
+\begin{itemize}
+  \item \textbf{统计词频}：用哈希表一遍扫描，期望 $O(n)$ 时间、$O(V)$ 内存；按频率排序 $O(V\log V)$。由 Heaps 定律，$V=O(n^\beta)$，内存随语料亚线性增长。
+  \item \textbf{测 Heaps 曲线}：一遍扫描时维护集合即可，$O(n)$ 时间。
+  \item \textbf{n-gram 表的大小}：不同 $N$-gram 的个数不超过 $\min(V^N,\,n-N+1)$。前者是组合上限（$V=50{,}000$、$N=3$ 时为 $1.25\times10^{14}$），后者是语料能提供的上限；实际值远小于前者，这正是稀疏性。
+  \item \textbf{插件（plug-in）熵估计}：$O(n)$ 时间和 $O(\#\text{不同 }N\text{-gram})$ 内存。但它有系统性的\textbf{向下偏差}：样本有限时，大量 $N$-gram 只出现一次，模型“以为”下一个词是确定的。$N$ 越大偏差越严重（见代码输出中的 $F_3$）。
+  \item \textbf{ELIZA 式规则匹配}：每条规则是一个正则表达式，对长度 $m$ 的输入、$R$ 条规则，最坏 $O(Rm)$（不含回溯的正则引擎），非常便宜；代价在于“写规则的人力”，而不是计算。
+\end{itemize}
+
+\subsection{代码实现：在内置文本上测 Zipf 与 Heaps}
+
+为了不依赖下载，我们用 Python 标准库若干模块的文档字符串（docstring）作为语料。程序做三件事：在双对数坐标上拟合 Zipf 指数 $s$；在 20 个对数间隔的前缀上拟合 Heaps 的 $K$ 与 $\beta$；计算插件估计的 $F_0$ 到 $F_3$（以词为单位）。
+
+\begin{lstlisting}
+# Zipf's and Heaps' laws, and plug-in n-gram entropies, measured on a
+# "built-in" corpus: the docstrings of a fixed list of stdlib modules.
+import importlib, inspect, math, re, sys
+from collections import Counter
+import numpy as np
+
+MODULES = ["os", "re", "json", "string", "random", "statistics", "itertools",
+           "functools", "collections", "typing", "argparse", "subprocess",
+           "threading", "logging", "datetime", "decimal", "fractions",
+           "pathlib", "shutil", "textwrap", "inspect", "difflib", "heapq",
+           "bisect", "csv", "zipfile", "tarfile", "socket", "unittest",
+           "email.message", "http.client", "urllib.request", "pydoc", "ast"]
+
+def docstrings():
+    for name in MODULES:
+        mod = importlib.import_module(name)
+        yield inspect.getdoc(mod) or ""
+        for _, obj in sorted(vars(mod).items()):
+            if (inspect.isfunction(obj) or inspect.isclass(obj)) and \
+               getattr(obj, "__module__", None) == mod.__name__:
+                yield inspect.getdoc(obj) or ""
+
+text = "\n".join(docstrings()).lower()
+tokens = re.findall(r"[a-z]+", text)
+N = len(tokens)
+freq = Counter(tokens)
+V = len(freq)
+print("python %d.%d: %d tokens, %d types" % (sys.version_info[:2] + (N, V)))
+print("top 10:", [w for w, _ in freq.most_common(10)])
+
+# Zipf: least-squares fit of log f = log C - s log r on ranks 1..1000
+f = np.array(sorted(freq.values(), reverse=True), dtype=float)
+r = np.arange(1, len(f) + 1)
+k = min(1000, len(f))
+slope, icept = np.polyfit(np.log(r[:k]), np.log(f[:k]), 1)
+print("Zipf exponent s = %.3f" % -slope)
+top100 = f[:100].sum() / N
+print("top-100 types cover %.1f%% of tokens" % (100 * top100))
+hapax = sum(1 for c in freq.values() if c == 1)
+print("hapax legomena: %d types (%.1f%% of types)" % (hapax, 100 * hapax / V))
+
+# Heaps: V(n) = K n^beta, fit on 20 log-spaced prefixes
+seen, growth = set(), []
+checkpoints = set(np.unique(np.logspace(2, math.log10(N), 20).astype(int)))
+for i, w in enumerate(tokens, 1):
+    seen.add(w)
+    if i in checkpoints:
+        growth.append((i, len(seen)))
+n_arr, v_arr = np.array(growth, dtype=float).T
+beta, logK = np.polyfit(np.log(n_arr), np.log(v_arr), 1)
+print("Heaps: K = %.2f, beta = %.3f" % (math.exp(logK), beta))
+
+# Plug-in conditional entropies F_0..F_3 (bits per word)
+def cond_entropy(n):
+    if n == 0:
+        return math.log2(V)
+    grams = Counter(tuple(tokens[i:i + n]) for i in range(N - n + 1))
+    ctx = Counter()
+    for g, c in grams.items():
+        ctx[g[:-1]] += c
+    tot = sum(grams.values())
+    return -sum(c / tot * math.log2(c / ctx[g[:-1]]) for g, c in grams.items())
+
+for n in range(4):
+    print("F_%d = %.2f bits/word" % (n, cond_entropy(n)))
+\end{lstlisting}
+
+在 Python 3.13 上实际运行（不到 1 秒）的输出为（换一个 Python 版本，文档字符串会变，数字也会略有不同）：
+\begin{lstlisting}[language={},numbers=none]
+python 3.13: 43418 tokens, 3538 types
+top 10: ['the', 'a', 'is', 'to', 'of', 'and', 'be', 'for', 'if', 'in']
+Zipf exponent s = 0.977
+top-100 types cover 52.1% of tokens
+hapax legomena: 1238 types (35.0% of types)
+Heaps: K = 2.81, beta = 0.676
+F_0 = 11.79 bits/word
+F_1 = 9.20 bits/word
+F_2 = 4.19 bits/word
+F_3 = 1.03 bits/word
+\end{lstlisting}
+
+怎么读这些数字：
+\begin{itemize}
+  \item 拟合的 Zipf 指数 $s\approx0.98$，非常接近经典的 1。前 100 个词覆盖了约 52\% 的词例，与 \eqref{eq:adv-02-cover} 预测的量级一致（这份语料词表较小，所以覆盖率更高）。
+  \item 约 35\% 的词型只出现一次（hapax legomena），长尾一目了然。
+  \item Heaps 的 $\beta\approx0.68$，而 $1/s\approx1.02$，两者对不上。这正是推导 2 里说的：$\beta\approx1/s$ 只是 $s>1$、独立抽样时的渐近结论；这份语料是几十个模块的拼接，每换一个模块就涌入一批新术语，又远未到“渐近”。
+  \item $F_N$ 随 $N$ 单调下降，符合推导 3(a)。但 $F_3\approx1.03$ 比特/词低得不可信：4 万多个词例里绝大多数三元组只出现一次，插件估计把它们当成“确定的”。这是稀疏造成的估计偏差，不是语言真的那么好预测。要得到可靠的熵估计，需要平滑过的模型在\textbf{留出}数据上测交叉熵（第 3 章）。
+\end{itemize}
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Shannon (1951). Prediction and Entropy of Printed English}]
+\textbf{问题}：英语书面文本的熵（每字母的信息量）到底是多少？\par
+\textbf{核心思想}：人是极好的“语言模型”。让受试者在看到前文后逐个猜下一个字母，记录猜对需要几次，这串数字本身就是原文的一种编码，从它的分布可以推出熵的上下界。\par
+\textbf{怎么做}：先用字母、二元组、三元组以及单词的统计计算 $F_N$；再做人类猜测实验，前文长度从几个字母到约 100 个字母。\par
+\textbf{为什么有名}：给出了被广泛引用的估计：在长上下文下，英语约为每字母 $0.6$ 到 $1.3$ 比特（26 个字母加空格的字母表）。它也是“用预测来度量语言”的思想源头，直接通向今天用困惑度和 bits-per-character 评测语言模型。\par
+\textbf{局限}：受试者很少，文本来源单一；上下界之间差距较大。后来 Cover 与 King（1978）用“赌博”方法给出了更细致的估计。\par
+\textbf{阅读重点}：$F_N$ 的定义与单调性；猜测次数序列为什么能当作编码；为什么得到的是上界和下界而不是精确值。\par
+链接：\href{https://doi.org/10.1002/j.1538-7305.1951.tb01366.x}{Bell System Technical Journal 30 (1951)}
+\end{paperbox}
+
+\begin{paperbox}[title={Weizenbaum (1966). ELIZA: A computer program for the study of natural language communication between man and machine}]
+\textbf{问题}：计算机能否用简单的机制进行看起来自然的英语对话？\par
+\textbf{核心思想}：不需要“理解”。程序在输入中寻找关键词，按“分解规则”把句子拆开，再按“重组规则”把片段填进回复模板；规则保存在可替换的“脚本”里，最著名的是模仿罗杰斯式心理治疗师的 DOCTOR 脚本。\par
+\textbf{怎么做}：关键词带优先级；找不到关键词时使用通用回复或回到之前记下的话题；代词会做人称转换（my $\to$ your）。\par
+\textbf{为什么有名}：它是最早的聊天机器人之一，也揭示了一个延续至今的现象：人们很容易把理解和情感投射到一个简单程序上（后来被称为“ELIZA 效应”）。Weizenbaum 本人后来对此深感忧虑。\par
+\textbf{局限}：没有语义表示、没有记忆、没有推理；规则一旦匹配不上就露馅。和本章入门部分说的一样，规则系统覆盖不了真实语言的多样性。\par
+\textbf{阅读重点}：分解与重组规则的具体形式（与正则表达式的关系）；作者在结尾对“理解”的讨论，今天读来对评价大模型仍有启发。\par
+链接：\href{https://doi.org/10.1145/365153.365168}{Communications of the ACM 9(1) (1966)}
+\end{paperbox}
+
+\begin{paperbox}[title={Chomsky (1956). Three models for the description of language}]
+\textbf{问题}：什么样的形式模型足以描述英语的语法？\par
+\textbf{核心思想}：比较三种模型：有限状态（马尔可夫）模型、短语结构文法、带转换规则的文法，并论证前者不够用。\par
+\textbf{怎么做}：构造形如“if \dots then \dots”“either \dots or \dots”可以任意嵌套的英语结构，说明它们需要像括号匹配一样的“记忆”，有限状态机无法生成全部合法句子而排除非法句子。\par
+\textbf{为什么有名}：它是 Chomsky 层级思想的早期来源之一，奠定了形式语言理论与语言学的联系，也是“统计 n-gram 不足以刻画句法”这一论点的经典出处。\par
+\textbf{局限与后续}：论证基于“允许无限嵌套”的理想化语言能力；统计学派后来指出，概率模型在实践中效果很好，而且人类本身也处理不了深层嵌套。今天的神经语言模型在某种程度上绕开了这场争论，但它们能否真正学会递归结构仍是活跃的研究问题。\par
+\textbf{阅读重点}：有限状态模型不充分的论证；“语法”与“概率”是不是一回事的讨论。\par
+链接：\href{https://doi.org/10.1109/TIT.1956.1056813}{IRE Transactions on Information Theory 2(3) (1956)}
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+设词表大小 $N=10{,}000$，词频严格服从 $s=1$ 的 Zipf 定律。最常见的 10 个词覆盖了多大比例的文本？（$H_{10}=2.929$，$\gamma\approx0.5772$。）
+\end{exercise}
+\begin{solution}
+$H_{10000}\approx\ln10000+\gamma=9.210+0.577=9.788$。覆盖率 $=H_{10}/H_{10000}\approx2.929/9.788\approx0.299$，约 30\%。仅仅 10 个词（the、of、and……）就占了近三成的文本。
+\end{solution}
+
+\begin{exercise}
+某语料符合 Heaps 定律，$K=30$，$\beta=0.5$。(a) 读到 $10^6$ 个词时，大约见过多少个不同的词？(b) 语料要扩大多少倍，词表才能翻一倍？
+\end{exercise}
+\begin{solution}
+(a) $V=30\times(10^6)^{0.5}=30\times1000=30{,}000$。\\
+(b) 要 $(cn)^{0.5}=2n^{0.5}$，即 $c^{0.5}=2$，$c=4$。语料扩大 4 倍，词表才翻倍：新词越来越难遇到。
+\end{solution}
+
+\begin{exercise}
+证明对平稳过程 $F_{N+1}\le F_N$，并解释为什么插件估计的 $\hat F_N$ 在样本有限时会随 $N$ 增大而趋于 0（即使真实熵率为正）。
+\end{exercise}
+\begin{solution}
+证明见推导 3(a)：$F_{N+1}=H(X_{N+1}\mid X_{1..N})\le H(X_{N+1}\mid X_{2..N})=F_N$，不等号是“条件不增熵”，等号用了平稳性。\\
+插件估计用 $\hat p(w\mid\text{ctx})=c(\text{ctx},w)/c(\text{ctx})$。当 $N$ 增大，几乎所有长度为 $N-1$ 的上下文在样本中只出现一次，于是对这些上下文 $\hat p(w\mid\text{ctx})=1$，贡献的熵为 $-\log 1=0$。当所有上下文都只出现一次时 $\hat F_N=0$。这是对熵的系统性低估，必须用留出数据上的交叉熵来估计。
+\end{solution}
+
+\begin{exercise}
+(a) 正文已证明 $\{a^nb^n\}$ 不是正则语言。仿照它，用泵引理证明字母表 $\{a,b\}$ 上的回文型语言 $\{ww^R\}$ 也不是正则语言（$w^R$ 为 $w$ 的反转）。
+(b) 给出生成 $\{a^nb^n\}$ 的上下文无关文法。
+\end{exercise}
+\begin{solution}
+(a) 设 $\{ww^R\}$ 正则，泵长度为 $p$。取 $s=a^pbba^p$（即 $w=a^pb$）。由 $|xy|\le p$，$y=a^k$，$k\ge1$，位于开头的 $a$ 段内。取 $i=2$ 得 $t=a^{p+k}bba^p$，长度 $2p+k+2$。若 $k$ 为奇数，$t$ 长度为奇数，不可能形如 $ww^R$。若 $k$ 为偶数（于是 $k\ge2$），$t$ 的前一半长度为 $p+k/2+1\le p+k$，因此前一半全是 $a$；而后一半含有 $bb$，不可能是前一半的反转。两种情况都矛盾。\\
+(b) $S\to aSb\mid\varepsilon$。
+\end{solution}
+
+\begin{exercise}
+（编程）用 Python 的 \texttt{re} 模块写一个只有 3 条规则的迷你 ELIZA：识别“I am X”回复“Why are you X?”，识别“I feel X”回复“How long have you felt X?”，否则回复“Please go on.”；并把 X 中的 my 换成 your。
+\end{exercise}
+\begin{solution}
+\begin{lstlisting}
+import re
+SWAP = {"my": "your", "me": "you", "i": "you"}
+RULES = [(r"\bi am (.*)", "Why are you {0}?"),
+         (r"\bi feel (.*)", "How long have you felt {0}?")]
+
+def reflect(s):
+    return " ".join(SWAP.get(w, w) for w in s.split())
+
+def eliza(line):
+    line = line.lower().strip(" .!")
+    for pat, tmpl in RULES:
+        m = re.search(pat, line)
+        if m:
+            return tmpl.format(reflect(m.group(1)))
+    return "Please go on."
+
+print(eliza("I am worried about my exam."))  # Why are you worried about your exam?
+print(eliza("The weather is nice."))         # Please go on.
+\end{lstlisting}
+几行代码就能产生“看起来在倾听”的回复，但程序没有任何关于“考试”或“担心”的知识。这正是 ELIZA 论文想让读者思考的。
+\end{solution}
+
+\begin{exercise}
+（开放题）Miller（1957）指出：一只猴子随机敲击键盘（若干字母键加一个空格键，每次按键独立），把空格之间的串当作“词”，得到的词频也近似服从幂律。(a) 简要说明为什么。(b) 这对“Zipf 定律说明了语言的深层规律”这一说法意味着什么？
+\end{exercise}
+\begin{solution}
+(a) 设有 $m$ 个字母键，每个按下的概率为 $q$，空格的概率为 $q_0$。长度为 $\ell$ 的某个特定词的概率是 $q^\ell q_0$，随长度指数下降；而长度为 $\ell$ 的不同词有 $m^\ell$ 个，按概率排序后，长度为 $\ell$ 的词的排名大约在 $m^\ell$ 量级。于是概率 $\propto q^\ell=(m^\ell)^{\log q/\log m}$，即 $f\propto r^{-s}$，$s=\log(1/q)/\log m$（相等概率时 $q<1/m$，故 $s>1$），这就是幂律（排名呈台阶状，整体上服从幂律）。\\
+(b) Zipf 型分布本身并不能证明语言有某种特殊机制：很简单的随机过程也能产生它。所以 Zipf 定律更适合作为“工程上必须面对的事实”（长尾、稀疏），而不是语言深层结构的证据。不过真实语言的分布在细节上（例如语义、语法驱动的频率）与随机打字仍有差别，这一问题至今仍有讨论。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Manning \& Schütze,《Foundations of Statistical Natural Language Processing》第 1 章（Zipf 定律等语料统计）与第 2 章（信息论基础）。
+  \item Jurafsky \& Martin,《Speech and Language Processing》第 3 版草稿（\href{https://web.stanford.edu/~jurafsky/slp3/}{在线免费阅读}）中关于 n-gram 与熵的章节。
+  \item Sipser,《Introduction to the Theory of Computation》第 1--2 章：正则语言、泵引理与上下文无关文法。
+\end{itemize}

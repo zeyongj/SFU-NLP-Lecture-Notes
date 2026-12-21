@@ -1,0 +1,325 @@
+\advsection{Matrix Calculus, Softmax Cross-Entropy and Numerical Stability}
+\label{sec:adv-01}
+
+This section assumes linear algebra, multivariable calculus and basic probability; if derivatives, softmax or cross-entropy still feel unfamiliar, go back to the beginner part of this chapter first. Here we derive in full the results that the beginner part only stated: Jacobians and the chain rule, the Jacobian of softmax, the famous ``$\bm p-\bm y$'' gradient, how KL divergence relates to maximum likelihood, and how a computer can safely evaluate $\log\sum e^{z_i}$.
+
+\subsection{Derivations}
+
+\paragraph{Notation and the Jacobian.}
+Let $\bm f:\R^n\to\R^m$. Its \textbf{Jacobian} $J_{\bm f}(\bm x)\in\R^{m\times n}$ has $(i,j)$ entry $\partial f_i/\partial x_j$. We use the ``numerator layout'': output dimensions index the rows and input dimensions index the columns. For a scalar function $L:\R^n\to\R$ the Jacobian is a $1\times n$ row vector, and its transpose is the gradient $\nabla L\in\R^n$.
+
+The multivariable chain rule says that if $\bm h=\bm f\circ\bm g$, then
+\begin{equation}
+J_{\bm h}(\bm x)=J_{\bm f}\big(\bm g(\bm x)\big)\,J_{\bm g}(\bm x).
+\label{eq:adv-01-chain}
+\end{equation}
+In words: ``multiply the Jacobians in order.'' If the final output $L$ is a scalar and we multiply from the left, every step is ``row vector times matrix.'' This is called a \textbf{vector--Jacobian product} (VJP), and it is exactly what backpropagation does: we never need to store a full Jacobian.
+
+\paragraph{Step 1: the gradient of log-sum-exp.}
+Define $\mathrm{LSE}(\bm z)=\log\sum_{j=1}^{K}e^{z_j}$. Differentiating with respect to $z_k$:
+\[
+\frac{\partial\,\mathrm{LSE}}{\partial z_k}=\frac{1}{\sum_j e^{z_j}}\cdot e^{z_k}=p_k ,
+\qquad\text{where } \bm p=\softmax(\bm z).
+\]
+So $\nabla\mathrm{LSE}(\bm z)=\bm p$: softmax is precisely the gradient of log-sum-exp.
+
+\paragraph{Step 2: the Jacobian of softmax.}
+$p_i=e^{z_i}/S$ with $S=\sum_j e^{z_j}$. By the quotient rule,
+\[
+\frac{\partial p_i}{\partial z_j}=\frac{\delta_{ij}e^{z_i}S-e^{z_i}e^{z_j}}{S^2}=p_i\delta_{ij}-p_ip_j ,
+\]
+where $\delta_{ij}$ is 1 if $i=j$ and 0 otherwise. In matrix form:
+\begin{equation}
+J_{\softmax}(\bm z)=\operatorname{diag}(\bm p)-\bm p\bm p^\top .
+\label{eq:adv-01-softmax-jac}
+\end{equation}
+Three properties are worth remembering: (i) it is symmetric; (ii) every row sums to $p_i-p_i\sum_jp_j=0$, so $J\mathbf 1=\bm 0$ and the matrix is singular: adding the same constant to all logits leaves softmax unchanged; (iii) it is positive semidefinite: for any $\bm v$,
+\[
+\bm v^\top J\bm v=\sum_i p_iv_i^2-\Big(\sum_ip_iv_i\Big)^2=\operatorname{Var}_{i\sim\bm p}[v_i]\ge 0 .
+\]
+Since $J$ is also the Hessian of $\mathrm{LSE}$, (iii) shows that LSE is a convex function.
+
+\paragraph{Step 3: the gradient of cross-entropy with respect to the logits.}
+Let the target distribution be $\bm y$ (a one-hot vector, or more generally any distribution with $\sum_iy_i=1$). The cross-entropy loss is
+\[
+L(\bm z)=-\sum_i y_i\log p_i=-\sum_iy_i\big(z_i-\mathrm{LSE}(\bm z)\big)=-\bm y^\top\bm z+\mathrm{LSE}(\bm z),
+\]
+using $\log p_i=z_i-\mathrm{LSE}(\bm z)$ and $\sum_iy_i=1$. Taking the gradient with respect to $\bm z$ and using Step 1:
+\begin{equation}
+\nabla_{\bm z}L=\bm p-\bm y .
+\label{eq:adv-01-p-minus-y}
+\end{equation}
+This is the famous ``prediction minus truth.'' The intuition is good: when the model gives the correct class too little probability, the gradient pushes that logit up; the more probability it gives a wrong class, the harder that logit is pushed down. You can also verify it the long way: $\partial L/\partial z_j=-\sum_i(y_i/p_i)\,\partial p_i/\partial z_j=-\sum_i(y_i/p_i)(p_i\delta_{ij}-p_ip_j)=-y_j+p_j\sum_iy_i=p_j-y_j$, the same result. Moreover, since $L$ is a linear function plus the convex function LSE, cross-entropy is convex in the logits; and since the logits are a linear function of the parameters $W$, the loss of softmax regression (multiclass logistic regression) is convex in $W$ as well.
+
+\paragraph{Step 4: through a linear layer.}
+Let $\bm z=W\bm x+\bm b$ with $W\in\R^{K\times d}$, and write $\bm g=\bm p-\bm y$. From $z_k=\sum_jW_{kj}x_j+b_k$ we get
+\begin{equation}
+\frac{\partial L}{\partial W}=\bm g\,\bm x^\top,\qquad
+\frac{\partial L}{\partial\bm b}=\bm g,\qquad
+\frac{\partial L}{\partial\bm x}=W^\top\bm g .
+\label{eq:adv-01-linear}
+\end{equation}
+When we average the loss over a minibatch of size $B$, stack the examples into $X\in\R^{B\times d}$ and let $G=(P-Y)/B$; then $\partial L/\partial W=G^\top X$, $\partial L/\partial\bm b=G^\top\mathbf 1$ and $\partial L/\partial X=GW$. The code below implements these three lines literally.
+
+\paragraph{Step 5: KL divergence, cross-entropy and maximum likelihood.}
+The \textbf{Kullback--Leibler (KL) divergence} between two distributions is
+\[
+D_{\mathrm{KL}}(p\,\|\,q)=\sum_xp(x)\log\frac{p(x)}{q(x)}
+=\underbrace{-\sum_xp(x)\log q(x)}_{H(p,q)}-\underbrace{\Big(-\sum_xp(x)\log p(x)\Big)}_{H(p)} .
+\]
+That is,
+\begin{equation}
+H(p,q)=H(p)+D_{\mathrm{KL}}(p\,\|\,q).
+\label{eq:adv-01-ce-kl}
+\end{equation}
+\textbf{KL is non-negative} (Gibbs' inequality). Since $-\log$ is convex, Jensen's inequality gives
+\[
+D_{\mathrm{KL}}(p\|q)=\mathbb E_p\Big[-\log\frac{q(x)}{p(x)}\Big]\ge-\log\mathbb E_p\Big[\frac{q(x)}{p(x)}\Big]=-\log\sum_{x:p(x)>0}q(x)\ge-\log1=0,
+\]
+with equality if and only if $p=q$. Hence \eqref{eq:adv-01-ce-kl} says that the minimum of the cross-entropy is the entropy itself, which is the beginner part's claim.
+
+Now consider maximum likelihood. Given training examples $x_1,\dots,x_N$, let $\hat p$ be their empirical distribution (weight $1/N$ on each example). The average negative log-likelihood is
+\[
+-\frac1N\sum_{n=1}^N\log q_\theta(x_n)=H(\hat p,q_\theta)=H(\hat p)+D_{\mathrm{KL}}(\hat p\,\|\,q_\theta).
+\]
+$H(\hat p)$ does not depend on $\theta$, so
+\begin{equation}
+\hat\theta_{\mathrm{MLE}}=\argmin_\theta H(\hat p,q_\theta)=\argmin_\theta D_{\mathrm{KL}}(\hat p\,\|\,q_\theta).
+\label{eq:adv-01-mle-kl}
+\end{equation}
+\textbf{Maximum likelihood = minimum cross-entropy = minimum KL from the data to the model}: three names for one thing. Note that KL is asymmetric: $D_{\mathrm{KL}}(\hat p\|q)$ is punished very heavily wherever $\hat p>0$ but $q\approx0$, so maximum likelihood tends to make the model ``cover'' everything it has seen (mode-covering); the reverse direction $D_{\mathrm{KL}}(q\|p)$ tends to concentrate on a single peak (mode-seeking), and you will meet it in variational inference and in some post-training methods.
+
+\paragraph{Step 6: numerically stable log-sum-exp.}
+For any constant $m$,
+\[
+\mathrm{LSE}(\bm z)=\log\Big(e^m\sum_je^{z_j-m}\Big)=m+\log\sum_je^{z_j-m}.
+\]
+Choose $m=\max_jz_j$. Then every $e^{z_j-m}\le1$, so nothing overflows; and the largest term is exactly $e^0=1$, so the sum is at least 1 and the logarithm never sees $\log 0$. We also get a useful bound:
+\begin{equation}
+\max_jz_j\le\mathrm{LSE}(\bm z)\le\max_jz_j+\log K .
+\label{eq:adv-01-lse-bound}
+\end{equation}
+So LSE is a ``smooth version'' of max. In practice always use fused implementations such as \texttt{log\_softmax} and \texttt{cross\_entropy} rather than computing softmax first and then taking the log: the latter returns $-\infty$ as soon as some $p_i$ underflows to 0.
+
+\subsection{Complexity}
+
+Let $K$ be the number of classes (vocabulary size), $d$ the input dimension and $B$ the batch size.
+
+\begin{itemize}
+  \item Forward pass of softmax and cross-entropy: $O(K)$ time per example.
+  \item Storing the softmax Jacobian \eqref{eq:adv-01-softmax-jac} explicitly costs $O(K^2)$ memory, but backpropagation only needs the VJP $\bm v^\top J=\bm p\odot\bm v-(\bm v^\top\bm p)\bm p$, which costs $O(K)$. Fused with cross-entropy it is simpler still: just $\bm p-\bm y$. With a vocabulary of $K=50{,}000$, $K^2=2.5\times10^9$, so an explicit Jacobian is out of the question.
+  \item Linear layer \eqref{eq:adv-01-linear}: forward $O(BKd)$; the backward pass computes $\partial L/\partial W$ and $\partial L/\partial X$ at $O(BKd)$ each, so backward costs roughly twice the forward.
+\end{itemize}
+
+More generally, there are three ways to get the gradient of a scalar function $L:\R^n\to\R$:
+
+\begin{center}\small
+\begin{tabular}{p{2.8cm}p{5.6cm}p{5.6cm}}
+\toprule
+Method & Cost of the full gradient & Notes\\
+\midrule
+Finite differences & $n+1$ evaluations ($2n$ for central differences) & truncation and rounding error; use only for checking\\
+Forward-mode AD & about $n$ forward passes & good for few inputs, many outputs\\
+Reverse-mode AD & about 1 forward + 1 backward (constant factor) & stores activations, memory $O(\text{graph size})$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+A neural network has hundreds of millions of parameters and a single scalar loss, so reverse mode (backpropagation) is the only realistic choice. Its price is memory: the forward pass's intermediate results must be kept until the backward pass uses them; ``activation checkpointing'' trades recomputation for memory.
+
+\subsection{PyTorch implementation: hand-derived gradient vs.\ autograd}
+
+The program below (1) writes the gradient of softmax regression by hand following \eqref{eq:adv-01-linear} and compares it with \texttt{torch.autograd}; (2) checks the whole function with \texttt{gradcheck} (central differences); (3) verifies the softmax Jacobian formula; (4) shows the naive LSE overflowing; (5) checks $D_{\mathrm{KL}}=H(p,q)-H(p)$ numerically.
+
+\begin{lstlisting}
+# Softmax + cross-entropy: manual gradient vs. torch.autograd, plus
+# numerically stable log-sum-exp and the identity KL = CE - H.
+import torch
+
+torch.manual_seed(0)
+torch.set_default_dtype(torch.float64)
+
+def logsumexp_naive(z):
+    return torch.log(torch.exp(z).sum(dim=-1))
+
+def logsumexp_stable(z):
+    m = z.max(dim=-1, keepdim=True).values        # shift by the max
+    return m.squeeze(-1) + torch.log(torch.exp(z - m).sum(dim=-1))
+
+def log_softmax(z):
+    return z - logsumexp_stable(z).unsqueeze(-1)
+
+def ce_loss(W, b, X, y):
+    # mean negative log-likelihood of a softmax-regression model
+    z = X @ W.T + b                               # (B, C) logits
+    return -log_softmax(z)[torch.arange(len(y)), y].mean()
+
+def manual_grads(W, b, X, y):
+    B, C = X.shape[0], W.shape[0]
+    p = torch.exp(log_softmax(X @ W.T + b))       # probabilities
+    Y = torch.nn.functional.one_hot(y, C).to(p.dtype)
+    G = (p - Y) / B                               # dL/dz = (p - y) / B
+    return G.T @ X, G.sum(dim=0), G @ W           # dL/dW, dL/db, dL/dX
+
+B, D, C = 8, 5, 4
+X = torch.randn(B, D, requires_grad=True)
+W = torch.randn(C, D, requires_grad=True)
+b = torch.randn(C, requires_grad=True)
+y = torch.randint(0, C, (B,))
+
+loss = ce_loss(W, b, X, y)
+loss.backward()
+gW, gb, gX = manual_grads(W.detach(), b.detach(), X.detach(), y)
+print("loss            = %.6f" % loss.item())
+print("max |dW diff|   = %.2e" % (gW - W.grad).abs().max().item())
+print("max |db diff|   = %.2e" % (gb - b.grad).abs().max().item())
+print("max |dX diff|   = %.2e" % (gX - X.grad).abs().max().item())
+
+# finite-difference check of the whole function (central differences)
+ok = torch.autograd.gradcheck(lambda W_, b_: ce_loss(W_, b_, X.detach(), y),
+                              (W.detach().clone().requires_grad_(),
+                               b.detach().clone().requires_grad_()))
+print("gradcheck passed:", ok)
+
+# softmax Jacobian: diag(p) - p p^T, checked against autograd
+z = torch.tensor([2.0, 1.0, 0.0])
+p = torch.softmax(z, dim=0)
+J_manual = torch.diag(p) - torch.outer(p, p)
+J_auto = torch.autograd.functional.jacobian(lambda t: torch.softmax(t, 0), z)
+print("softmax(2,1,0)  =", [round(v, 4) for v in p.tolist()])
+print("max |J diff|    = %.2e" % (J_manual - J_auto).abs().max().item())
+print("row sums of J   =", [round(v, 12) + 0.0 for v in J_manual.sum(1).tolist()])
+
+# log-sum-exp: naive overflows, stable does not (float32 to make it visible)
+big = torch.tensor([1000.0, 1000.0], dtype=torch.float32)
+print("naive LSE       =", logsumexp_naive(big).item())
+print("stable LSE      = %.6f (1000 + ln 2 = %.6f)"
+      % (logsumexp_stable(big).item(), 1000 + torch.log(torch.tensor(2.0)).item()))
+
+# KL(p||q) = H(p,q) - H(p) >= 0, in bits
+pp = torch.tensor([0.5, 0.5]); qq = torch.tensor([0.25, 0.75])
+H = -(pp * torch.log2(pp)).sum(); CE = -(pp * torch.log2(qq)).sum()
+KL = (pp * torch.log2(pp / qq)).sum()
+print("H=%.5f CE=%.5f KL=%.5f CE-H=%.5f" % (H, CE, KL, CE - H))
+\end{lstlisting}
+
+The actual output of a CPU run (PyTorch 2.16, double precision) was:
+\begin{lstlisting}[language={},numbers=none]
+loss            = 2.109036
+max |dW diff|   = 1.11e-16
+max |db diff|   = 5.55e-17
+max |dX diff|   = 5.55e-17
+gradcheck passed: True
+softmax(2,1,0)  = [0.6652, 0.2447, 0.09]
+max |J diff|    = 2.78e-17
+row sums of J   = [0.0, 0.0, 0.0]
+naive LSE       = inf
+stable LSE      = 1000.693176 (1000 + ln 2 = 1000.693147)
+H=1.00000 CE=1.20752 KL=0.20752 CE-H=0.20752
+\end{lstlisting}
+The hand-derived gradient and autograd differ by about $10^{-16}$, which is just double-precision rounding: the formulas are exactly right. The naive LSE overflows to \texttt{inf} in \texttt{float32} because of $e^{1000}$, while the max-shifted version gives $1000+\ln2$ (the difference in the last digits comes from \texttt{float32} having a resolution of only about $6\times10^{-5}$ near 1000). The last line confirms \eqref{eq:adv-01-ce-kl}.
+
+\subsection{Paper readings}
+
+\begin{paperbox}[title={Rumelhart, Hinton \& Williams (1986). Learning representations by back-propagating errors}]
+\textbf{Problem}: the ``hidden units'' in the middle of a multilayer network have no target values of their own. How can they be trained?\par
+\textbf{Key idea}: pass the derivative of the error with respect to the output backwards, layer by layer, with the chain rule; this gives the derivative of the error with respect to every weight, and then gradient descent can be applied.\par
+\textbf{How it works}: compute each layer's activations in a forward pass; on the way back, each layer multiplies the incoming ``error signal'' by its local derivative and passes it on, and multiplies it by its input to get the weight gradient. This is the multilayer version of \eqref{eq:adv-01-linear}.\par
+\textbf{Known for}: this short paper made backpropagation widely known in the neural-network community and showed that hidden units can learn meaningful internal representations by themselves (for example on a family-relationships task). The mathematics of reverse-mode differentiation appeared earlier; the contribution here was using it to learn representations and demonstrating that clearly.\par
+\textbf{Limitations}: the networks of the time were shallow; problems of deep networks such as vanishing gradients and unstable training were eased only later by better initialization, ReLU, residual connections and similar techniques.\par
+\textbf{What to focus on}: how the error signal is defined layer by layer, and what the hidden units learn. The paper is only a few pages long and ideal for close reading.\par
+Link: \href{https://doi.org/10.1038/323533a0}{Nature 323 (1986), doi:10.1038/323533a0}
+\end{paperbox}
+
+\begin{paperbox}[title={Baydin, Pearlmutter, Radul \& Siskind (2018). Automatic differentiation in machine learning: a survey}]
+\textbf{Problem}: machine learning computes derivatives by hand, by symbolic differentiation, by numerical differences or by automatic differentiation (AD). How do these really differ?\par
+\textbf{Key idea}: AD is neither symbolic nor numerical differentiation; it breaks a program into elementary operations and applies the chain rule exactly at each one.\par
+\textbf{How it works}: it explains forward mode (dual numbers) and reverse mode (adjoints / backpropagation) systematically, and how they correspond to Jacobian--vector and vector--Jacobian products.\par
+\textbf{Known for}: it is the standard survey for understanding what frameworks such as PyTorch and JAX do inside, and it makes clear that ``backpropagation is just a special case of reverse-mode AD.''\par
+\textbf{Limitations}: as a survey it does not cover the implementation details of the newest frameworks.\par
+\textbf{What to focus on}: the cost comparison of forward and reverse mode (the complexity table above), and why finite differences are only good for checking.\par
+Link: \href{https://arxiv.org/abs/1502.05767}{arXiv:1502.05767} (published in JMLR, 2018)
+\end{paperbox}
+
+\begin{paperbox}[title={Shannon (1948). A Mathematical Theory of Communication}]
+\textbf{Problem}: how can ``information'' be measured quantitatively, and how fast can information be sent reliably over a noisy channel?\par
+\textbf{Key idea}: treat the source as a random process and measure its uncertainty by the entropy $H=-\sum p\log p$; entropy is the limit of lossless compression.\par
+\textbf{How it works}: the form of entropy is derived from a few reasonable axioms, and the source-coding and channel-coding theorems are proved. The paper also generates random ``English'' from letter and word approximations of increasing order, which are in fact the earliest examples of n-gram language models.\par
+\textbf{Known for}: founding information theory; the entropy, cross-entropy and perplexity in this book all come from here.\par
+\textbf{Limitations}: it deals only with the statistics of symbols, not their meaning, as Shannon himself states explicitly.\par
+\textbf{What to focus on}: the axiomatic derivation of entropy, and the section that generates English from n-th order approximations (directly related to Chapter 3).\par
+Link: \href{https://doi.org/10.1002/j.1538-7305.1948.tb01338.x}{Bell System Technical Journal 27 (1948)}
+\end{paperbox}
+
+\subsection{Exercises}
+
+\begin{exercise}
+Let $\bm z=(\ln2,\,0,\,0)$ and let the correct class be class 1. (a) Find $\bm p$ and the loss $L$ (natural log). (b) Write down the softmax Jacobian. (c) Find $\nabla_{\bm z}L$ and check that it equals $J^\top(-\bm y\oslash\bm p)$ ($\oslash$ is elementwise division).
+\end{exercise}
+\begin{solution}
+(a) $e^{\ln2}=2$, the total is $4$, so $\bm p=(0.5,0.25,0.25)$ and $L=-\ln0.5=\ln2\approx0.693$.\\
+(b) Diagonal $p_i-p_i^2$: $0.25,\ 0.1875,\ 0.1875$; off-diagonal $-p_ip_j$: $-0.125$ at $(1,2),(1,3)$ and $-0.0625$ at $(2,3)$.
+\[
+J=\begin{pmatrix}0.25&-0.125&-0.125\\-0.125&0.1875&-0.0625\\-0.125&-0.0625&0.1875\end{pmatrix}.
+\]
+Every row sums to 0.\\
+(c) $\bm p-\bm y=(-0.5,0.25,0.25)$. On the other hand $\partial L/\partial\bm p=-\bm y\oslash\bm p=(-2,0,0)$, and $J^\top(-2,0,0)^\top$ is the first column of $J$ times $-2$: $(-0.5,0.25,0.25)$. They agree.
+\end{solution}
+
+\begin{exercise}
+(a) Show that $\softmax(\bm z+c\mathbf 1)=\softmax(\bm z)$. (b) Prove the bound \eqref{eq:adv-01-lse-bound} and say when the upper bound is attained. (c) With a temperature $\tau>0$, what does $\tau\,\mathrm{LSE}(\bm z/\tau)$ tend to as $\tau\to0^+$?
+\end{exercise}
+\begin{solution}
+(a) Multiply numerator and denominator by $e^c$ and cancel.\\
+(b) Let $m=\max_jz_j$. Since $\sum_je^{z_j}\ge e^m$, taking logs gives the lower bound; since $\sum_je^{z_j}\le Ke^m$, taking logs gives the upper bound $m+\log K$, attained if and only if all $z_j$ equal $m$.\\
+(c) Apply (b) to $\bm z/\tau$: $m/\tau\le\mathrm{LSE}(\bm z/\tau)\le m/\tau+\log K$. Multiplying by $\tau$ gives $m\le\tau\,\mathrm{LSE}(\bm z/\tau)\le m+\tau\log K$. Letting $\tau\to0^+$, the squeeze theorem gives the limit $\max_jz_j$. This is the precise meaning of ``LSE is a smooth max''; at the same time $\softmax(\bm z/\tau)$ tends to the one-hot vector of the argmax (if the maximum is unique).
+\end{solution}
+
+\begin{exercise}
+In bits, compute $D_{\mathrm{KL}}(p\|q)$ and $D_{\mathrm{KL}}(q\|p)$ for $p=(\tfrac12,\tfrac12)$ and $q=(\tfrac14,\tfrac34)$, and conclude that KL is asymmetric.
+\end{exercise}
+\begin{solution}
+$D_{\mathrm{KL}}(p\|q)=\tfrac12\log_2\tfrac{0.5}{0.25}+\tfrac12\log_2\tfrac{0.5}{0.75}=0.5+0.5\times(-0.58496)\approx0.2075$ bits (matching the last line of the code).\\
+$D_{\mathrm{KL}}(q\|p)=\tfrac14\log_2\tfrac{0.25}{0.5}+\tfrac34\log_2\tfrac{0.75}{0.5}=-0.25+0.75\times0.58496\approx0.1887$ bits. They differ, so KL is not a distance (it is asymmetric and does not satisfy the triangle inequality).
+\end{solution}
+
+\begin{exercise}
+\textbf{Label smoothing} replaces the one-hot target by $\bm y^{\varepsilon}=(1-\varepsilon)\bm y+\tfrac{\varepsilon}{K}\mathbf 1$. (a) Find the gradient of the new loss with respect to the logits. (b) Explain why with a one-hot target the optimal logits run off to infinity, whereas with $\bm y^\varepsilon$ the optimal logits are finite.
+\end{exercise}
+\begin{solution}
+(a) The derivation of \eqref{eq:adv-01-p-minus-y} only used $\sum_iy_i=1$, which $\bm y^\varepsilon$ also satisfies, so the gradient is $\bm p-\bm y^\varepsilon$.\\
+(b) The gradient vanishes if and only if $\bm p=\bm y^\varepsilon$. A one-hot target asks for $\bm p$ to be exactly 0 on the wrong classes, but softmax outputs are always strictly positive, so the gap between the correct logit and the others can only grow towards $+\infty$. With $\bm y^\varepsilon$ every component is positive, and $z_i=\log y^\varepsilon_i$ (plus any constant) is optimal and finite; the logit gap between the correct and a wrong class is $\log\frac{(1-\varepsilon)+\varepsilon/K}{\varepsilon/K}$.
+\end{solution}
+
+\begin{exercise}
+Binary classification often uses a sigmoid with binary cross-entropy: $L=-[y\log\sigma(z)+(1-y)\log(1-\sigma(z))]$, $y\in\{0,1\}$. (a) Show that $dL/dz=\sigma(z)-y$. (b) Explain why this is the special case $K=2$ of softmax cross-entropy.
+\end{exercise}
+\begin{solution}
+(a) $\sigma'(z)=\sigma(z)(1-\sigma(z))$. Hence $\frac{d}{dz}\log\sigma(z)=1-\sigma(z)$ and $\frac{d}{dz}\log(1-\sigma(z))=-\sigma(z)$, so $dL/dz=-[y(1-\sigma)-(1-y)\sigma]=\sigma(z)-y$.\\
+(b) Take two logits $(z,0)$. Then $\softmax=(\frac{e^z}{e^z+1},\frac{1}{e^z+1})=(\sigma(z),1-\sigma(z))$, and the cross-entropy is the expression above. By \eqref{eq:adv-01-p-minus-y} the gradient with respect to the first logit is $\sigma(z)-y$.
+\end{solution}
+
+\begin{exercise}
+(Coding) Without calling \texttt{torch.log\_softmax}, write a function that computes log-softmax along the last dimension of a tensor of any shape, such that the input \texttt{[1000., 0., -1000.]} produces no \texttt{nan} or \texttt{inf}, and compare it with PyTorch. Then explain why ``softmax first, then log'' goes wrong.
+\end{exercise}
+\begin{solution}
+The key lines:
+\begin{lstlisting}
+def my_log_softmax(z):
+    m = z.max(dim=-1, keepdim=True).values
+    return z - m - torch.log(torch.exp(z - m).sum(dim=-1, keepdim=True))
+
+z = torch.tensor([1000., 0., -1000.])
+print(my_log_softmax(z))              # about [0, -1000, -2000]
+print(torch.log_softmax(z, dim=-1))   # same values
+print(torch.log(torch.softmax(z, -1)))  # [0, -inf, -inf]
+\end{lstlisting}
+After subtracting the maximum, every exponential is at most $e^0=1$ and the sum lies in $[1,3]$, so the logarithm is safe; the result is about $(0,-1000,-2000)$. With ``softmax first, then log,'' $e^{-1000}$ and $e^{-2000}$ underflow to 0 in floating point, the log gives $-\infty$, and if that enters a loss and its gradient you get \texttt{inf} or \texttt{nan}.
+\end{solution}
+
+\subsection{Further reading}
+\begin{itemize}
+  \item Goodfellow, Bengio \& Courville, \emph{Deep Learning}, Chapter 4 (numerical computation) and Section 6.5 (back-propagation): \href{https://www.deeplearningbook.org/}{deeplearningbook.org}.
+  \item Stanford CS224N notes on matrix calculus and backpropagation (see the \href{https://web.stanford.edu/class/cs224n/}{CS224N course page}).
+  \item Cover \& Thomas, \emph{Elements of Information Theory}, Chapter 2: entropy, relative entropy and mutual information.
+\end{itemize}

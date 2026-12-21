@@ -1,0 +1,311 @@
+\advsection{动态规划、转移系统与生成树}
+\label{sec:adv-19}
+
+本节假设读者已经熟悉线性代数、多元微积分和概率论，并读过本章前面的入门部分（CFG、PCFG、CKY、移进--归约、基于图的分析）。我们要回答三个“为什么”：CKY 为什么一定找到最优树；转移系统为什么一定能还原标准树；最大生成树为什么能高效求出。
+
+\subsection{完整推导}
+
+\subsubsection{第一步：把文法变成乔姆斯基范式}
+
+CKY 要求每条规则是 $X\to YZ$ 或 $X\to w$。一般的 PCFG 需要三步转换，每一步都要保证“树的概率不变”，并且新旧文法的树之间一一对应（这样在新文法上找最优树，等价于在旧文法上找）。
+\begin{enumerate}
+  \item \textbf{长规则里的终结符}：把 $X\to \text{the}\ Y$ 里的 the 换成新符号 $T_{\text{the}}$，再加规则 $T_{\text{the}}\to\text{the}$，概率为 1。
+  \item \textbf{二叉化}（binarization）：把 $X\to Y_1Y_2\cdots Y_k$（$k>2$，概率 $p$）拆成
+  \[ X\to Y_1\,X_{\langle Y_2\cdots Y_k\rangle}\ (p),\quad X_{\langle Y_2\cdots Y_k\rangle}\to Y_2\,X_{\langle Y_3\cdots Y_k\rangle}\ (1),\ \dots \]
+  新符号只出现在这一条链里，所以每个新符号的规则概率之和仍为 1，展开后的概率仍是 $p\cdot1\cdots1=p$。解析完再把这些中间节点“拍平”，就得到原来的树。
+  \item \textbf{一元规则}（unary rule，$X\to Y$）：入门部分的例子里 $\text{VP}\to\text{Vi}$ 就是一元规则。最简单的做法是在每个格子填完二元规则后，再反复应用一元规则直到不变。若一元规则成环（$X\to Y\to X$），求和版本需要对所有长度的链求和：设 $U_{XY}=q(X\to Y)$，则“从 $X$ 经过任意条一元规则到 $Y$”的总概率是矩阵级数
+  \begin{equation}\label{eq:adv-19-unary}
+    U^*=I+U+U^2+\cdots=(I-U)^{-1},
+  \end{equation}
+  只要 $U$ 的谱半径小于 1 就收敛。求最大值的版本里，环只会让概率变小（每条规则概率 $\le1$），所以最优链不会绕圈，至多 $|N|-1$ 步。
+\end{enumerate}
+
+\subsubsection{第二步：CKY 的正确性}
+
+记 $w_i\cdots w_j$ 为第 $i$ 到第 $j$ 个词，$\mathcal T(i,j,X)$ 为所有以 $X$ 为根、恰好覆盖这一段的树。我们要证明 CKY 算出的 $\pi(i,j,X)$ 满足
+\begin{equation}\label{eq:adv-19-claim}
+  \pi(i,j,X)=\max_{t\in\mathcal T(i,j,X)}P(t),
+\end{equation}
+其中 $P(t)$ 是树中所有规则概率的乘积（空集的最大值记为 0）。
+
+\textbf{对区间长度 $\ell=j-i+1$ 做归纳。}
+\begin{itemize}
+  \item \textbf{$\ell=1$}：在乔姆斯基范式（且没有一元规则）下，覆盖一个词的树只能是 $X\to w_i$ 这一条规则，所以 $\pi(i,i,X)=q(X\to w_i)$ 正确。
+  \item \textbf{$\ell\ge2$}：任何 $t\in\mathcal T(i,j,X)$ 的根一定用了某条二元规则 $X\to YZ$，并在某个位置 $k$（$i\le k<j$）切开：左子树 $t_L\in\mathcal T(i,k,Y)$，右子树 $t_R\in\mathcal T(k+1,j,Z)$。因为文法是\textbf{上下文无关}的，树的概率按子树分解：
+  \begin{equation}\label{eq:adv-19-factor}
+    P(t)=q(X\to YZ)\cdot P(t_L)\cdot P(t_R).
+  \end{equation}
+  固定 $(Y,Z,k)$ 后，$t_L$ 与 $t_R$ 可以\textbf{独立地}选择（左边怎么长不影响右边能怎么长），而且三个因子都非负，所以
+  \[
+  \max_{t}P(t)=\max_{X\to YZ,\,k}\ q(X\to YZ)\Big(\max_{t_L}P(t_L)\Big)\Big(\max_{t_R}P(t_R)\Big).
+  \]
+  两个子区间都比 $\ell$ 短，由归纳假设，括号里的值正是 $\pi(i,k,Y)$ 与 $\pi(k+1,j,Z)$。这就是 CKY 的递推式，所以 \eqref{eq:adv-19-claim} 对 $\ell$ 也成立。
+\end{itemize}
+证明里真正用到的只有两点：\textbf{最优子结构}（整体最优由局部最优拼成）和\textbf{乘法对 max 的分配律}（$a\max(b,c)=\max(ab,ac)$，$a\ge0$）。只要“上下文无关”这个独立性成立，动态规划就是精确的；这也是为什么给 PCFG 加入任意全局特征后，CKY 不再精确。
+
+\subsubsection{第三步：把 max 换成 sum，得到内向算法}
+
+如果想知道整句话的概率 $P(w_1\cdots w_n)=\sum_t P(t)$，只要把递推里的 $\max$ 换成 $\sum$：
+\begin{equation}\label{eq:adv-19-inside}
+  \beta(i,j,X)=\sum_{X\to YZ}\ \sum_{k=i}^{j-1} q(X\to YZ)\,\beta(i,k,Y)\,\beta(k+1,j,Z),
+  \qquad \beta(i,i,X)=q(X\to w_i).
+\end{equation}
+证明与上面一字不差，只是把“max 的分配律”换成“乘法对加法的分配律”：$\sum_{t_L,t_R}q\,P(t_L)P(t_R)=q\,(\sum P(t_L))(\sum P(t_R))$。于是 $\beta(i,j,X)=P(w_i\cdots w_j\mid X)$，称为\textbf{内向概率}（inside probability），$P(\text{句子})=\beta(1,n,S)$。
+
+这背后是一个统一的视角：\textbf{半环}（semiring）。CKY 只需要“加法”和“乘法”满足结合律和分配律：
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+半环 $(\oplus,\otimes)$ & CKY 计算的是 & 用途\\
+\midrule
+$(\max,\times)$ & 最优树的概率 & 维特比解析\\
+$(+,\times)$ & 所有树的概率之和 & 内向算法、语言模型\\
+$(\max,+)$，在对数域 & 最优树的对数概率 & 数值稳定的维特比\\
+$(+,\times)$，所有规则权重取 1 & 合法树的个数 & 计数\\
+\bottomrule
+\end{tabular}
+\end{center}
+用计数半环和文法 $X\to XX\mid a$ 跑 CKY，$n$ 个词的树数满足 $c(n)=\sum_{k=1}^{n-1}c(k)c(n-k)$，$c(1)=1$，得到 $1,1,2,5,14,\dots$，正是入门部分的卡特兰数。
+
+再定义\textbf{外向概率}（outside probability）$\alpha(i,j,X)$：树中“除去 $X$ 覆盖 $i..j$ 这棵子树之外”的部分的概率。它从大区间往小区间递推（$\alpha(1,n,S)=1$）。两者相乘就得到后验：
+\begin{equation}\label{eq:adv-19-posterior}
+  P\big(X \text{ 覆盖 } i..j \,\big|\, w\big)=\frac{\alpha(i,j,X)\,\beta(i,j,X)}{\beta(1,n,S)} .
+\end{equation}
+对所有区间累加这些后验，就是 EM 算法里每条规则的“期望使用次数”，这就是入门部分提到的内向--外向算法（inside-outside）。在现代框架里，外向概率不必手写：对 $\log\beta(1,n,S)$ 关于规则权重求梯度，自动微分算出的恰好是期望次数。
+
+\subsubsection{第四步：arc-standard 的静态神谕为什么完备}
+
+设标准树用 $h(d)$ 表示词 $d$ 的中心词，$s_0$ 为栈顶，$s_1$ 为次栈顶。\textbf{静态神谕}（static oracle）的规则是：
+\begin{enumerate}
+  \item 若 $s_1\ne\text{ROOT}$ 且 $h(s_1)=s_0$，执行 LEFT-ARC；
+  \item 否则若 $h(s_0)=s_1$ 且 $s_0$ 的所有依存词都已挂上，执行 RIGHT-ARC；
+  \item 否则执行 SHIFT。
+\end{enumerate}
+第 2 条里的“所有依存词都已挂上”是关键：RIGHT-ARC 会把 $s_0$ 弹出，弹出后它就再也不能接收依存词了。
+
+\textbf{命题}：若标准树是投射的，神谕在恰好 $2n$ 步后停在终止状态，且画出的弧集合等于标准树。
+
+\textbf{证明思路}（不是完整的形式证明）：
+\begin{itemize}
+  \item \textbf{只画对的弧}：每条弧都是在检查了 $h(\cdot)$ 后才画的，所以都属于标准树。每个词恰好被画一次“入弧”（画完就被弹出），共 $n$ 次画弧；每个词恰好被移进一次，共 $n$ 次 SHIFT，合计 $2n$。
+  \item \textbf{不会过早弹出}：RIGHT-ARC 有显式检查。LEFT-ARC 弹出 $s_1$ 时，$s_1$ 右边的依存词位于 $s_1$ 与 $s_0$ 之间，而这两者在栈上相邻，说明中间的词都已经被归约（被弹出时已经挂好）；投射性保证 $s_1$ 左边的依存词也早已在它进栈后不久被 LEFT-ARC 挂上。
+  \item \textbf{不会卡住}：神谕从不“拖延”一条能画的弧。两个词一旦成为栈顶两个，LEFT-ARC 立即执行；RIGHT-ARC 则在 $s_0$ 收齐依存词后执行，而在投射树里 $s_0$ 右边的依存词是紧挨着它的一段连续区域，归约完它们之后 $s_0$ 恰好重新回到栈顶，与它下面的词相邻。对句子位置做归纳可以证明：缓冲区为空时，栈顶词的中心词一定就在它下面一格（夹在两者之间的词都在中心词的子树里，已经先被归约），于是 RIGHT-ARC 可用，直到只剩 ROOT。完整证明见 Nivre（2008）以及 Kübler 等（2009）的教材。
+\end{itemize}
+反过来，arc-standard 只能在栈上相邻的两个词之间画弧，因此它\textbf{只能}产出投射树：代码中的非投射例子会让神谕卡住。处理非投射树的转移系统要加一个 SWAP 动作，把词重新排序（Nivre 2009）。
+
+\subsubsection{第五步：最大生成树与 Chu--Liu/Edmonds}
+
+基于图的分析要在有向图中找一棵以 ROOT 为根、总分最高的生成树（arborescence）。算法的思路：
+\begin{enumerate}
+  \item \textbf{贪心}：每个非根节点 $v$ 选分最高的入弧 $\pi(v)$。每个节点在任何生成树里都恰好有一条入弧，所以贪心结果的总分是上界；如果它没有环，它就是最优解。
+  \item \textbf{收缩环}：若出现环 $C$，把 $C$ 缩成一个新节点 $c$。从外部节点 $u$ 进入 $C$ 中节点 $v$ 的弧，新分数为
+  \begin{equation}\label{eq:adv-19-cle}
+    s'(u\to c)=s(u\to v)-s(\pi(v)\to v),
+  \end{equation}
+  意思是“选这条弧进入环，就要放弃 $v$ 原来的入弧”。从 $C$ 出去的弧保留分最高的那条。在缩小的图上递归。
+  \item \textbf{展开}：递归求出的树里，进入 $c$ 的弧指向某个 $v\in C$；保留环里除 $\pi(v)\to v$ 之外的所有弧。
+\end{enumerate}
+可以证明：存在一棵最优生成树，它恰好只用一条弧进入环 $C$，并保留环里其余所有弧，所以收缩不丢失最优解。朴素实现每次收缩 $O(n^2)$，最多收缩 $n$ 次，共 $O(n^3)$；Tarjan 的实现在稠密图上是 $O(n^2)$。注意：句法分析通常还要求 ROOT 只有一个孩子，这需要在算法外加处理。若只允许投射树，可以改用 Eisner 的 $O(n^3)$ 动态规划。
+
+\subsection{复杂度分析}
+
+记 $n$ 为句长，$|N|$ 为非终结符个数，$|R|$ 为二元规则个数，$L$ 为标签数，$b$ 为束宽。
+\begin{center}
+\small
+\begin{tabular}{p{3.6cm}p{2.7cm}p{1.6cm}p{5.4cm}}
+\toprule
+方法 & 时间 & 内存 & 备注\\
+\midrule
+CKY / 内向算法 & $O(n^3|R|)$ & $O(n^2|N|)$ & $O(n^2)$ 个区间 $\times$ $O(n)$ 个切分点 $\times$ 规则\\
+内向--外向（EM 一轮） & $O(n^3|R|)$ & $O(n^2|N|)$ & 约为内向的两倍常数\\
+区间打分 + CKY（Kitaev \& Klein） & $O(n^2L+n^3)$ & $O(n^2L)$ & 标签与切分独立，切分只需 max\\
+arc-standard（贪心） & $O(n)$ 次分类 & $O(n)$ & 每步一次前馈网络\\
+arc-standard（束搜索） & $O(bn)$ 次分类 & $O(bn)$ & 仍是线性\\
+Eisner（投射，基于图） & $O(n^3)$ & $O(n^2)$ & 一阶弧分数\\
+Chu--Liu/Edmonds（非投射） & $O(n^3)$；Tarjan $O(n^2)$ & $O(n^2)$ & 要先算 $n^2$ 个弧分数\\
+\bottomrule
+\end{tabular}
+\end{center}
+实践中 CKY 的瓶颈是 $|R|$：词汇化 PCFG 的规则数会爆炸，所以 Collins 一类模型要靠剪枝和束搜索。神经区间模型去掉了文法，规则维度消失，$n^3$ 这一项只剩一个 max，在 GPU 上很快。转移系统是线性的，这正是 Chen \& Manning（2014）能达到每秒上千句的原因。
+
+\subsection{PyTorch 实现}
+
+下面的程序分两部分。第一部分用张量 $R[X,Y,Z]=q(X\to YZ)$ 表示二元规则，对每个区间一次性计算所有切分点和规则的得分（广播乘法），然后取 max（维特比，带回溯指针）或 sum（内向算法）。文法正是“我用望远镜看见了那个人”的经典歧义：介词短语 PP 既可以挂在动词短语上（用望远镜看），也可以挂在名词短语上（拿着望远镜的人）。第二部分是 arc-standard 转移系统，由静态神谕驱动，检查它能否还原标准依存树，并演示非投射树会让它卡住。
+
+\begin{lstlisting}
+import torch
+
+# ---- Part 1: probabilistic CKY (max) and the inside algorithm (sum) ----
+NT = ["S", "NP", "VP", "PP", "V", "DT", "NN", "P"]
+ix = {x: i for i, x in enumerate(NT)}
+binary = [("S", "NP", "VP", 1.0), ("VP", "V", "NP", 0.6), ("VP", "VP", "PP", 0.4),
+          ("NP", "DT", "NN", 0.5), ("NP", "NP", "PP", 0.3), ("PP", "P", "NP", 1.0)]
+lexical = {"I": [("NP", 0.2)], "saw": [("V", 1.0)], "the": [("DT", 1.0)],
+           "man": [("NN", 0.5)], "telescope": [("NN", 0.5)], "with": [("P", 1.0)]}
+R = torch.zeros(len(NT), len(NT), len(NT), dtype=torch.float64)  # R[X,Y,Z]=q(X->Y Z)
+for x, y, z, p in binary:
+    R[ix[x], ix[y], ix[z]] = p
+
+def chart_parse(words, mode):
+    n, N = len(words), len(NT)
+    C = torch.zeros(n, n, N, dtype=torch.float64)   # C[i,j,X] for span i..j (inclusive)
+    back = {}
+    for i, w in enumerate(words):
+        for x, p in lexical[w]:
+            C[i, i, ix[x]] = p
+    for length in range(2, n + 1):
+        for i in range(n - length + 1):
+            j = i + length - 1
+            # scores[k,X,Y,Z] = q(X->YZ) * C[i,k,Y] * C[k+1,j,Z]
+            ks = torch.arange(i, j)
+            left, right = C[i, ks], C[ks + 1, j]            # (K,N) each
+            scores = R[None] * left[:, None, :, None] * right[:, None, None, :]
+            if mode == "sum":
+                C[i, j] = scores.sum(dim=(0, 2, 3))
+            else:
+                flat = scores.permute(1, 0, 2, 3).reshape(N, -1)
+                best, arg = flat.max(dim=1)
+                C[i, j] = best
+                for X in range(N):
+                    if best[X] > 0:
+                        k, Y, Z = torch.unravel_index(arg[X], (len(ks), N, N))
+                        back[i, j, X] = (i + int(k), int(Y), int(Z))
+    return C, back
+
+def tree(back, words, i, j, X):
+    if i == j:
+        return "(%s %s)" % (NT[X], words[i])
+    k, Y, Z = back[i, j, X]
+    return "(%s %s %s)" % (NT[X], tree(back, words, i, k, Y), tree(back, words, k + 1, j, Z))
+
+words = "I saw the man with the telescope".split()
+Cmax, back = chart_parse(words, "max")
+Csum, _ = chart_parse(words, "sum")
+best, total = Cmax[0, -1, ix["S"]].item(), Csum[0, -1, ix["S"]].item()
+print("Viterbi parse:", tree(back, words, 0, len(words) - 1, ix["S"]))
+print("P(best tree) = %.5f   P(sentence) = %.5f   share = %.4f" % (best, total, best / total))
+
+# ---- Part 2: arc-standard transitions driven by the static oracle ----
+def oracle_parse(heads):            # heads[d] = head of word d (1-based), heads[0] unused
+    n = len(heads) - 1
+    stack, buf, arcs, ops = [0], list(range(1, n + 1)), set(), []
+    def done(h):                     # all gold dependents of h already attached?
+        return all((h, d) in arcs for d in range(1, n + 1) if heads[d] == h)
+    while buf or len(stack) > 1:
+        if len(stack) >= 2 and stack[-2] != 0 and heads[stack[-2]] == stack[-1]:
+            arcs.add((stack[-1], stack[-2])); del stack[-2]; ops.append("LA")
+        elif len(stack) >= 2 and heads[stack[-1]] == stack[-2] and done(stack[-1]):
+            arcs.add((stack[-2], stack[-1])); stack.pop(); ops.append("RA")
+        elif buf:
+            stack.append(buf.pop(0)); ops.append("SH")
+        else:
+            raise ValueError("oracle stuck: tree is not projective")
+    return ops, arcs
+
+gold = [None, 2, 0, 4, 2, 7, 7, 2]  # I saw the man with the telescope (PP on verb)
+ops, arcs = oracle_parse(gold)
+print("transitions:", " ".join(ops), "| steps =", len(ops))
+print("recovers gold tree:", arcs == {(gold[d], d) for d in range(1, len(gold))})
+try:
+    oracle_parse([None, 3, 0, 2, 1])  # arcs 0->2 and 1->4 cross
+except ValueError as e:
+    print("non-projective input ->", e)
+\end{lstlisting}
+
+运行（\texttt{python3 -I parse.py}，CPU 上几秒）得到的真实输出是：
+\begin{lstlisting}[language={},numbers=none]
+Viterbi parse: (S (NP I) (VP (VP (V saw) (NP (DT the) (NN man))) (PP (P with) (NP (DT the) (NN telescope)))))
+P(best tree) = 0.00300   P(sentence) = 0.00525   share = 0.5714
+transitions: SH SH LA SH SH LA RA SH SH SH LA LA RA RA | steps = 14
+recovers gold tree: True
+non-projective input -> oracle stuck: tree is not projective
+\end{lstlisting}
+可以手算核对：两棵树共有的因子是 $q(\text{NP}\to\text{I})\times P(\text{the man})\times P(\text{with the telescope})=0.2\times0.25\times0.25=0.0125$（其中 $P(\text{the man})=0.5\times1\times0.5$，$P(\text{with the telescope})=1\times1\times0.25$）。动词挂接再乘 $0.4\times0.6$，得 $0.003$；名词挂接再乘 $0.6\times0.3$，得 $0.00225$。总和 $0.00525$，最优树只占 $57\%$：这个文法对动词挂接只有微弱的偏好。依存部分 7 个词恰好 14 步，与 $2n$ 一致。
+
+\subsection{论文精读}
+
+\begin{paperbox}[title={Collins (2003). Head-Driven Statistical Models for Natural Language Parsing}]
+\textbf{问题}：普通 PCFG 不看词，无法判断介词短语该挂在哪里，在宾州树库上精确率和召回率只有约 70\%--75\%。\\
+\textbf{核心想法}：给每个成分标上\textbf{中心词}（head word）及其词性，用“中心词驱动”的方式生成树：先生成短语的中心孩子，再以中心词为条件，从中心向左、向右依次生成修饰成分，直到生成 STOP。这样把一条很长、很稀疏的词汇化规则分解成一串较小的条件概率。\\
+\textbf{细节}：模型 1 加入距离特征；模型 2 区分补足语和附加语，并引入“子范畴框架”（动词需要几个论元）；模型 3 处理 wh 移位留下的空位。参数估计用多层回退平滑。\\
+\textbf{结果}：论文报告在宾州树库第 23 节上成分精确率和召回率约 88\%，是当时最好的结果之一，并长期作为标准基线。\\
+\textbf{局限}：特征和独立性假设全靠人工设计；数据稀疏需要精细的平滑；解析要用剪枝过的动态规划，速度慢。后来的判别式重排序和神经模型逐步超过了它。\\
+\textbf{阅读重点}：中心词规则怎样选出中心孩子；生成过程怎样分解成马尔可夫链；为什么距离和子范畴框架有用。链接：\href{https://aclanthology.org/J03-4003/}{ACL Anthology J03-4003}。
+\end{paperbox}
+
+\begin{paperbox}[title={Chen \& Manning (2014). A Fast and Accurate Dependency Parser using Neural Networks}]
+\textbf{问题}：基于转移的依存分析器依赖数百万个人工组合的稀疏特征，特征不完整、计算慢（特征提取占了大部分时间）。\\
+\textbf{核心想法}：从当前状态（栈、缓冲区、已画的弧）取一组固定位置的元素，把它们的\textbf{词、词性、弧标签}都换成稠密向量，拼起来送进一个只有一个隐藏层的前馈网络，输出转移动作的概率。词性和标签也有向量，这在当时很新。\\
+\textbf{细节}：特征包括栈顶和缓冲区前几个词，以及栈顶词最左、最右的孩子等；隐藏层用立方激活函数 $g(x)=x^3$，作者认为它能直接建模三个特征之间的乘积组合；预先计算常见词的“嵌入 $\times$ 权重”以加速。训练数据由静态神谕产生。\\
+\textbf{结果}：论文报告在英文和中文树库上精度比当时的稀疏特征贪心分析器更高（英文约 92\% UAS），同时每秒可以解析上千句。\\
+\textbf{局限}：贪心解码，一步错步步错；后续工作（Weiss 等 2015、Andor 等 2016 的全局归一化、双向 LSTM 特征的 Kiperwasser \& Goldberg 2016）进一步提升了精度。\\
+\textbf{阅读重点}：特征模板如何从“组合特征”变成“原子特征的向量”；神谕如何生成训练数据；为什么预计算技巧能大幅提速。链接：\href{https://aclanthology.org/D14-1082/}{ACL Anthology D14-1082}。
+\end{paperbox}
+
+\begin{paperbox}[title={Kitaev \& Klein (2018). Constituency Parsing with a Self-Attentive Encoder}]
+\textbf{问题}：成分句法分析能否抛开文法，直接用强大的编码器给每个区间打分？自注意力在这里帮得上忙吗？\\
+\textbf{核心想法}：用 Transformer 式的自注意力编码器得到每个位置的向量；区间 $(i,j)$ 的表示由两端边界向量之差构成；一个小网络给“区间 $(i,j)$ 带标签 $\ell$”打分 $s(i,j,\ell)$。树的得分是其所有区间得分之和，用 CKY 式的动态规划求最优树，训练用基于间隔（margin）的结构化损失。\\
+\textbf{细节}：作者发现把内容向量和位置向量\textbf{分开}（各自做注意力再合并）能明显提升效果，这一分析很有启发：注意力会过度依赖位置信息。\\
+\textbf{结果}：论文报告在宾州树库上单模型约 93.6 F1（不用外部预训练），加入 ELMo 后更高；后续把编码器换成 BERT 进一步提升（见入门部分的表格）。\\
+\textbf{局限}：区间独立打分，难以表达区间之间的依赖；$O(n^3)$ 的解码在很长的句子上仍然偏慢。\\
+\textbf{阅读重点}：区间表示的构造；树的得分怎样分解，CKY 为何依然精确；内容与位置分解的消融实验。链接：\href{https://arxiv.org/abs/1805.01052}{arXiv:1805.01052}。
+\end{paperbox}
+
+\subsection{习题}
+
+\begin{exercise}
+在代码的文法里，保持其他规则不变，把 $q(\text{VP}\to\text{VP PP})$ 记作 $r$，$q(\text{VP}\to\text{V NP})=1-r$。$r$ 取什么值时，最优树会变成名词挂接？$r=0.4$ 时名词挂接这棵树的后验概率是多少？
+\end{exercise}
+\begin{solution}
+共同因子为 $c=0.2\times0.25\times0.25=0.0125$。动词挂接：$c\cdot r(1-r)$；名词挂接：$c\cdot(1-r)\times0.3$。二者都有 $(1-r)$，所以名词挂接胜出当且仅当 $0.3>r$，即 $r<0.3$。$r=0.4$ 时，名词挂接的后验是 $\dfrac{0.3}{0.4+0.3}=\dfrac{3}{7}\approx0.4286$，与程序输出的 $1-0.5714$ 一致。
+\end{solution}
+
+\begin{exercise}
+用计数半环（所有权重为 1）和文法 $X\to XX\mid a$ 对长度为 $n$ 的句子 $a\,a\cdots a$ 跑 CKY。写出递推式，算出 $n=5$ 时的树数，并说明它和卡特兰数 $C_m$ 的下标关系。
+\end{exercise}
+\begin{solution}
+$c(1)=1$，$c(n)=\sum_{k=1}^{n-1}c(k)\,c(n-k)$。依次得 $c(2)=1$，$c(3)=2$，$c(4)=5$，$c(5)=14$。有 $c(n)=C_{n-1}$：$n$ 个叶子的二叉树有 $n-1$ 个内部节点，而 $C_m$ 数的正是 $m$ 个内部节点的二叉树。
+\end{solution}
+
+\begin{exercise}
+把下面的规则转成乔姆斯基范式，并说明为什么树的概率不变：$\text{VP}\to\text{V NP PP}\ (0.2)$，$\text{NP}\to\text{the NN}\ (0.5)$。
+\end{exercise}
+\begin{solution}
+$\text{VP}\to\text{V}\ \text{VP}_{\langle\text{NP PP}\rangle}\ (0.2)$，$\text{VP}_{\langle\text{NP PP}\rangle}\to\text{NP PP}\ (1)$；$\text{NP}\to T_{\text{the}}\ \text{NN}\ (0.5)$，$T_{\text{the}}\to\text{the}\ (1)$。新符号各自只有一条规则，概率为 1，概率和仍为 1；原树中每用一次原规则，新树中就用一次对应的规则链，乘积不变，且映射是一一对应的（拍平中间节点即可还原）。
+\end{solution}
+
+\begin{exercise}
+对 “She read the book”（标准中心词：She$\to$read，read$\to$ROOT，the$\to$book，book$\to$read）写出静态神谕给出的转移序列，并核对步数。如果把规则 2 中的“所有依存词都已挂上”这个检查去掉，会在哪一步出错？
+\end{exercise}
+\begin{solution}
+SH(She)，SH(read)，LA（read$\to$She），SH(the)，SH(book)，LA（book$\to$the），RA（read$\to$book），RA（ROOT$\to$read），共 8 步 $=2\times4$（程序验证过）。去掉检查后：栈为 [ROOT, read]、缓冲区为 [the, book] 时，$h(\text{read})=\text{ROOT}$ 满足规则 2，神谕会过早执行 RIGHT-ARC 把 read 弹出，此后 book 再也找不到中心词，分析失败。
+\end{solution}
+
+\begin{exercise}
+用 Chu--Liu/Edmonds 算法求下图的最大生成树（0 为 ROOT）。弧分数：$0\to1{:}5$，$0\to2{:}1$，$0\to3{:}1$，$1\to2{:}11$，$1\to3{:}4$，$2\to1{:}10$，$2\to3{:}8$，$3\to1{:}2$，$3\to2{:}3$。
+\end{exercise}
+\begin{solution}
+贪心入弧：节点 1 选 $2\to1$（10），节点 2 选 $1\to2$（11），节点 3 选 $2\to3$（8）。1 和 2 成环。收缩成 $c$，按式 \eqref{eq:adv-19-cle}：$0\to c$ 取 $\max(5-10,\ 1-11)=-5$（经由节点 1）；$3\to c$ 取 $\max(2-10,\ 3-11)=-8$；$c\to3$ 取 $\max(4,8)=8$（来自节点 2）。新图上贪心：$c$ 选 $0\to c$，3 选 $c\to3$，无环。展开：进入环的弧指向节点 1，删掉 $2\to1$，保留 $1\to2$。结果 $0\to1$，$1\to2$，$2\to3$，总分 $5+11+8=24$。枚举全部 16 棵生成树可以验证 24 是最大值（次优为 20）。
+\end{solution}
+
+\begin{exercise}
+（编程）把代码第一部分改成对数域：用 \texttt{logsumexp} 实现内向算法，用 max 实现维特比，并说明为什么长句子必须这样做。
+\end{exercise}
+\begin{solution}
+概率是几十个小于 1 的数相乘，句子一长就会下溢成 0。对数域里乘法变加法，求和用 logsumexp（先减去最大值再求指数，数值稳定）。关键几行：
+\begin{lstlisting}
+logR = R.log()                      # -inf where a rule is absent
+s = logR[None] + L[:, None, :, None] + Rt[:, None, None, :]
+C[i, j] = torch.logsumexp(s.reshape(len(ks), N, -1), dim=(0, 2))  # inside
+# Viterbi: C[i, j] = s.permute(1, 0, 2, 3).reshape(N, -1).max(dim=1).values
+\end{lstlisting}
+其中 \texttt{L} 与 \texttt{Rt} 是左右子区间的对数概率。全为 $-\infty$ 的格子仍得 $-\infty$，与概率域的 0 对应。
+\end{solution}
+
+\subsection{延伸阅读}
+\begin{itemize}
+  \item Jurafsky \& Martin，\emph{Speech and Language Processing}（第 3 版草稿）中关于成分句法与依存句法的章节：\href{https://web.stanford.edu/~jurafsky/slp3/}{在线版}。
+  \item Kübler、McDonald \& Nivre，\emph{Dependency Parsing}（2009），系统讲解转移系统与基于图的算法。
+  \item 斯坦福 CS224N 中依存句法的讲座与作业（实现 Chen \& Manning 式的神经分析器）：\href{https://web.stanford.edu/class/cs224n/}{课程主页}。
+\end{itemize}
