@@ -1,0 +1,35 @@
+This repository is dual-licensed.
+
+1. Notes, documents and figures: CC BY-NC-SA 4.0
+   Copyright (c) 2026 Zeyong Jin
+
+   The following are licensed under the Creative Commons
+   Attribution-NonCommercial-ShareAlike 4.0 International License
+   (https://creativecommons.org/licenses/by-nc-sa/4.0/):
+   - the LaTeX sources of the notes and the Math Booklet
+     (chapters/, en/, math-primer/, preamble.tex, main.tex)
+   - the compiled PDFs (nlp-lecture-notes.pdf, nlp-lecture-notes-en.pdf,
+     math-primer-zh.pdf, math-primer-en.pdf)
+   - the knowledge graph data and generated files (graph/)
+   - README.md and README.zh-CN.md
+   The full license text is in LICENSES/CC-BY-NC-SA-4.0.txt.
+
+2. Code: MIT
+   Copyright (c) 2026 Zeyong Jin
+
+   The following are licensed under the MIT License:
+   - the example programs in code/
+   - the build tooling (scripts/ and Makefile)
+   The full license text is in LICENSES/MIT.txt (also code/LICENSE).
+   Code listings printed inside the notes and PDFs are also available
+   under the MIT License in their code/ form.
+
+Course materials
+   These are personal study notes based on the course materials of
+   SFU CMPT 413/713 (Natural Language Processing) and CMPT 839 (Advanced
+   NLP and Understanding), Spring 2026, taught by Angel Xuan Chang. They
+   are not official course materials. The course materials, including
+   lecture slides, remain the copyright of their original authors and
+   are not covered by either license above; this repository does not
+   contain them. Papers and other works cited in the notes belong to
+   their respective authors.

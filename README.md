@@ -93,8 +93,17 @@ make graph      # regenerate the knowledge graph only
 make clean
 ```
 
-## Copyright
+## License
 
-The course materials belong to the original course authors. This repository contains only reorganized, rewritten notes, not the original slides or lecture text; each chapter ends with links to the original materials.
+This repository is dual-licensed (see [`LICENSE`](LICENSE)):
+
+- **Notes, LaTeX sources, PDFs and the knowledge graph:** [CC BY-NC-SA 4.0](LICENSES/CC-BY-NC-SA-4.0.txt). You may share and adapt them with attribution, for non-commercial purposes, and adaptations must use the same license.
+- **Code in [`code/`](code/) and the build tooling (`scripts/`, `Makefile`):** [MIT](LICENSES/MIT.txt).
+
+Copyright © 2026 Zeyong Jin.
+
+### About the course materials
+
+These are **personal study notes** based on the course materials of SFU CMPT 413/713 (Natural Language Processing) and CMPT 839 (Advanced NLP and Understanding), Spring 2026, taught by Angel Xuan Chang. **They are not official course materials.** The course materials, including the lecture slides, remain the copyright of their original authors and are not covered by the licenses above. This repository contains only reorganized, rewritten notes, not the original slides or lecture text; each chapter ends with links to the original materials.
 
 Notes compiled by Zeyong Jin (Leo), with Claude helping to read the materials and write; the English edition was translated from the Chinese one. Issues reporting errors are welcome.
