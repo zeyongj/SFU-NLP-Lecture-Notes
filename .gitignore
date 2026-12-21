@@ -7,3 +7,4 @@
 *.xdv
 *.synctex.gz
 main.pdf
+build/

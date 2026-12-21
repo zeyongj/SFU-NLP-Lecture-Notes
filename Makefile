@@ -1,6 +1,9 @@
-.PHONY: all graph pdf pdf-zh pdf-en primer primer-zh primer-en clean
+.PHONY: all graph pdf pdf-zh pdf-en primer primer-zh primer-en site clean
 
-all: graph pdf primer
+all: graph pdf primer site
+
+site:
+	python3 scripts/build_site.py
 
 graph:
 	python3 scripts/build_graph.py graph
