@@ -1,0 +1,149 @@
+\chapter{Retrieval, RAG and Agents}
+\label{ch:rag}
+
+\begin{intuition}
+Which is easier to get right, a closed-book exam or an open-book exam? By default a language model answers ``closed-book'': it can only rely on what it memorized during training. When it remembers wrong, it confidently makes things up (hallucination), and it knows nothing about what happened after its training cutoff. \textbf{Retrieval-augmented generation} (RAG) lets the model take an ``open-book'' exam: first find the few relevant passages in a document collection, put them in the prompt, and then answer. How good the whole system is depends largely on how accurately it ``looks things up''.
+\end{intuition}
+
+\section{The basic RAG pipeline}
+
+\begin{enumerate}
+  \item Split the documents into small pieces (chunks) and build an index.
+  \item When the user asks a question, the retriever finds the most relevant few chunks.
+  \item Put those chunks into the prompt together with the question, and let the language model generate the answer.
+\end{enumerate}
+
+\section{Sparse retrieval}
+
+Represent both the query and the documents as vectors that are ``as long as the vocabulary and mostly 0'', with one dimension per word.
+
+\paragraph{TF-IDF} The more often a word appears in a document (TF), the more relevant it is; words that appear in every document (low IDF) are not important.
+
+\paragraph{BM25} The workhorse of search engines for decades, with two improvements over TF-IDF:
+\begin{itemize}
+  \item \textbf{Term-frequency saturation}: a word appearing 10 times should not be ``twice as important'' as one appearing 5 times; the gain keeps shrinking;
+  \item \textbf{Document length normalization}: long documents naturally contain more words, so they should be discounted somewhat.
+\end{itemize}
+\[
+\text{score}(q,d)=\sum_{t\in q}\text{IDF}(t)\cdot\frac{f(t,d)\,(k_1+1)}{f(t,d)+k_1\big(1-b+b\frac{|d|}{\text{avgdl}}\big)},
+\]
+with commonly $k_1\in[1.2,2]$ and $b=0.75$. In practice it is implemented with an \textbf{inverted index}: for each word, record the list of documents that contain it (as in Apache Lucene).
+
+The advantages of sparse retrieval are exact keyword matching, no training needed, and interpretability; the drawback is that it does not understand synonyms (searching for ``car'' will not find a document that only says ``automobile'').
+
+\section{Dense retrieval}
+
+Use a neural network to encode both the query and the documents into dense vectors of a few hundred dimensions, and measure relevance with the dot product or cosine similarity. This way the vectors for ``car'' and ``automobile'' end up very close.
+
+\subsection{Choosing the encoder}
+
+\begin{itemize}
+  \item Bidirectional encoders (BERT, RoBERTa) are the classic choice: take the \texttt{[CLS]} vector or average all the word vectors.
+  \item Causal language models, which only look to the left, give weaker vectors, because earlier words cannot see what comes later. Fixes: \textbf{Echo} repeats the input once, so the words in the second copy can ``see'' the full text; \textbf{LLM2Vec} removes the causal mask and trains further.
+  \item The MTEB benchmark (Chapter 12) shows that larger, stronger language models usually make better vectors.
+\end{itemize}
+
+\subsection{Training: contrastive learning}
+
+The goal of \textbf{contrastive learning} is: pull the vectors of a query and its relevant documents closer together, and push it away from the vectors of irrelevant documents. The commonly used InfoNCE loss:
+\[
+\mathcal L=-\log\frac{\exp(s(q,d^+)/\tau)}{\sum_{d}\exp(s(q,d)/\tau)},
+\]
+where the denominator sums over one positive example and several negative examples, and $\tau$ is the temperature. This is the same idea as negative sampling in Chapter 6 and CLIP in Chapter 22.
+
+\textbf{Where do the negatives come from?}
+\begin{itemize}
+  \item \textbf{In-batch negatives}: the positives of the other queries in the same batch. Free, but often too easy to tell apart.
+  \item \textbf{Hard negatives}: use a weaker retriever such as BM25 to find documents that ``look relevant but are actually wrong''. Be careful: they may include ``false negatives'' that really are relevant.
+\end{itemize}
+Representative methods: \textbf{DPR} (BM25 hard negatives + in-batch negatives); \textbf{Contriever} (unsupervised, using two random spans of the same document as a positive pair); \textbf{instruction-tuned embeddings} (the vector depends on both the input and a task description); \textbf{HyDE} (first have an LLM write a ``hypothetical answer document'', then use it to retrieve; it needs no relevance labels at all and performs close to supervised retrievers).
+
+\section{Beyond the dot product}
+
+\begin{itemize}
+  \item \textbf{Cross-encoder reranking}: concatenate the query and the document, feed them into BERT, and directly output a relevance score. More accurate, but every pair must be computed separately, so nothing can be indexed in advance; it is only suitable for reordering a small number of candidates.
+  \item \textbf{ColBERT}: keep one vector per word; each query word finds the best-matching word in the document, and the matches are summed (``late interaction''). More accurate than a single vector, cheaper than a cross-encoder.
+\end{itemize}
+A common combination: first use fast retrieval (sparse or dense) to recall a few hundred documents, then use a reranker to pick the top few.
+
+\section{Evaluating retrieval}
+
+Use human-annotated relevance grades (for example 0 = not relevant, 1 = somewhat relevant, 2 = very relevant).
+\begin{itemize}
+  \item \textbf{MRR} (mean reciprocal rank): take the rank of the first relevant document, take its reciprocal, and average over all queries.
+  \item \textbf{Recall@N}: the fraction of queries that have a relevant document among the top $N$ results.
+  \item \textbf{nDCG}: the higher the more relevant documents are ranked, the better.
+  \[ \text{DCG@}N=\sum_{i=1}^{N}\frac{\text{rel}_i}{\log_2(i+1)},\qquad \text{nDCG}=\frac{\text{DCG}}{\text{DCG of the ideal ranking}} . \]
+\end{itemize}
+\begin{example}
+The 5 documents returned by the system have relevance grades $(0,2,1,2,0)$ in order, and the ideal ranking is $(2,2,1,0,0)$.
+\[
+\text{DCG}=\frac0{1}+\frac{2}{1.585}+\frac1{2}+\frac{2}{2.322}+0\approx2.62,\qquad
+\text{iDCG}=2+\frac2{1.585}+\frac12\approx3.76,
+\]
+so $\text{nDCG}\approx0.70$. Looking only at total relevance (5 in both cases) cannot tell them apart; nDCG can.
+\end{example}
+
+\section{Training the retriever and generator jointly}
+
+\begin{itemize}
+  \item \textbf{RAG (Lewis et al.\ 2020)}: treat the retrieved document as a latent variable; the probability of the answer is a weighted average over the top $k$ documents: $p(y\mid x)\approx\sum_z p(z\mid x)\,p(y\mid x,z)$, and the retriever and generator are trained together. In practice usually only the query encoder is trained, because if the document encoder changes, the whole index has to be rebuilt.
+  \item \textbf{DrQA}: retrieve from Wikipedia, then use a reader to extract the answer.
+  \item \textbf{RETRO}: let the model consult retrieved text chunks already during pretraining.
+\end{itemize}
+
+\section{When to retrieve}
+
+\begin{itemize}
+  \item Retrieve only once at the beginning (the default in early systems).
+  \item Retrieve several times during generation: \textbf{Toolformer} lets the model learn by itself to insert API calls, keeping only those that make the following text more predictable; \textbf{FLARE} retrieves only when the model is not confident about the sentence it is about to generate; \textbf{Self-RAG} lets the model judge the retrieved content and its own output and use the best.
+  \item One must also decide \textbf{whether to use the retrieved content, and which part of it}.
+\end{itemize}
+OpenScholar is an example built specifically for retrieving scientific literature.
+
+\section{kNN-LM}
+
+Another way to use retrieval: store, for every position in the training text, the pair ``context vector $\to$ next word''. At prediction time, find the $k$ nearest neighbors of the current context, let their ``next words'' vote weighted by distance, and mix this with the language model's prediction:
+\[
+p(y)=\lambda P_{k\text{NN}}(y)+(1-\lambda)P_{\text{LM}}(y).
+\]
+
+\section{Finding neighbors quickly among billions of vectors}
+
+Comparing one by one is too slow, so we use \textbf{approximate nearest neighbor} (ANN) search:
+\begin{itemize}
+  \item \textbf{Locality-sensitive hashing (LSH)}: make nearby points fall into the same bucket with high probability.
+  \item \textbf{ANNOY}: repeatedly split the space with random hyperplanes, building many trees.
+  \item \textbf{HNSW}: build a multi-layer ``proximity graph''; start from the sparse graph at the top layer, greedily walk toward closer points, then descend layer by layer, similar to a skip list.
+  \item \textbf{FAISS, ScaNN}: use quantization and clustering to compress vectors and speed up search.
+\end{itemize}
+
+\section{From retrieval to agents}
+
+An \textbf{LLM agent} uses a language model as its ``brain'' and adds perception, memory and action:
+\begin{itemize}
+  \item \textbf{Tools}: calendars, calculators, code execution, search engines, \dots
+  \item \textbf{Planning}: traditional symbolic planners (such as PDDL) are rigorous but brittle and hard to write; LLMs have rich common sense. Methods include task decomposition, generating several plans and choosing one, using an external planner, reflection and refinement, and planning with the help of memory.
+  \item \textbf{Memory}: sensory memory (vectors of the raw input), short-term memory (the context window), long-term memory (an external vector store).
+\end{itemize}
+(CMPT 413 had a guest lecture on March 23 about new directions in large models and AI agents; there were no slides on the web page, so these notes do not cover it.)
+
+\begin{mentors}
+\Manning I have long believed that stuffing all knowledge into a model's parameters is neither efficient nor reliable. Retrieval makes knowledge updatable, citable and checkable, which is essential for factual tasks. Work like DrQA and ColBERT belongs to this line. A good system should know what it does not know, and then go look it up.
+
+\Hinton Interestingly, the brain seems to have a similar division of labor: the hippocampus quickly memorizes specific experiences, while the cortex slowly learns general regularities. A neural network's weights are like the cortex, and an external retrieval store is more like the hippocampus. How to make the two work well together is a very old and very important question.
+
+\LeCun Agents are the right direction, but today's LLM agents are very weak at planning and often get lost in multi-step tasks. Real planning needs a model that can predict ``what the world will look like after I do this''. The architecture for autonomous intelligence I have proposed has modules for perception, a world model, a cost function, memory and action, and agent research is moving step by step in that direction.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item RAG = retrieval + generation; it mitigates hallucination, outdated knowledge and the problem of private data.
+  \item Sparse retrieval (BM25) matches exactly; dense retrieval (encoders trained with contrastive learning) understands meaning.
+  \item Cross-encoders and ColBERT are used for fine-grained reranking; evaluation uses MRR, Recall@N and nDCG.
+  \item When to retrieve and what to retrieve matter just as much; ANN (HNSW, FAISS) makes large-scale retrieval fast.
+  \item Agent = LLM + tools + planning + memory.
+\end{itemize}
+\end{summarybox}
+
+\source{L23 Information retrieval and RAG (3/18)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L23-retrieval.pdf}

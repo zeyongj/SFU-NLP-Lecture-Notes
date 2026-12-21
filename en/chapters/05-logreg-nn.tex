@@ -1,0 +1,164 @@
+\chapter{Logistic Regression and a First Look at Neural Networks}
+\label{ch:logreg}
+
+\begin{intuition}
+Naive Bayes asks: ``If this is a positive review, how likely is it that someone would write these words?'' Logistic regression asks the question the other way round, directly: ``Given these words, how likely is it that this is a positive review?'' It gives each feature a \textbf{weight}, adds up the evidence, and then turns the total into a probability. Even more importantly, logistic regression is the ``single neuron'' of a neural network. Once you understand it, you understand the basic building block of deep learning.
+\end{intuition}
+
+\section{From scores to probabilities}
+
+Represent a document as a feature vector $\bm x=(x_1,\dots,x_d)$. For example, $x_1$ is the number of positive words, $x_2$ is the number of negative words, $x_3$ says whether the word ``not'' appears\ldots
+
+The model learns a weight $w_i$ for each feature, adds a bias $b$, and computes a score:
+\[
+z=\bm w\cdot\bm x+b=\sum_i w_ix_i+b .
+\]
+The score can be positive or negative. The sigmoid function turns it into a probability:
+\[
+P(y=1\mid\bm x)=\sigma(z)=\frac{1}{1+e^{-z}},\qquad P(y=0\mid\bm x)=1-\sigma(z).
+\]
+If the probability is greater than 0.5 (that is, $z>0$), we predict the positive class. The set of points where $z=0$ is a straight line (a plane, in higher dimensions), called the \textbf{decision boundary}. So logistic regression is a \textbf{linear classifier}.
+
+\begin{mathbox}
+Why the sigmoid? Replace the probability $p$ with the \textbf{log-odds} (also called the \textbf{logit}) $\log\frac{p}{1-p}$; its range is exactly the whole real line. Logistic regression assumes the log-odds are a linear function of the features: $\log\frac{p}{1-p}=z$. Solving for $p$ gives $p=\sigma(z)$.
+\end{mathbox}
+
+\begin{example}
+Sentiment classification. The features are $\bm x=(x_1,x_2,x_3)=(3,1,1)$, where $x_1$ is the number of positive words, $x_2$ the number of negative words, and $x_3=1$ if the review contains ``not''. The weights are $\bm w=(1.5,-2,-0.8)$, and $b=0.2$.
+\[
+z=1.5\times3-2\times1-0.8\times1+0.2=1.9,\qquad \sigma(1.9)\approx0.87 .
+\]
+The model is 87\% confident that this is a positive review. The sign of each weight tells us directly whether that feature ``supports'' or ``opposes'' the positive class.
+\end{example}
+
+\section{More than two classes: softmax regression}
+
+When there are more than two classes, give each class $c$ its own set of weights $\bm w_c$, compute a score for each class, and then apply softmax:
+\[
+P(y=c\mid\bm x)=\frac{\exp(\bm w_c\cdot\bm x+b_c)}{\sum_{j}\exp(\bm w_j\cdot\bm x+b_j)} .
+\]
+For example, the scores $(0,1,2,3,4)$ become roughly $(0.01,0.03,0.09,0.23,0.64)$ after softmax.
+
+\section{How to learn the weights: cross-entropy and gradient descent}
+
+\subsection{The loss function}
+
+The training goal is to make the probability the model gives to the correct answer as large as possible, which is the same as making the ``negative log probability'' as small as possible. For binary classification, the loss on one example is
+\[
+L_{\text{CE}}=-\big[y\log\hat y+(1-y)\log(1-\hat y)\big],\qquad \hat y=\sigma(z).
+\]
+This is the cross-entropy from Chapter 1. If the correct answer is $y=1$ and the model gives $\hat y=0.69$, the loss is $-\log0.69\approx0.37$; if the correct answer is actually $y=0$, the loss is $-\log0.31\approx1.17$, much larger. \textbf{The more confidently the model is wrong, the heavier the penalty.}
+
+\subsection{The gradient}
+
+The gradient of logistic regression has a very elegant form:
+\[
+\frac{\partial L}{\partial w_j}=(\hat y-y)\,x_j,\qquad \frac{\partial L}{\partial b}=\hat y-y .
+\]
+Read it as: \textbf{error $\times$ input}. If the prediction is too high ($\hat y>y$), push the weight down; if it is too low, push it up; and the size of the adjustment is proportional to the size of that feature. Then update with gradient descent: $\bm w\leftarrow\bm w-\eta\nabla L$.
+
+The loss of logistic regression is a \textbf{convex function}: it has only one lowest point, and gradient descent is guaranteed to find it, but there is no formula that writes the answer down directly.
+
+\subsection{Regularization: preventing rote memorization}
+
+If we only aim for the smallest loss on the training set, the model may give huge weights to words that happen to appear by chance, and then perform badly on new data. This is called \textbf{overfitting}. The fix is to add a term to the loss that penalizes large weights:
+\begin{itemize}
+  \item \textbf{L2 regularization}: add $\alpha\sum_j w_j^2$, which makes the weights smaller and smoother overall.
+  \item \textbf{L1 regularization}: add $\alpha\sum_j|w_j|$, which makes many weights exactly 0, in effect selecting features automatically.
+\end{itemize}
+
+\section{Logistic regression vs.\ Naive Bayes}
+
+\begin{center}
+\begin{tabular}{p{3cm}p{5cm}p{5cm}}
+\toprule
+& Naive Bayes & Logistic regression\\
+\midrule
+Type & Generative, models $P(x\mid y)P(y)$ & Discriminative, models $P(y\mid x)$ directly\\
+Assumption & Features are conditionally independent & No independence assumption needed\\
+Correlated features & Counts the same evidence twice, overconfident & Distributes the weights automatically\\
+Amount of data & Often better on small data & Usually better on large data\\
+Training & Counting, done in one step & Gradient descent, iterative\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{From logistic regression to neural networks}
+
+\subsection{One neuron is one logistic regression}
+
+A neuron does three things: it takes a weighted sum of its inputs, adds a bias, and passes the result through a nonlinear function. When the nonlinear function is the sigmoid, it is exactly logistic regression.
+
+Common nonlinear functions (also called \textbf{activation functions}):
+\begin{itemize}
+  \item sigmoid: $\sigma(z)$, output in $(0,1)$; derivative $\sigma(z)(1-\sigma(z))$.
+  \item tanh: output in $(-1,1)$, centred at 0.
+  \item ReLU: $\max(0,z)$; negative numbers become 0 and positive numbers stay the same. It is simple and fast to compute, and one of the most popular choices today.
+\end{itemize}
+
+\subsection{One layer, many layers}
+
+Put many neurons side by side and you get a \textbf{layer}:
+\[
+\bm h=g(W\bm x+\bm b),\qquad W\in\R^{m\times d}.
+\]
+$\bm h$ is a new vector, called the \textbf{hidden representation}. Add a softmax output layer on top of $\bm h$ and you have a \textbf{feed-forward neural network}. Layers can keep being stacked higher and higher.
+
+The key difference: logistic regression uses \textbf{features designed by people}, $\bm x$; a neural network \textbf{learns new features by itself} in the middle, $\bm h$.
+
+\subsection{Why nonlinearity is essential: the XOR example}
+
+The Collins notes use a classic example. Four points:
+\begin{center}
+$(0,0)\to-$,\quad $(0,1)\to+$,\quad $(1,0)\to+$,\quad $(1,1)\to-$ .
+\end{center}
+Sketch them on a plane and you will see that \textbf{no straight line} separates the positive class from the negative class. So no linear classifier (logistic regression included) can do it.
+
+But adding a hidden layer with just 2 ReLU neurons does the job:
+\[
+\bm h=\text{ReLU}\left(\begin{pmatrix}1&1\\1&1\end{pmatrix}\bm x+\begin{pmatrix}0\\-1\end{pmatrix}\right).
+\]
+\begin{example}
+Compute $\bm h$ point by point:
+\begin{center}
+\begin{tabular}{cccc}
+\toprule
+$\bm x$ & $W\bm x+\bm b$ & $\bm h$ & Class\\
+\midrule
+$(0,0)$ & $(0,-1)$ & $(0,0)$ & $-$\\
+$(0,1)$ & $(1,0)$ & $(1,0)$ & $+$\\
+$(1,0)$ & $(1,0)$ & $(1,0)$ & $+$\\
+$(1,1)$ & $(2,1)$ & $(2,1)$ & $-$\\
+\bottomrule
+\end{tabular}
+\end{center}
+In the new $\bm h$ space, the sign of $h_1-2h_2-0.5$ separates them: $(0,0)\to-0.5$, $(1,0)\to0.5$, $(2,1)\to-0.5$. The hidden layer has \textbf{transformed} data that was ``tangled together'' into a form that is linearly separable.
+\end{example}
+
+If the activation function were linear, stacking many layers would still be equivalent to a single linear transformation, and XOR would still be unsolvable. So \textbf{nonlinearity is the key to deep learning}.
+
+\subsection{Training a neural network}
+
+Just as with logistic regression: define a cross-entropy loss and use stochastic gradient descent. The difference is that the parameters are spread over many layers, so we need \textbf{backpropagation} (a systematic application of the chain rule from Chapter 1) to compute the gradients layer by layer. Modern deep learning frameworks do this step automatically; this is called \textbf{automatic differentiation}.
+
+Neural networks bring three benefits: they learn features automatically, they can represent nonlinear decision boundaries, and the training procedure is uniform (you can change the model's structure without changing the training method).
+
+\begin{mentors}
+\Manning Before neural networks became popular, NLP researchers spent a great deal of time designing feature templates: the previous word, the next word, the part of speech, prefixes and suffixes\ldots{} A single system could easily have millions of sparse features. Logistic regression (also called the maximum entropy model back then) was the workhorse of that era. Neural networks moved us from ``designing features'' to ``designing architectures'', which was a fundamental change in how research is done.
+
+\Hinton The XOR example matters a lot historically. In 1969 Minsky and Papert pointed out that a single-layer perceptron cannot solve XOR, and this nearly brought neural network research to a halt for more than a decade. In 1986 we used backpropagation to show that a multilayer network can learn its hidden-layer representations by itself. Every large model you see today is still trained, at heart, with that same recipe: cross-entropy plus backpropagation.
+
+\LeCun In the late 1980s I used backpropagation to train convolutional networks to read handwritten postal codes; that was one of the earliest large-scale practical applications of neural networks. I want to stress the central role of gradient descent: everything in modern AI is built on being ``differentiable''. If you can write your problem as a differentiable loss function, you can optimize it with gradients.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Logistic regression = a linear score + sigmoid; with many classes, use softmax.
+  \item Training: minimize cross-entropy; the gradient is ``error $\times$ input''; use gradient descent; add regularization to prevent overfitting.
+  \item One neuron = one logistic regression; many layers + nonlinearity = a neural network, which can learn its own features.
+  \item XOR shows the limits of linear models; a hidden layer can transform the data into a space where it is separable.
+\end{itemize}
+\end{summarybox}
+
+\source{L4 Text classification -- Logistic Regression (1/14)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L4-classification-logistic.pdf}
+\source{Michael Collins notes: Feedforward Neural Networks}{https://angelxuanchang.github.io/nlp-class/assets/mcollins-notes/ff.pdf}

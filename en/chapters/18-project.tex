@@ -1,0 +1,89 @@
+\chapter{Doing a Research Project: Experiment Design, Debugging and Analysis}
+\label{ch:project}
+
+\begin{intuition}
+Getting a number out of a run is easy; making that number \textbf{say something} is hard. A good experiment report reads like a detective story: you start with a hypothesis, design controlled experiments, and finally convince the reader with evidence, even when the result is ``the hypothesis was wrong''. This lecture has no new algorithm, but it is the methodology for using everything that came before in the right way.
+\end{intuition}
+
+\section{What a report should contain}
+
+The course's project milestone report is 3 to 6 pages in conference-paper format (the ACL/EMNLP template), and the final report is about 8 pages. The structure: title and abstract, introduction, related work, method, experiments, future work, references. Writing tips:
+
+\begin{itemize}
+  \item \textbf{Task}: what the input is, what the output is, and why it matters. \textbf{Always give a concrete example.}
+  \item \textbf{Related work}: what others have done and what they found. Write it in your own words and your own sentences; do not copy.
+  \item \textbf{Data}: give statistics (number of sentences, number of tokens, vocabulary size) and sample examples.
+  \item \textbf{Method}: how the input enters the model, how it makes predictions, the loss function, the optimizer. Use plenty of figures and equations.
+  \item \textbf{When using an LLM}: state clearly the prompt, the few-shot examples, how you parse the output, and what you do when the model's answer does not follow the required format.
+  \item \textbf{Implementation details}: vocabulary size and how unknown words are handled, where the word vectors come from, initialization, dimensions, optimizer, learning rate, batch size, dropout, number of training epochs, how you selected the model, hardware and running time. Put the hyperparameters in a table.
+  \item \textbf{Timeline}: leave time for debugging, experiments, analysis and writing.
+\end{itemize}
+
+\section{Experiment design}
+
+\subsection{Centered on hypotheses}
+
+Every comparison should test a clear hypothesis. For example, if the hypothesis is ``Adam converges faster than SGD'', then train once with each optimizer and compare the training curves.
+
+\subsection{Baselines}
+
+Always have baselines, starting from the simplest: random guessing, always guessing the most common class, guessing the most common class under some condition; then simple models (a one-layer feedforward network, a one-layer RNN). Generation tasks should also have a \textbf{retrieval baseline}: find the most similar example in the training set and output its answer directly. If your complex model is only a tiny bit better than the baseline, you have to ask: is the added complexity worth it? Complexity includes implementation difficulty, conceptual difficulty and number of parameters.
+
+\subsection{Statistical significance}
+
+If two models differ by 0.5 points, is one truly better, or is it luck? You need significance tests: confidence intervals, the Wilcoxon signed-rank test, McNemar's test, and so on. Neural networks are very sensitive to the random seed (Mosbach et al.\ 2021 studied the instability of fine-tuning), so \textbf{use several random seeds}, run multiple times, and report the mean and the spread.
+
+\begin{example}
+McNemar's test only looks at the examples where the two classifiers ``disagree'': $n_{01}$ is the number where A is wrong and B is right, and $n_{10}$ is the number where A is right and B is wrong.
+\[ \chi^2=\frac{(|n_{01}-n_{10}|-1)^2}{n_{01}+n_{10}}. \]
+If $n_{01}=30$ and $n_{10}=15$, then $\chi^2=(15-1)^2/45\approx4.36>3.84$, which is significant at the 5\% level: B really is better than A. If $n_{01}=12$ and $n_{10}=8$, then $\chi^2=9/20=0.45$, which is not significant.
+\end{example}
+
+\section{Analysis: let the numbers speak}
+
+\subsection{Error analysis}
+
+Randomly sample a batch (say 100) of examples the model got wrong, sort them by hand into categories, and count what fraction falls in each category. The course gives a classic example: the CNN/Daily Mail news cloze dataset (Hermann et al.\ 2015). Chen et al.\ (2016) manually inspected 100 examples and found that some questions, because of coreference errors during automatic generation or because they were simply too ambiguous, \textbf{could not be answered even by humans}. Their model was already close to the ceiling this dataset can actually reach. That conclusion could only be reached through manual analysis.
+
+\subsection{Breaking down by attribute}
+
+Define some attributes and compare the model's performance across them: word level (part of speech), span level (entity length), sentence level (sentence length). Compare different models with histograms. This often uncovers specific problems such as ``the model falls apart on long sentences''.
+
+\subsection{Ablation studies}
+
+Remove the model's components one at a time (features, modules, loss terms) and see how much performance drops, so you learn what each part contributes.
+
+\subsection{Behavioral testing}
+
+Write ``unit tests'' for the model as you would in software testing, checking specific abilities (the CheckList method): for example, whether a sentiment classifier understands negation (``not bad''), and whether it stays the same when a person's name is swapped.
+
+\subsection{Qualitative examples}
+
+Pick some representative examples and mark right and wrong with colors, to help readers understand intuitively.
+
+\section{Common bad practices}
+
+\begin{itemize}
+  \item Running the model only once.
+  \item Just running off-the-shelf code, with no analysis of your own.
+  \item Reporting only a single training-loss curve.
+\end{itemize}
+A good report has clear hypotheses, meaningful tables and figures, and analysis the reader can learn from. Even if the result is negative, a negative result with analysis is valuable.
+
+\begin{mentors}
+\Manning My student Danqi Chen's analysis of CNN/Daily Mail is my favorite example to give students: a simple model plus careful manual analysis is more convincing than a complex model plus a higher number. Much of an NLP researcher's value lies in being able to understand where a model goes wrong.
+
+\Hinton I would advise students to look a lot at the representations the network has learned: visualize the hidden units, see which inputs excite a given neuron the most. Many important discoveries first came from an intuition that ``this phenomenon is strange'', not from a table designed in advance.
+
+\LeCun Always have strong baselines, and put the same tuning effort into the baselines. Many improvements claimed in papers vanish after a fair comparison. Scientific honesty matters more than pretty numbers.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item A report must clearly describe the task, data, method and implementation details, with concrete examples.
+  \item Experiments need hypotheses, baselines from simple to complex, multiple random seeds and significance tests.
+  \item Analysis tools: error analysis, attribute breakdowns, ablations, behavioral tests, qualitative examples.
+\end{itemize}
+\end{summarybox}
+
+\source{L21 Final project tips, debugging and analysis (3/11)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L21-project-tips-analysis.pdf}

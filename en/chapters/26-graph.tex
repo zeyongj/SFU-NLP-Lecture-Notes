@@ -1,0 +1,83 @@
+\chapter{Knowledge Graph}
+\label{ch:graph}
+
+This graph links about 100 core concepts from the two courses into one network. Each box is a concept (in this English edition, labelled with its English name), the dashed frames group concepts by topic, and the small text on each arrow describes the relation between the two concepts (such as ``foundation'', ``improves'', ``part of'', ``trains'').
+
+\section{How to Read the Graph}
+
+\begin{itemize}
+  \item \textbf{From left to right, it roughly goes from foundations to the frontier}: mathematical foundations $\to$ classical statistical NLP $\to$ representation learning and sequence models $\to$ Transformers and pretraining $\to$ use, post-training, scale $\to$ retrieval, multimodality, CMPT 839 advanced topics.
+  \item \textbf{Colours stand for topics}, matching the content of the chapters:
+\end{itemize}
+
+\begin{center}
+\small
+\begin{tabular}{llp{7cm}}
+\toprule
+Colour group & Main chapters & Representative concepts\\
+\midrule
+Math foundations & Chapter 1 & probability, gradient descent, cross-entropy\\
+Classical statistical NLP & Chapters 3--5 & n-grams, smoothing, Naive Bayes, logistic regression\\
+Representation learning & Chapters 5--6 & feedforward networks, backpropagation, word2vec\\
+Sequence models & Chapters 7--9 & HMM, Viterbi, LSTM, attention\\
+Transformers \& pretraining & Chapters 10--11 & self-attention, BPE, BERT, GPT\\
+Using \& adapting LLMs & Chapters 13--14 & prompting, LoRA, RoPE, MoE\\
+Post-training \& reasoning & Chapters 15--16 & SFT, RLHF, DPO, GRPO\\
+Scale \& efficiency & Chapter 17 & scaling laws, distillation, test-time compute\\
+Syntactic structure & Chapter 19 & PCFG, CKY, shift--reduce\\
+Retrieval \& agents & Chapter 20 & BM25, dense retrieval, RAG, agents\\
+Grounding \& multimodality & Chapter 22 & CLIP, VLM, VLA\\
+Evaluation \& safety & Chapters 12, 18, 21 & benchmarks, error analysis, jailbreaks, formal math\\
+CMPT 839 advanced & Chapter 24 & SSM, linear attention, self-verification\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{A Few ``Long Paths'' Worth Following}
+
+\begin{itemize}
+  \item \textbf{Dynamic programming}: Viterbi (Chapter 7) $\to$ CKY (Chapter 19) $\to$ beam search and decoding (Chapter 9) $\to$ test-time search (Chapter 17).
+  \item \textbf{Contrastive learning}: negative sampling (Chapter 6) $\to$ dense retrieval (Chapter 20) $\to$ CLIP (Chapter 22) $\to$ text--3D alignment.
+  \item \textbf{Memory}: the fixed window of n-grams $\to$ the RNN hidden state $\to$ the LSTM cell state $\to$ attention $\to$ retrieval and long context $\to$ state space models.
+  \item \textbf{Training signal}: human annotation (Chapter 4) $\to$ self-supervision (Chapter 11) $\to$ human preferences (Chapter 15) $\to$ verifiable rewards (Chapter 16) $\to$ models verifying themselves and setting their own problems (Chapter 24).
+\end{itemize}
+
+\section{The Full Graph and Three Zoomed-in Parts}
+
+Below we first give the full graph, and then zoom in on three regions. In the part graphs, grey dashed boxes are related concepts that \textbf{belong to other parts}, and grey dashed arrows show connections across parts.
+
+\begin{landscape}
+\begin{figure}[p]
+\centering
+\includegraphics[width=\linewidth,height=0.9\textheight,keepaspectratio]{graph/knowledge_graph_en.pdf}
+\caption{Full graph: the NLP knowledge graph of CMPT 413/713 and CMPT 839 (the file \texttt{graph/knowledge\_graph\_en.svg} in the repository can be zoomed in without limit in a browser).}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=\linewidth,height=0.9\textheight,keepaspectratio]{graph/part1_en.pdf}
+\caption{Part 1: math foundations, classical NLP, representation learning, sequence models, syntactic structure (Chapters 1--9, 19).}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=\linewidth,height=0.9\textheight,keepaspectratio]{graph/part2_en.pdf}
+\caption{Part 2: Transformers and pretraining, using and adapting LLMs, post-training and reasoning, scale and efficiency (Chapters 10--17).}
+\end{figure}
+\end{landscape}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{graph/part3_en.pdf}
+\caption{Part 3: retrieval and agents, grounding and multimodality, evaluation and safety, CMPT 839 advanced (Chapters 12, 18, 20--22, 24).}
+\end{figure}
+
+\section{Machine-Readable Versions}
+
+The repository's \texttt{graph/} directory holds the same graph in several formats:
+\begin{itemize}
+  \item \texttt{concepts.json}: the single source of data, listing all nodes (ID, Chinese name, English name, group) and the edges with their relation labels. To change the graph, you only need to edit this file.
+  \item \texttt{knowledge\_graph.graphml}: can be imported into tools such as Gephi, yEd, Cytoscape and NetworkX for further analysis.
+  \item \texttt{knowledge\_graph.dot}, \texttt{.svg}, \texttt{.pdf}: the Graphviz source file and the rendered results.
+\end{itemize}
+Running \texttt{python3 scripts/build\_graph.py graph} regenerates all the files from the JSON. The script writes both a Chinese-labelled version and an English-labelled version of each graph (the English files end in \texttt{\_en}, for example \texttt{knowledge\_graph\_en.pdf} and \texttt{part1\_en.pdf}).

@@ -1,0 +1,94 @@
+\chapter{What Is Natural Language Processing?}
+\label{ch:intro}
+
+\begin{intuition}
+You use NLP every day: the phone keyboard that guesses your next word, translation apps, voice assistants, and chatbots like ChatGPT or Claude. They all tackle the same problem: \textbf{getting computers to handle human language}. This is much harder than playing chess, because language is full of ambiguity, omissions, and background knowledge that ``everyone understands but nobody says out loud.''
+\end{intuition}
+
+\section{NLP and computational linguistics}
+
+\textbf{Natural Language Processing} (NLP) leans toward engineering: the goal is to build useful systems, such as translation, question answering, or writing code. \textbf{Computational Linguistics} leans toward science: using computers to study language itself, for example by counting a writer's word-choice habits. The two share most of their tools.
+
+\section{What is language?}
+
+Language is a tool for communication between a speaker and a listener, used to talk about concrete things, actions and abstract ideas. The course stresses two features:
+
+\begin{itemize}
+  \item \textbf{Language cuts a continuous world into discrete categories.} Color is a continuous spectrum, but different languages divide it up in different ways. Kitchenware is the same: English distinguishes a pot from a pan, while Chinese gets by with a single character, 锅 (\emph{guō}, ``pot or pan'').
+  \item \textbf{Language highlights what its speakers consider important.} The words a language has reflect what its users care about.
+\end{itemize}
+
+\section{Why NLP is hard}
+
+\begin{enumerate}
+  \item \textbf{Ambiguity}. ``Bank'' can mean a financial institution or the side of a river; in ``I saw the person with the telescope,'' we cannot tell who is holding the telescope. The sentence ``I made her duck'' has at least four readings: I cooked her a duck (as food), I made her lower her head, I made the (toy) duck that belongs to her, \dots
+  \item \textbf{Dependence on context}. Language is always incomplete: who ``he'' refers to and what ``this'' is depend on what came before and on the situation.
+  \item \textbf{Endless variety of expression}. The same meaning can be said in countless ways.
+  \item \textbf{The long tail and sparsity}. A few words are extremely common, while a huge number of words appear rarely (Chapter 3 covers Zipf's law).
+  \item \textbf{Other challenges}: low-resource languages lack data; models pick up the biases in their training data; connecting language to the real world (grounding); and combining parts already learned to understand new sentences (compositional generalization).
+\end{enumerate}
+
+\section{Seventy years in brief}
+
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+Year & Milestone & Approach it represents\\
+\midrule
+1954 & Georgetown--IBM rule-based MT & Bilingual dictionary + hand-written rules\\
+1966 & ELIZA chatbot & Keyword matching + rewrite rules\\
+1968 & SHRDLU blocks world & ``Grounded'' understanding in a tiny world\\
+late 1980s--2014 & Statistical MT, IBM Models & Counting probabilities in parallel corpora\\
+2014 & Neural machine translation & Learning representations end to end\\
+2017 & Transformer & Attention replaces recurrence\\
+2020--2022 & Meena, LaMDA, ChatGPT & Large models + human feedback\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The course divides the history into three eras:
+
+\paragraph{The rule era (1950s--1980s)} People wrote rules by hand. The 1954 Georgetown--IBM experiment translated Russian using a bilingual dictionary and rules; ELIZA (1966) imitated a psychotherapist with ``keywords + rewrite rules,'' and when no rule matched it would just say something like ``Please go on''; SHRDLU (1968) could understand and carry out instructions in a small world of blocks. Rule systems were very accurate in a narrow domain, but writing the rules took enormous effort, and they could not cover the variety of real language.
+
+\paragraph{The statistical era (late 1980s--2014)} As electronic text became plentiful and computing became cheap, researchers began to \textbf{count} patterns out of data. Statistical machine translation needed large amounts of ``parallel corpora'' (the same sentences in two languages), but it still relied on features designed by people (feature engineering).
+
+\paragraph{The deep learning era (2014 to today)} \textbf{Representation learning} lets the model learn its own features; ``deep'' refers to learning many layers of representations, each more abstract than the last. Neural machine translation no longer needs hand-made features, but it needs huge amounts of data (the course's example: 36 million sentence pairs). The history of chatbots also shows the power of data: from CleverBot (2010), which copied existing replies, to Meena (2020) with 2.6 billion parameters, to ChatGPT (2022), which added reinforcement learning from human feedback.
+
+\section{How to represent a word}
+
+This question comes up again and again throughout the course. The course offers three approaches:
+
+\begin{enumerate}
+  \item \textbf{An attribute table}: list features as a dictionary would. ``Cat: mammal = yes, has fur = yes, legs = 4, \dots''. People can read it, but you can never finish writing it.
+  \item \textbf{One-hot vectors}: if the vocabulary has $|V|$ words, use a vector of length $|V|$ with a 1 only in that word's position. The problem is that the dot product of any two different words is 0, so ``cat'' and ``kitten'' look just as unrelated as ``cat'' and ``car.''
+  \item \textbf{Embeddings}: represent a word with a dense vector of a few hundred real numbers, so that words with similar meanings sit close together in space (see the cosine similarity example in Chapter 1). This is the foundation of modern NLP, covered in detail in Chapter 6.
+\end{enumerate}
+
+\section{Encoding and decoding}
+
+Almost every NLP system can be viewed as two steps:
+\begin{itemize}
+  \item \textbf{Encode}: turn a sentence into a vector, which amounts to ``understanding.'' The simplest way is to average the vectors of all the words in the sentence (a ``bag of words''); better ways include RNNs, CNNs and Transformers.
+  \item \textbf{Decode}: turn a vector back into a sequence of words, which amounts to ``expressing.''
+\end{itemize}
+Translation is ``encode the source language $\to$ decode the target language.'' Image captioning, text-to-image and text-to-3D fit the same framework; one end is simply swapped for an image or a 3D scene.
+
+\begin{mentors}
+\Manning I would remind students that language is not a string of random symbols: it has layers of morphology, syntax, semantics and pragmatics. The early rule systems failed not because language has no regularities, but because there are too many of them and they depend too much on context for people to write them all down. The value of statistical and neural methods is ``learning the regularities from data,'' but what is learned should still, in the end, be able to explain linguistic phenomena.
+
+\Hinton The most important slide in this lecture is the one on ``embeddings'': the meaning of a word is not stored in any single symbol but is spread across many features. I showed in my 1986 family-relationships network that a neural network can learn such distributed representations on its own. Today's large models simply scale this idea up by many orders of magnitude.
+
+\LeCun Language is a small part of human knowledge. The amount of information a four-year-old child takes in through their eyes is more than all the text the largest language models have read. Learning from text alone, a model will struggle to truly understand the physical world. That is why I would pay special attention to the ``grounding'' and ``cross-modal'' points mentioned at the end of this lecture: they point the way toward more general intelligence.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item NLP is hard because of ambiguity, dependence on context, variety of expression and sparse data.
+  \item The methods evolved: hand-written rules $\to$ statistical counting $\to$ neural networks that learn representations $\to$ large language models.
+  \item One core question is ``how to represent words and sentences,'' and the answer is dense vectors.
+  \item Most tasks can be split into ``encoding (understanding) + decoding (generation).''
+\end{itemize}
+\end{summarybox}
+
+\source{L1 Introduction (1/5)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L1-intro.pdf}

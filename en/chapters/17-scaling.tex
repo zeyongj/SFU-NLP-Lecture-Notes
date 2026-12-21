@@ -1,0 +1,98 @@
+\chapter{Scaling Laws, Data and Test-Time Compute}
+\label{ch:scaling}
+
+\begin{intuition}
+If you had a fixed budget to train an expert, should you make them ``smarter'' (a bigger brain) or have them ``read more books'' (more data)? Scaling laws answer exactly this question: a model's performance improves with the number of parameters, the amount of data and the amount of computation according to fairly precise mathematical laws. Once you know the laws, you can run small experiments to predict how a large model will do before spending millions of dollars on training it.
+\end{intuition}
+
+\section{Scale Brings New Abilities}
+
+Some abilities appear only once a model is large enough, such as multi-step arithmetic and understanding jokes; these are often called \textbf{emergent abilities}. But training a large model takes thousands of accelerator chips and months of time, which raises two questions: how do you get the most for your money? And how can small models get these abilities too?
+
+\section{Pre-Training in Engineering Practice}
+
+The course presents Hugging Face's experience:
+\begin{itemize}
+  \item First ask yourself whether you really need to pre-train from scratch; if you do, start with many \textbf{ablation experiments} at small scale (changing only one factor at a time).
+  \item Architecture: grouped-query attention with 2, 4 or 8 groups all works about as well as standard multi-head attention.
+  \item Data: \textbf{pack} several documents into one sequence (with a mask to prevent attention across documents); when training on dialogue data, mask out the user's turns and learn only the assistant's responses.
+  \item Infrastructure: a GPU has many compute units and several levels of memory, each with different speed and capacity; training that runs for weeks needs regular checkpoints and monitoring for sudden spikes in the loss.
+  \item Parallelism: PaLM was trained on two TPU pods, each holding a full copy of the parameters; the model was split into 12 parts (model parallelism) and the data into 256 parts (data parallelism).
+\end{itemize}
+
+\section{Data}
+
+\begin{itemize}
+  \item \textbf{Public corpora}: The Pile (800 GB), The Common Pile (8 TB of openly licensed text), The Stack (3 TB of permissively licensed code).
+  \item \textbf{Cleaning matters}: DCLM used a simple fastText classifier to select high-quality text from 240 trillion tokens of Common Crawl web pages, clearly improving downstream results.
+  \item \textbf{Deduplication}: after removing duplicate and highly similar documents, a lower perplexity can be reached with less data. The D4 method combines semantic deduplication with clustering.
+  \item \textbf{Decontamination}: detect and remove test questions that have slipped into the training data.
+  \item \textbf{Synthetic data}: for example, using a model to rewrite web text (FinePhrase, 486 billion tokens), studying which style of rewriting, and which model doing the rewriting, works best.
+\end{itemize}
+In one sentence: \textbf{data quality often matters more than quantity}.
+
+\section{Scaling Laws}
+
+\subsection{Kaplan et al. (2020)}
+
+OpenAI found that the test loss $L$ follows a \textbf{power law} in each of the number of parameters $N$, the amount of data $D$ and the amount of computation $C$:
+\[
+L(N)=\Big(\frac{N_c}{N}\Big)^{0.076},\qquad L(D)=\Big(\frac{D_c}{D}\Big)^{0.095},\qquad L(C)=\Big(\frac{C_c}{C}\Big)^{0.050}.
+\]
+
+\begin{mathbox}
+A power law is a straight line on a ``log--log plot'': $\log L=\alpha\log N_c-\alpha\log N$. The exponent 0.076 means: multiply the number of parameters by 10, and the loss is multiplied by $10^{-0.076}\approx0.84$, that is, it drops by about 16\%. Every such drop costs another factor of 10; this is the harsh side of ``scale.''
+\end{mathbox}
+
+Other findings: with the total number of parameters fixed, the shape of the model (the ratio of depth to width) matters little; LSTMs cannot make effective use of context beyond about 100 tokens, while Transformers can; large models are more \textbf{sample-efficient}, learning more from the same data. They therefore recommended that, as the budget grows, the model should grow faster than the data.
+
+\subsection{Chinchilla (2022): The Data Must Keep Up Too}
+
+DeepMind trained about 400 models (70 million to 16 billion parameters, 5 billion to 400 billion tokens) and compared, at a fixed amount of computation, ``a big model with little data'' against ``a small model with lots of data.'' The conclusion corrected Kaplan: earlier large models were \textbf{undertrained}, and parameters and data should grow \textbf{in equal proportion}. The often-quoted rule of thumb is \textbf{about 20 training tokens per parameter}. Chinchilla, with 70 billion parameters, beat Gopher, which had 280 billion parameters but far less data.
+
+\begin{example}
+At ``20 tokens per parameter,'' a 7-billion-parameter model should be trained on about 140 billion tokens. In practice, though, to make the model cheaper to use, people often go \textbf{far beyond} this ratio (for example, training a 7-billion-parameter model on several trillion tokens): spending a little more during training buys a model that is smaller and faster at inference time.
+\end{example}
+
+\section{Small Language Models}
+
+How do you make a model with fewer than about 10 billion parameters perform well?
+\begin{itemize}
+  \item \textbf{High-quality data}: Microsoft's Phi series showed that ``textbook-quality'' data lets small models learn very well.
+  \item \textbf{Pruning}: unstructured (removing individual weights by size) or structured (removing whole attention heads or whole layers).
+  \item \textbf{Distillation}: the student imitates the teacher's outputs (logits), its intermediate features, or the relationships between features; the loss can be KL divergence, cross-entropy, L2 and so on. The distilled versions of DeepSeek-R1 trained the students on about 800,000 examples generated by the teacher.
+  \item \textbf{Combining them}: Llama 3.2's small models and NVIDIA's Minitron both prune first and then distill.
+\end{itemize}
+
+\section{Test-Time Compute: Another Axis of Scale}
+
+Instead of training a bigger model, let a small model \textbf{think a little longer} when it answers. This is especially effective for math, science and programming.
+
+\paragraph{Tree of thoughts} Unfold the reasoning into a tree: the model both proposes the next step and evaluates each state, and then a search is run (the example is the Game of 24, making 24 from four numbers).
+
+\paragraph{Process reward models (PRMs)} Score \textbf{every step} of the reasoning, labeling up to the first mistake. The PRM800K dataset labels about 800,000 steps in 75,000 solutions to 12,000 MATH problems.
+
+\paragraph{The meta-generation framework} Unifies the various inference-time methods into four components: a \textbf{proposer} (generates candidates), a \textbf{verifier} (scores results or steps), \textbf{search} (breadth-first, depth-first, Monte Carlo tree search) and \textbf{aggregation} (self-consistency voting, best-of-$N$, fusion). Strategies include chained reasoning, generating in parallel and then aggregating, step-by-step search, and generating followed by self-revision.
+
+\paragraph{Budget forcing (s1)} A simple trick to control how long the model thinks: to make it stop, forcibly insert ``end of thinking'' followed by ``Final Answer:''; to make it think more, remove the end marker and append ``Wait.''
+
+\paragraph{Results} With computation allocated well, a 1-billion-parameter model can beat a 405-billion-parameter model on some tasks; searching with a process reward model is sometimes a better deal than simply adding parameters.
+
+\begin{mentors}
+\Manning Scaling laws turned NLP from ``coming up with a clever idea'' into ``doing predictable engineering.'' This has upsides and downsides: the upside is that progress becomes reliable; the downside is that only a few institutions can afford it. That is why I value research on data quality, small models and open models so highly: it lets academia still make meaningful contributions.
+
+\Hinton Scaling laws have convinced me that the abilities of these models will keep growing, and faster than I had originally expected. I used to think it would be decades before digital intelligence surpassed biological intelligence; now I think it may happen much sooner. This is also why we need to study safety seriously.
+
+\LeCun A scaling law describes a curve, but it does not guarantee that the curve leads to human-level intelligence. The loss keeps falling, but on planning, physical common sense and persistent memory, simply scaling up language models has made limited progress. Test-time compute is an interesting direction: it acknowledges that reasoning requires search and optimization, which is exactly what I have always argued.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item The training pipeline: pre-training $\to$ mid-training $\to$ SFT $\to$ reinforcement learning on preferences or verifiable rewards.
+  \item Loss falls as a power law in parameters, data and computation; Chinchilla: grow parameters and data in equal proportion (about 20 tokens per parameter).
+  \item Data cleaning, deduplication and decontamination are often more effective than piling on more data.
+  \item Small models rely on good data, pruning and distillation; test-time compute (search + verifiers) is a second axis of scale.
+\end{itemize}
+\end{summarybox}
+
+\source{L20 Scaling laws and data (3/9)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L20-scaling.pdf}

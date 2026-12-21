@@ -1,0 +1,61 @@
+% ---------- Fonts ----------
+\usepackage{fontspec}
+\usepackage{xeCJK}  % a few Chinese words (e.g. the glossary) still appear
+\IfFontExistsTF{Noto Serif CJK SC}{%
+  \setCJKmainfont{Noto Serif CJK SC}
+  \setCJKsansfont{Noto Sans CJK SC}
+  \setCJKmonofont{Noto Sans Mono CJK SC}
+}{\IfFontExistsTF{FandolSong}{\setCJKmainfont{FandolSong}}{}}
+% ---------- Layout ----------
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,array,tabularx,longtable}
+\usepackage{graphicx}
+\graphicspath{{../}}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes,fit,calc}
+\usepackage{pdflscape}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=teal!60!black,citecolor=blue!50!black,
+  pdftitle={NLP from Scratch: Beginner Notes for Two SFU NLP Courses},pdfauthor={Zeyong Jin (Leo), with Claude}}
+\usepackage{url}
+\urlstyle{same}
+
+% ---------- Boxes ----------
+\newtcolorbox{intuition}[1][]{colback=yellow!6,colframe=orange!60!black,fonttitle=\bfseries\sffamily,
+  title={Intuition first},breakable,#1}
+\newtcolorbox{keyidea}[1][]{colback=blue!4,colframe=blue!45!black,fonttitle=\bfseries\sffamily,
+  title={Key idea},breakable,#1}
+\newtcolorbox{example}[1][]{colback=green!4,colframe=green!40!black,fonttitle=\bfseries\sffamily,
+  title={Work it out},breakable,#1}
+\newtcolorbox{mathbox}[1][]{colback=gray!5,colframe=gray!55!black,fonttitle=\bfseries\sffamily,
+  title={Math cheat sheet},breakable,#1}
+\newtcolorbox{mentors}[1][]{colback=purple!4,colframe=purple!50!black,fonttitle=\bfseries\sffamily,
+  title={What the three ``mentors'' think},breakable,#1}
+\newtcolorbox{background}[1][]{colback=gray!3,colframe=gray!40,fonttitle=\bfseries\sffamily\color{black},
+  title={Background (not course material: the course page has no slides for this lecture)},breakable,#1}
+\newtcolorbox{summarybox}[1][]{colback=teal!5,colframe=teal!50!black,fonttitle=\bfseries\sffamily,
+  title={Chapter summary},breakable,#1}
+
+\newcommand{\Manning}{\textbf{Manning (linguistics and NLP): }}
+\newcommand{\Hinton}{\textbf{Hinton (distributed representations and deep learning): }}
+\newcommand{\LeCun}{\textbf{LeCun (self-supervised learning and world models): }}
+\newcommand{\term}[2]{\textbf{#2}}
+\newcommand{\source}[2]{\par\smallskip\noindent{\small\sffamily Original slides: \href{#2}{#1}}\par}
+\newcommand{\R}{\mathbb{R}}
+\DeclareMathOperator*{\argmax}{arg\,max}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator{\softmax}{softmax}
+
+% ---------- Running heads: chapter number only (English titles are long) ----------
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE,RO]{\small\thepage}
+\fancyhead[RE,LO]{\small\sffamily\ifnum\value{chapter}>0 \chaptername\ \thechapter\fi}
+\renewcommand{\headrulewidth}{0.4pt}
+\setlength{\emergencystretch}{3em}

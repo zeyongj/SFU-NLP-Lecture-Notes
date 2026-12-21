@@ -1,0 +1,135 @@
+\chapter{Pretraining: Read Ten Thousand Books First}
+\label{ch:pretrain}
+
+\begin{intuition}
+Medical students do not start performing surgery the day they arrive. They first spend several years taking lots of foundational courses, and only then do internships in specific departments. \textbf{Pretraining} means letting a model first learn ``general knowledge about language and the world'' from a huge amount of unlabeled text; \textbf{fine-tuning} then uses a small amount of labeled data to teach it a specific task. Pretraining is slow and expensive; fine-tuning is fast and cheap. This division of labour is the most important paradigm shift in NLP over the past decade.
+\end{intuition}
+
+\section{Pretraining + Fine-Tuning}
+
+\begin{itemize}
+  \item \textbf{Pretraining}: \textbf{self-supervised learning} on large-scale unlabeled text, such as predicting the next word or filling in blanks. The labels come from the text itself, so no human annotation is needed.
+  \item \textbf{Fine-tuning}: starting from the pretrained parameters, continue training on a small labeled dataset.
+\end{itemize}
+Pretraining gives you three things: good language representations, good initial parameter values, and a probability distribution you can sample from to generate text. Downstream uses include fine-tuning for a task or domain, and instruction tuning (Chapter 15).
+
+\section{The Pre-Transformer Era}
+
+\begin{itemize}
+  \item \textbf{SVD word vectors} and \textbf{word2vec} (Chapter 6): only the first layer (the word vectors) was pretrained; the network on top still had to be trained from scratch.
+  \item \textbf{ELMo} (2018): pretrains two LSTM language models, one forward and one backward. When used, each word's hidden states from every layer and both directions are combined in a weighted sum, with weights learned for the task, to give a context-dependent word vector:
+  \[ \text{ELMo}_k=\gamma\sum_{j=0}^{L}s_j\,\bm h_{k,j}, \]
+  where $s_j$ are layer weights passed through softmax and $\gamma$ is a scaling factor. The parameters of the language models themselves are frozen.
+\end{itemize}
+
+\section{BERT: Fill in the Blanks}
+
+\subsection{Training Objectives}
+
+BERT (2018) is a Transformer encoder pretrained with two tasks:
+
+\paragraph{Masked language modeling (MLM)} Randomly pick 15\% of the tokens for the model to predict. Of the chosen tokens: 80\% are replaced with \texttt{[MASK]}, 10\% are replaced with a random word, and 10\% are left unchanged. For example, ``my dog is hairy'' might become ``my dog is [MASK]'', ``my dog is apple'', or stay as it is, and in every case the model must predict ``hairy''. Why not replace them all with \texttt{[MASK]}? Because during fine-tuning the input never contains \texttt{[MASK]}, so the model needs to get used to handling normal words.
+
+\paragraph{Next sentence prediction (NSP)} Given two sentences, decide whether the second one directly follows the first. Later work (RoBERTa, SpanBERT) found this task to be unnecessary.
+
+\subsection{Scale}
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+& Layers & Hidden size & Attention heads & Parameters\\
+\midrule
+BERT-base & 12 & 768 & 12 & 110 million\\
+BERT-large & 24 & 1024 & 16 & 340 million\\
+\bottomrule
+\end{tabular}
+\end{center}
+It uses WordPiece tokenization with a 30,000-token vocabulary. The training data was a books corpus plus English Wikipedia, and training took about 4 days on 64 TPUs. Ordinary people cannot afford pretraining, but they can fine-tune on a single GPU.
+
+\subsection{How to Use BERT}
+
+Put a special symbol \texttt{[CLS]} at the start of the sentence; its final vector represents the whole sentence, and adding a classification layer on top lets you do classification. Adding a classification layer on top of each word's vector lets you do sequence labeling. Separating two sentences with \texttt{[SEP]} lets you do sentence-pair tasks.
+
+\subsection{Improvements on BERT}
+
+\begin{itemize}
+  \item \textbf{RoBERTa}: more data, longer training, bigger batches, a 50,000-token vocabulary, fresh dynamic masking each time, and no NSP. This showed that BERT had actually been ``undertrained''.
+  \item \textbf{SpanBERT}: masks a contiguous span of words instead of scattered single words.
+  \item \textbf{ALBERT}: factorizes the word-embedding matrix into two small matrices and shares parameters across layers. It has fewer parameters, but is not necessarily faster.
+  \item \textbf{ELECTRA}: a small generator replaces some of the words, and the main model decides for \textbf{every} word whether it has been replaced. Every token contributes to the loss, which uses compute more efficiently than predicting only 15\% of the words.
+  \item \textbf{MAE-LM}: the encoder only sees the unmasked words, and a small decoder, thrown away after training, predicts the masked words.
+\end{itemize}
+
+\section{GPT: Continue the Text}
+
+\subsection{Training Objective}
+
+The GPT series are Transformer decoders, and their training objective is just the language model from Chapter 3:
+\[
+\mathcal L=\sum_i\log P(u_i\mid u_{i-k},\dots,u_{i-1}).
+\]
+The input is word vectors plus position vectors; it passes through several Transformer layers, and finally is multiplied by the (transposed) word-vector matrix and passed through softmax to give the distribution over the next word.
+
+\subsection{Scaling Up All the Way}
+
+\begin{center}
+\begin{tabular}{llp{7.5cm}}
+\toprule
+Model & Parameters & Key points\\
+\midrule
+GPT-1 (2018) & 117 million & 12 layers; after pretraining, a linear layer is added for fine-tuning\\
+GPT-2 (2019) & 1.5 billion & Web text; writes every task as ``continue the text'', showing zero-shot ability\\
+GPT-3 (2020) & 175 billion & Can do new tasks given just a few examples in the prompt (few-shot learning)\\
+InstructGPT (2022) & --- & Instruction tuning + reinforcement learning from human feedback; the forerunner of ChatGPT\\
+GPT-4 and later & --- & Multimodal; ``reasoning models'' such as o1 and o3\\
+\bottomrule
+\end{tabular}
+\end{center}
+Larger models such as PaLM, Chinchilla and LLaMA showed some abilities that only ``emerge'' at a large enough scale.
+
+\subsection{New Twists on the Decoder}
+
+\begin{itemize}
+  \item \textbf{Multi-token prediction}: predicts several upcoming words at once on top of a shared trunk.
+  \item \textbf{Continuous language models}: an autoencoder compresses $K$ words into one vector, and the model predicts the next \textbf{vector} instead of the next word.
+  \item \textbf{Transformer-XL}: adds recurrence between segments and uses relative positional encoding, to handle longer contexts.
+  \item \textbf{XLNet}: randomly permutes the order in which words are predicted, so it can use two-sided context without \texttt{[MASK]}.
+\end{itemize}
+
+\section{Encoder--Decoder Models}
+
+\begin{itemize}
+  \item \textbf{BART}: ``corrupts'' text (deleting words, shuffling, masking) and asks the model to restore it. Suited to summarization and generation.
+  \item \textbf{T5}: writes \textbf{every} task as ``text in, text out''; for example, the input ``translate English to German: That is good.'' produces German output. Its large-scale comparison experiments found that masking contiguous spans and restoring them (span corruption) works best. The largest version has 11 billion parameters.
+  \item \textbf{UniLM}: a single network that supports three objectives, bidirectional, unidirectional and sequence-to-sequence, by using different attention masks.
+  \item \textbf{UL2}: mixes three denoising tasks (regular, sequential, extreme) and uses special tokens to tell the model which one it is doing.
+\end{itemize}
+
+\section{Open and Closed}
+
+\begin{itemize}
+  \item \textbf{Closed}: GPT, Claude, Gemini; usable only through an API.
+  \item \textbf{Open weights}: LLaMA, DeepSeek, Mistral, Qwen, Gemma; you can download the model, but the training data and process are not necessarily public.
+  \item \textbf{Fully open}: OLMo, Pythia, BLOOM and others, which release even the data, code and intermediate checkpoints (see Olmo 3 in Chapter 24).
+\end{itemize}
+When describing a pretrained model, you should state its architecture, data, training objective, tokenization and training details. A model's performance depends on all of these factors.
+
+\begin{mentors}
+\Manning Many people call 2018 NLP's ``ImageNet moment'': ELMo, GPT and BERT appeared one after another, and the best results on almost every task were broken within a year. A long Stanford report in 2021 (of which I was one of the authors) called this kind of model a ``foundation model''. I think the fundamental reason pretraining works is this: to predict the next word or a masked word well, a model has no choice but to learn syntax, semantics and even knowledge about the world.
+
+\Hinton The idea of pretraining actually goes back to 2006, when we used restricted Boltzmann machines to pretrain deep networks layer by layer. That work made many people believe again that deep networks could be trained. Of course, today's methods are completely different, but the core belief is the same: first learn good representations from unlabeled data, then adjust them with a small number of labels.
+
+\LeCun I said long ago that ``if intelligence is a cake, self-supervised learning is the cake itself, supervised learning is the icing, and reinforcement learning is the cherry on top''. BERT's fill-in-the-blank task is a perfect demonstration of self-supervised learning on language. But I would point out that fill-in-the-blank works on text because words are discrete and finite, so you can list all the possibilities with a softmax; on images and video, directly ``filling in pixels'' works much worse.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Pretraining (self-supervised, on huge amounts of unlabeled text) + fine-tuning (on a little labeled data) is the basic paradigm of modern NLP.
+  \item BERT: encoder + masked language modeling, suited to understanding; RoBERTa, ELECTRA and others are improvements.
+  \item GPT: decoder + next-word prediction, suited to generation; zero-shot and few-shot abilities appear as it scales up.
+  \item T5, BART: encoder--decoder, unifying tasks as text-to-text.
+  \item A model's abilities depend on architecture, objective, data, tokenization and training details all working together.
+\end{itemize}
+\end{summarybox}
+
+\source{L14 Pretraining LLMs (2/9)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L14-pretraining.pdf}

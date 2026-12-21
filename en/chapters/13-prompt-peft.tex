@@ -1,0 +1,139 @@
+\chapter{Using Large Models: Prompting and Parameter-Efficient Fine-Tuning}
+\label{ch:peft}
+
+\begin{intuition}
+Suppose you have hired a very knowledgeable consultant. There are three ways to get them to help you: first, \textbf{say clearly what you want}, ideally with a few examples (prompting); second, \textbf{hand them a reference book} and then ask your question (retrieval augmentation); third, \textbf{send them off for further training} (fine-tuning). Further training is the most effective, but also the most expensive. If you only have them study a small booklet instead of redoing their whole university degree (parameter-efficient fine-tuning), it becomes much cheaper.
+\end{intuition}
+
+\section{From ``Text-Continuation Machine'' to ``Task Assistant''}
+
+A pretrained model only knows how to predict the next word, but we need it to classify, answer questions, extract information, translate and summarize. The course summarized three routes:
+\begin{enumerate}
+  \item \textbf{Use it directly}: zero-shot or few-shot prompting, with no training.
+  \item \textbf{Specialize it}: build a task system around the language model and fine-tune some of its parameters.
+  \item \textbf{Make it smaller}: distillation and pruning, so the model can run on more devices.
+\end{enumerate}
+The order the course recommends: try prompting first; then add retrieval; then fine-tune (through an API, or with parameter-efficient fine-tuning of an open model); and unless you have plenty of resources, do not pretrain yourself.
+
+The three stages of model training, which the following chapters cover one by one:
+\[
+\underbrace{P(w_t\mid w_{<t})}_{\text{pretraining}}\ \longrightarrow\ \underbrace{P(w_t\mid w_{<t};\ \text{prompt})}_{\text{instruction tuning}}\ \longrightarrow\ \text{preference optimization}.
+\]
+
+\section{Prompting and In-Context Learning}
+
+\subsection{Few-Shot Learning}
+
+The GPT-3 paper found that if you put a few ``input $\to$ output'' examples in the prompt, the model can do a new task without updating any parameters. This is called \textbf{in-context learning} (ICL). It comes in zero-shot (instructions only), one-shot and few-shot forms. For very large models, fine-tuning is too expensive, so ICL becomes the most practical approach.
+
+\subsection{How to Write Prompts}
+
+\begin{itemize}
+  \item \textbf{Basic prompt}: give the model an opening and let it continue. Given the same opening, small and large models differ greatly in the quality of their continuations.
+  \item \textbf{Roles and templates}: the chat format has three kinds of messages, ``system'' (sets the behaviour), ``user'' (the input) and ``assistant'' (the output). Business applications often use templates with placeholders.
+  \item \textbf{Chain-of-thought} (CoT): write out the intermediate reasoning steps in the examples, and the model will also reason step by step; accuracy on maths problems improves noticeably.
+  \item \textbf{Self-consistency}: have the model reason about the same question with chain-of-thought many times, and vote on the final answer:
+  \[ \hat y=\argmax_y\sum_{i=1}^{N}\mathbb 1[y_i=y]. \]
+  \item \textbf{Tree of Thoughts}: expand the reasoning into a tree, where the model both proposes next steps and scores each intermediate state, and then search over it. The example is making 24 from four numbers (the ``24 game'').
+  \item \textbf{ReAct}: alternates between reasoning, acting (for example, calling a search engine) and observing the result.
+  \item \textbf{Retrieval-augmented generation} (RAG): put retrieved documents into the prompt (Chapter 20).
+\end{itemize}
+
+Direct generation has some built-in weaknesses: its knowledge has a cutoff date; it does not know your private data; its memory is unreliable; and its answers are hard to verify. RAG and tool calling were created to deal with these.
+
+\begin{example}
+A few-shot sentiment classification prompt:
+\begin{quote}\small\ttfamily
+Review: What a brilliant movie! Sentiment: positive\\
+Review: Two hours wasted. Sentiment: negative\\
+Review: The actors tried hard, but the plot dragged. Sentiment:
+\end{quote}
+The next word the model writes is its classification.
+\end{example}
+
+\subsection{Why Does In-Context Learning Work?}
+
+Min et al.\ (2022) ran an interesting experiment: they \textbf{randomly shuffled} the labels in the examples, and performance barely dropped. They analyzed four factors: the mapping between inputs and labels, the distribution of the input text, the set of possible labels, and the format of the examples, and found that the last three matter more. But later research reached the opposite conclusion: models really can learn new tasks from the examples, it is just that the label meanings formed during pretraining are hard to override. The course presents this as an open question.
+
+\section{Full Fine-Tuning and Parameter-Efficient Fine-Tuning}
+
+\textbf{Full fine-tuning} updates all the parameters: it works well, but every task needs its own full copy of the model, it uses a lot of GPU memory, and it overfits easily on small data.
+
+\textbf{Parameter-efficient fine-tuning} (PEFT) freezes the pretrained model and trains only a very small number of new parameters. Benefits: it saves GPU memory and storage (each task only stores a small patch), and it is less prone to overfitting.
+
+\subsection{Prompt-Based Methods}
+
+\begin{itemize}
+  \item \textbf{PET}: rewrites the task as a cloze (fill-in-the-blank) question (for example ``This movie is very \underline{\quad}''), fine-tunes one model for each rewrite, uses them to give soft labels to unlabeled data, and then trains the final classifier. iPET repeats this process over several rounds.
+  \item \textbf{Prefix tuning}: hand-written prompt words are discrete and hard to optimize. Instead, put a segment of \textbf{learnable continuous vectors} in front of every layer, which the model attends to as if they were ``virtual words''. Optimizing these vectors directly is unstable, so they are first generated from a small matrix through an MLP, and the MLP is thrown away after training. It works well on small data and uses very few parameters.
+  \item \textbf{Prompt tuning}: adds learnable vectors only at the input layer. It works well on large models, but less well on small models and hard tasks.
+\end{itemize}
+
+\subsection{Adapters}
+
+Insert a tiny ``bottleneck'' module into each Transformer block: first reduce the dimension, apply a nonlinearity, then expand the dimension again, and add the result back to the original output:
+\[
+\bm h\leftarrow\bm h+f(\bm hW_{\text{down}})W_{\text{up}},\qquad W_{\text{down}}\in\R^{d\times k},\ k\ll d .
+\]
+Only $W_{\text{down}}$ and $W_{\text{up}}$ are trained. \textbf{AdaMix} (a mixture of adapters) places $M$ pairs of adapters in each layer, picks among them at random during training, adds a loss that keeps the predictions of the different choices consistent, and averages their weights at inference time.
+
+\subsection{LoRA: Low-Rank Updates}
+
+\textbf{LoRA} (Low-Rank Adaptation) is the most popular PEFT method today. Its assumption is that although the \textbf{change} in the weights during fine-tuning is a large matrix, it actually carries little ``information'', and can be represented as the product of two thin matrices:
+\[
+W\leftarrow W+\frac{\alpha}{r}BA,\qquad B\in\R^{d\times r},\ A\in\R^{r\times k},\ r\ll\min(d,k).
+\]
+$W$ is frozen, and only $A$ and $B$ are trained. $B$ is initialized to 0, so at the start of training the model is exactly the same as the original.
+
+\begin{example}
+A $4096\times4096$ attention matrix has about 16.78 million parameters. With $r=8$, LoRA only needs to train $4096\times8+8\times4096=65536$ parameters, less than 0.4\% of the original. At inference time you can also add $BA$ directly into $W$, adding no extra computation at all.
+\end{example}
+
+Variants of LoRA: \textbf{DyLoRA} chooses the rank dynamically during training; \textbf{AdaLoRA} writes the update in the form $P\Lambda Q$ and allocates rank automatically by pruning small singular values; \textbf{DoRA} splits the weights into ``magnitude'' and ``direction'', applies LoRA only to the direction and tunes the magnitude separately, coming closer to the results of full fine-tuning.
+
+\subsection{Sparse Fine-Tuning}
+
+Pick only a subset of the existing parameters to update and leave the rest alone. For example, \textbf{BitFit} only tunes the bias terms; \textbf{movement pruning} picks out the weights that change the most during fine-tuning. Changes for different tasks and different languages can be stored as ``differences'' and stacked like building blocks: $\theta_{\text{task},\text{language}}=\theta+\delta_{\text{task}}+\delta_{\text{language}}$. Irregular sparsity patterns are flexible but not hardware-friendly; structured sparsity patterns (whole rows or columns) are faster.
+
+\subsection{Summary by Category}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+What changes & Method & Examples\\
+\midrule
+The input & Add learnable prompt vectors & Prompt / Prefix tuning\\
+The architecture & Insert small modules & Adapter\\
+The parameters & Tune only some / add a low-rank difference & BitFit / LoRA\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Making Models Smaller}
+
+\begin{itemize}
+  \item \textbf{Knowledge distillation}: a large model acts as the teacher and a small model as the student, and the student imitates the teacher's output distribution (DistilBERT, TinyBERT).
+  \item \textbf{Quantization}: store the weights as 8-bit or even 4-bit integers instead of 32-bit floating-point numbers (Q8BERT).
+  \item \textbf{Pruning}: remove unimportant weights while keeping transfer performance as much as possible.
+\end{itemize}
+Chapters 17 and 24 continue the discussion of these techniques.
+
+\begin{mentors}
+\Manning In-context learning was one of the biggest surprises GPT-3 brought, and it changed the daily work of NLP researchers: many tasks that used to require collecting data and training a model can now be done 70--80\% as well just by writing a good prompt. But prompts are also fragile; change the wording and the results change. PEFT lets university labs customize large models too, which is very important for academic research.
+
+\Hinton The very fact that LoRA works is interesting: it shows that a pretrained model has already learned a very good representation space, and adapting to a new task only needs a low-dimensional adjustment within that space. This is a lot like how people learn new skills: we do not relearn how to walk in order to learn to drive.
+
+\LeCun Chain-of-thought and self-consistency are essentially spending more computation and doing more search at inference time. I think that is the right direction, but using ``generating more words'' to do reasoning is an inefficient way to go about it. An ideal system should plan in an abstract representation space, not try things out one by one in the space of words.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item The order for using LLMs: prompting $\to$ retrieval augmentation $\to$ parameter-efficient fine-tuning $\to$ full fine-tuning $\to$ pretraining.
+  \item In-context learning: give examples in the prompt; chain-of-thought, self-consistency, Tree of Thoughts and ReAct improve reasoning.
+  \item PEFT: Prefix / Prompt tuning (change the input), Adapter (insert modules), LoRA (low-rank difference), sparse fine-tuning.
+  \item Distillation, quantization and pruning make models smaller.
+\end{itemize}
+\end{summarybox}
+
+\source{L15 Prompting / few-shot (2/23)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L15-fewshot.pdf}
+\source{L16 Parameter-efficient fine-tuning (2/23)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L16-peft.pdf}

@@ -1,0 +1,158 @@
+\chapter{The Transformer: Attention Is All You Need}
+\label{ch:transformer}
+
+\begin{intuition}
+Picture a group discussion. The RNN way is the ``telephone game'': the first person whispers to the second, the second to the third\dots{} By the end the message is badly garbled, and it can only be passed along one person at a time. The Transformer way is ``everyone sits at a round table'': each person can directly hear everyone else and decide for themselves whom to listen to most. Everyone can speak at once and listen at once. This is \textbf{self-attention}, and it is also why the Transformer trains so fast on GPUs.
+\end{intuition}
+
+\section{The General Form of Attention: Queries, Keys, Values}
+
+Let us abstract the attention from the previous chapter. A library search is a good way to think about it:
+\begin{itemize}
+  \item \textbf{Query} ($\bm q$): what you are looking for.
+  \item \textbf{Key} ($\bm k_i$): the label on the spine of each book, used to compare against the query.
+  \item \textbf{Value} ($\bm v_i$): the contents of the book, the thing you actually take away.
+\end{itemize}
+\[
+e_i=g(\bm k_i,\bm q),\qquad \bm\alpha=\softmax(\bm e),\qquad \text{output}=\sum_i\alpha_i\bm v_i .
+\]
+Unlike a real library, you do not borrow just one book here. Instead you \textbf{take a portion from every book, in proportion to how relevant it is}.
+
+\section{Self-Attention}
+
+In \textbf{self-attention}, the queries, keys and values all come from the same sentence. Each word asks: ``To understand myself, which words in the sentence should I pay attention to?''
+
+Stack the word vectors of the sentence into a matrix $X$ (one word per row), and use three learnable matrices to project it into queries, keys and values:
+\[
+Q=XW_Q,\qquad K=XW_K,\qquad V=XW_V .
+\]
+Then
+\[
+\text{Attention}(Q,K,V)=\softmax\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V .
+\]
+Looking at it word by word: the attention weight of word $i$ on word $j$ is $\alpha_{ij}=\softmax_j\big(\bm q_i\cdot\bm k_j/\sqrt{d_k}\big)$, and the output is $\bm y_i=\sum_j\alpha_{ij}\bm v_j$.
+
+\paragraph{Why divide by $\sqrt{d_k}$?} $d_k$ is the vector dimension. The higher the dimension, the larger the dot product of random vectors tends to be (its variance is roughly proportional to $d_k$). When the numbers get too large, softmax turns into something that is almost a single 1 with 0s everywhere else, the gradients become tiny, and training becomes hard. Dividing by $\sqrt{d_k}$ brings the dot products back into a sensible range.
+
+\begin{example}
+Take the sentence ``cat eats fish''. Suppose the (scaled) dot products of the query of ``eats'' with the keys of the three words are $(2,0,1)$. After softmax the weights are about $(0.67,0.09,0.24)$. The new representation of ``eats'' is $0.67\,\bm v_{\text{cat}}+0.09\,\bm v_{\text{eats}}+0.24\,\bm v_{\text{fish}}$: it mainly looks at who is eating (the subject), and next at what is being eaten (the object).
+\end{example}
+
+\section{Multi-Head Attention}
+
+A word relates to other words in more than one way: grammatical subject--verb relations, reference (which noun a pronoun points to), simple adjacency\dots{} One set of attention is not enough. \textbf{Multi-head attention} runs $h$ independent sets of attention at the same time (each with its own $W_Q^i,W_K^i,W_V^i$), concatenates the results, and multiplies by a matrix:
+\[
+\text{MultiHead}(X)=\text{Concat}(\text{head}_1,\dots,\text{head}_h)\,W_O .
+\]
+Typically $h=8$ and each head has dimension $d/h$, so the total amount of computation is about the same as one full-size head. Research has found that different heads really do learn different linguistic relations (Manning and colleagues analyzed BERT's attention heads in 2019), but also that many heads can be removed at test time without much effect.
+
+\section{One Layer of the Transformer Encoder}
+
+One encoder layer is made of two sub-layers, and each sub-layer is wrapped in ``residual connection + layer normalization'':
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.5cm,box/.style={draw,rounded corners,minimum width=4.2cm,minimum height=0.65cm,align=center}]
+\node[box,fill=gray!10] (in) {Input word vectors + positional encoding};
+\node[box,fill=purple!10,above=of in] (mha) {Multi-head self-attention};
+\node[box,fill=yellow!15,above=of mha] (an1) {Add (residual) \& layer norm};
+\node[box,fill=blue!10,above=of an1] (ffn) {Feed-forward network (two layers, ReLU)};
+\node[box,fill=yellow!15,above=of ffn] (an2) {Add (residual) \& layer norm};
+\node[above=of an2] (out) {Output (sent to the next layer)};
+\foreach \a/\b in {in/mha,mha/an1,an1/ffn,ffn/an2,an2/out} \draw[-Stealth] (\a)--(\b);
+\draw[-Stealth,dashed] (in.east) -- ++(0.7,0) |- (an1.east);
+\draw[-Stealth,dashed] (an1.west) -- ++(-0.7,0) |- (an2.west);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+  \item \textbf{Feed-forward network}: applied to each position separately, $\text{FFN}(\bm x)=\max(0,\bm xW_1+\bm b_1)W_2+\bm b_2$. Without it, the whole layer would be almost linear apart from the softmax.
+  \item \textbf{Residual connection}: $\bm z_{\ell+1}=f(\bm z_\ell)+\bm z_\ell$, which adds the input directly to the output. This ``express lane'' lets gradients flow back to very deep layers without loss (the same idea as the LSTM's conveyor belt).
+  \item \textbf{Layer normalization}: adjusts the components of a vector to have mean 0 and variance 1, then multiplies and adds two learnable parameters, which makes training more stable. Putting it before the sub-layer (pre-norm) usually trains faster and more stably than putting it after (post-norm).
+\end{itemize}
+
+\section{Positional Encoding}
+
+Self-attention by itself does not care about word order: in ``dog bites man'' and ``man bites dog'', each word sees the same set of neighbours. So we add a \textbf{positional encoding} to each position. The original Transformer uses sine and cosine functions:
+\[
+\text{PE}(t,2k)=\sin(\omega_k t),\qquad \text{PE}(t,2k+1)=\cos(\omega_k t),\qquad \omega_k=\frac{1}{10000^{2k/d}} .
+\]
+You can think of it as a set of clocks ticking at different speeds: the fast clocks tell neighbouring positions apart, and the slow clocks tell distant positions apart. The closer two positions are, the larger the dot product of their encodings. It needs no learning, and it can generalize to longer sentences. (Chapter 14 covers the more modern RoPE.)
+
+\section{The Decoder}
+
+A decoder layer has one more sub-layer than an encoder layer:
+\begin{enumerate}
+  \item \textbf{Masked self-attention}: when generating word $t$, the model may only look at earlier words, so the attention scores for ``future'' positions are set to $-\infty$.
+  \item \textbf{Encoder--decoder attention}: the queries come from the decoder, and the keys and values come from the encoder's output. This is the same as the attention used for translation in the previous chapter.
+  \item A feed-forward network.
+\end{enumerate}
+The original Transformer has 6 layers in the encoder and 6 in the decoder.
+
+\section{Subword Tokenization}
+
+\subsection{Why We Need Subwords}
+
+Splitting text into whole words has three problems: the vocabulary is unbounded, so there are always words you have never seen; ``run, runs, running'' are treated as three completely unrelated words; and web text is full of typos and variant spellings. Splitting into characters, on the other hand, makes sequences far too long. The compromise is the \textbf{subword}.
+
+\subsection{Byte Pair Encoding (BPE)}
+
+\begin{enumerate}
+  \item At the start, the vocabulary contains only all the single characters.
+  \item Count how often each pair of adjacent symbols occurs in the corpus (weighted by word frequency).
+  \item Merge the most frequent pair into a new symbol and add it to the vocabulary.
+  \item Repeat until the vocabulary reaches a preset size (for example 30,000 or 50,000).
+\end{enumerate}
+
+\begin{example}
+Corpus (words and their counts): \texttt{l o w} (5), \texttt{l o w e r} (2), \texttt{n e w e s t} (6), \texttt{w i d e s t} (3).
+\begin{itemize}
+  \item \texttt{e s} occurs $6+3=9$ times in total, the most, so it is merged into \texttt{es}.
+  \item Next, \texttt{es t} also occurs 9 times, so it is merged into \texttt{est}.
+  \item Then \texttt{l o} occurs $5+2=7$ times, so it is merged into \texttt{lo}.
+\end{itemize}
+After a few rounds, common words become single symbols, and rare words are split into a few common pieces. Even if the unseen word ``lowest'' appears at test time, it can be split into \texttt{lo w est}.
+\end{example}
+
+\subsection{Other Schemes}
+
+\begin{itemize}
+  \item \textbf{WordPiece} (used by Google Translate and BERT): at each step, merge the pair that most increases the language-model likelihood. BERT marks word-internal pieces with \texttt{\#\#}, e.g.\ ``playing'' $\to$ \texttt{play \#\#ing}.
+  \item \textbf{SentencePiece}: works directly on raw text and treats the space as a special symbol, which is very convenient for languages without spaces such as Chinese and Japanese.
+  \item \textbf{Unigram language model}: starts from a very large candidate vocabulary, uses EM to estimate the probability of each piece, and repeatedly removes the pieces whose removal hurts the likelihood least (about 20\% per round), always keeping the single characters.
+\end{itemize}
+
+\section{Strengths, Weaknesses and Three Families}
+
+Strengths: any two words can interact directly (a path length of 1); all positions are computed in parallel, which suits GPUs very well.
+
+Weakness: the computation and memory of self-attention grow with the \textbf{square} of the sequence length, so long texts are expensive (Chapter 24 covers ways around this).
+
+Pretrained models based on the Transformer come in three kinds (covered in detail in the next chapter):
+\begin{itemize}
+  \item \textbf{Encoder-only} (BERT, RoBERTa): can see both left and right, suited to understanding tasks.
+  \item \textbf{Decoder-only} (GPT, LLaMA): only looks left, suited to generation. Almost all of today's large language models are of this kind.
+  \item \textbf{Encoder--decoder} (the original Transformer, T5, BART): combines the two, suited to translation and summarization.
+\end{itemize}
+
+Tricks for training Transformers: ``warm up'' the learning rate (start very small and gradually increase it) and then decay it; label smoothing.
+
+\begin{mentors}
+\Manning The Transformer's success surprised us a little at first: it has no built-in assumption that ``sentences have hierarchical structure''. But when we analyzed BERT in 2019, we found that certain attention heads specialize in tracking the objects of verbs, the determiners of nouns, and the antecedents of pronouns. The model learned a good deal of syntax \textbf{on its own}. This shows that structure can emerge from data, but only when both the data and the model are large enough.
+
+\Hinton In self-attention, each word's representation is decided by a ``vote'' of the other words, which reminds me of ``part-to-whole routing'' in capsule networks. The Transformer's real advantage may be that it organizes computation into the large matrix multiplications that GPUs are good at. Hardware and algorithms together decide which idea wins, and this has happened again and again in the history of AI.
+
+\LeCun I fully agree that attention is a very powerful mechanism for operating on sets. But the quadratic complexity is a real limitation, and the Transformer is only an architecture: what really decides a system's abilities is the training objective. Using a Transformer to ``predict pixels'' or ``predict the next word'' gives you something very different from using it to ``make predictions in an abstract representation space''.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Attention = score with queries and keys, apply softmax, then take a weighted sum of the values.
+  \item Self-attention lets every word in a sentence look directly at all the words; dividing by $\sqrt{d_k}$ keeps softmax from saturating.
+  \item Multi-head attention captures several kinds of relations; each layer = multi-head attention + feed-forward network, each with a residual connection and layer normalization.
+  \item Positional encoding makes up for self-attention's ``blindness'' to order; the decoder uses a mask so it only looks at the past.
+  \item Subword methods such as BPE balance vocabulary size against the out-of-vocabulary problem.
+  \item Quadratic complexity is the main cost.
+\end{itemize}
+\end{summarybox}
+
+\source{L12 Transformers (2/2, 2/4)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L12-transformers.pdf}

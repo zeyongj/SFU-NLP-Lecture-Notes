@@ -1,0 +1,162 @@
+\chapter{Language Models: Scoring Sentences}
+\label{ch:lm}
+
+\begin{intuition}
+Which of these two sentences sounds more like something a person would say?
+\begin{quote}
+(a) It rained in Vancouver today, so the roads are very \underline{slippery}.\\
+(b) It rained in Vancouver today, so the roads are very \underline{red}.
+\end{quote}
+Both are grammatical, but you can tell at a glance that (a) is more likely to occur. A \textbf{language model} (LM) is a program that can give any sequence of words a ``likelihood score.'' It sounds simple, yet it is the shared core of keyboard prediction, speech recognition, spell checking, machine translation, and every large language model today.
+\end{intuition}
+
+\section{Definition: the probability of a sentence}
+
+Given a sequence of words $w_1,w_2,\dots,w_T$, a language model gives its probability $P(w_1,\dots,w_T)$. Expanding it with the chain rule from Chapter 1:
+\[
+P(w_1,\dots,w_T)=\prod_{t=1}^{T} P(w_t\mid w_1,\dots,w_{t-1}) = \prod_{t=1}^{T} P(w_t\mid w_{<t}).
+\]
+In other words, \textbf{scoring a sentence} and \textbf{predicting the next word} are the same thing. If you can predict ``what the next word is,'' you can compute the probability of a whole sentence, and vice versa.
+
+Different language models differ only in how they estimate $P(w_t\mid w_{<t})$: n-gram models look only at the previous few words; hidden Markov models introduce hidden states (Chapter 7); recurrent neural networks use a constantly updated ``memory vector'' (Chapter 8); Transformers look directly at all the previous words (Chapter 10).
+
+\section{The workflow for building a language model}
+
+\begin{enumerate}
+  \item \textbf{Tokenization}: cut the text into units. The simplest approach for English is to split on spaces and punctuation, but how should ``isn't'' be split? Chinese has no spaces, and German has very long compound words; both need smarter methods (the subword methods of Chapter 10).
+  \item \textbf{Build the vocabulary} $V$: you can take every word in the training data, keep only the $k$ most common words, or keep words that appear more than some threshold number of times.
+  \item \textbf{Estimate the parameters}: count things in the data.
+  \item \textbf{Use and evaluate}: generate text, complete sentences, compute perplexity.
+\end{enumerate}
+
+\section{The Markov assumption and n-grams}
+
+Estimating $P(w_t\mid w_1,\dots,w_{t-1})$ directly is impractical: the longer the preceding context, the smaller the chance that exactly the same context ever appeared in the training data. So we make a bold simplification: \textbf{the next word depends only on the most recent $n-1$ words}. This is called the \textbf{Markov assumption}.
+
+\begin{itemize}
+  \item Unigram model: $P(\text{mat}\mid\text{the cat sat on the})\approx P(\text{mat})$, ignoring the context entirely.
+  \item Bigram model: $\approx P(\text{mat}\mid\text{the})$, looking only at the previous word.
+  \item Trigram model: $\approx P(\text{mat}\mid\text{on the})$, looking at the previous two words.
+\end{itemize}
+The shorter the window, the fewer the parameters and the easier they are to estimate, but the more information is thrown away.
+
+\section{Counting: maximum likelihood estimation}
+
+The parameters of a bigram model can be counted directly:
+\[
+P(w_i\mid w_{i-1}) = \frac{C(w_{i-1},w_i)}{C(w_{i-1})},
+\]
+where $C(\cdot)$ is the number of times something appears in the training corpus. Trigram models work the same way, with one more word in both the numerator and the denominator. One can prove rigorously (using Lagrange multipliers) that these counted frequencies are exactly the maximum likelihood estimates from Chapter 1.
+
+\begin{example}
+The training corpus has only three sentences (\texttt{<s>} marks the start of a sentence and \texttt{</s>} the end):
+\begin{center}
+\texttt{<s> I love cats </s>}\qquad \texttt{<s> I love dogs </s>}\qquad \texttt{<s> you love cats </s>}
+\end{center}
+Count: $C(\text{love})=3$ and $C(\text{love cats})=2$, so $P(\text{cats}\mid\text{love})=2/3$ and $P(\text{dogs}\mid\text{love})=1/3$.
+
+Now compute the probability of the sentence ``I love cats'':
+\[
+P(\text{I}\mid\texttt{<s>})\,P(\text{love}\mid\text{I})\,P(\text{cats}\mid\text{love})\,P(\texttt{</s>}\mid\text{cats})
+=\tfrac23\times1\times\tfrac23\times1=\tfrac49 .
+\]
+Here is the problem. ``You love dogs'' never appeared, but its probability is $\tfrac13\times1\times\tfrac13\times1=\tfrac19$, which is fine. But what about ``we love cats''? $P(\text{we}\mid\texttt{<s>})=0$, so the whole sentence gets probability 0. The model thinks this sentence ``cannot exist,'' which is clearly wrong.
+\end{example}
+
+\section{Why the end-of-sentence symbol is essential}
+
+The end-of-sentence symbol \texttt{</s>} (also called STOP) looks unnecessary, but it is actually important. Without it, the model would never ``finish talking,'' and the probabilities of sentences of all lengths would add up to more than 1, so it would not be a valid probability distribution. With it, ``stopping with probability $p$ at each step'' works like a geometric series:
+\[
+\sum_{n=0}^{\infty} p(1-p)^n = 1,
+\]
+and the probabilities of all sentences add up to exactly 1.
+
+\section{The sparsity problem and Zipf's law}
+
+Word frequencies in language follow \textbf{Zipf's law}: the $r$-th most common word appears with a frequency roughly proportional to $1/r$. The few most common words (\emph{the}, \emph{of}, or in Chinese 的 and 了) make up a large share of all text, while the vast majority of words are very rare. The result: no matter how large the corpus, there are always huge numbers of reasonable word combinations that never appear even once.
+
+Two ways to cope:
+\begin{itemize}
+  \item \textbf{Out-of-vocabulary (OOV) words}: replace all rare words with a single \texttt{<UNK>}, so the model learns a probability for ``an unknown word.''
+  \item \textbf{Smoothing}: take a little probability from events we have seen and ``share'' it with events we have not seen.
+\end{itemize}
+
+\section{Smoothing methods}
+
+\paragraph{Add-one smoothing (Laplace)} Add 1 to every count:
+\[
+P_{\text{add1}}(w_i\mid w_{i-1})=\frac{C(w_{i-1},w_i)+1}{C(w_{i-1})+|V|}.
+\]
+It is simple, but when the vocabulary is large it takes too much probability away from common word combinations. An improved version adds a number $\delta$ smaller than 1 instead (Lidstone smoothing).
+
+\paragraph{Linear interpolation} Mix the trigram, bigram and unigram estimates with weights:
+\[
+P(w_i\mid w_{i-2},w_{i-1})=\lambda_1 P_3+\lambda_2 P_2+\lambda_3 P_1,\qquad \lambda_1+\lambda_2+\lambda_3=1 .
+\]
+When a trigram has never been seen, the bigram and unigram can still serve as a fallback. The $\lambda$s are \textbf{hyperparameters}; they must be tuned on a separate held-out ``development set,'' never on the test set.
+
+\paragraph{Backoff} Look at the trigram first; if it has been seen, use it (with a discount); only if it has not been seen, back off to the bigram, and failing that, to the unigram. The probability saved by discounting is exactly what gets handed out to unseen combinations. Katz backoff and ``absolute discounting'' both follow this idea.
+
+\paragraph{Kneser--Ney smoothing} The best-performing method of the n-gram era. Its clever trick: when backing off to the unigram model, it assigns probability not by how many times a word appeared, but by \textbf{how many different words it has appeared after}. For example, ``Francisco'' is very common, but it almost only follows ``San,'' so in an unfamiliar context it should not get a high probability.
+
+\paragraph{Stupid backoff} On internet-scale data, Google used a ``stupid'' method: multiply by 0.4 each time you back off one level, with no guarantee that the probabilities add up to 1. With enough data, it works surprisingly well.
+
+\begin{example}
+Let $\lambda=(0.6,0.3,0.1)$. The trigram ``very slippery now'' never appeared ($P_3=0$), the bigram ``slippery now'' is estimated at 0.2, and the unigram ``now'' at 0.05:
+\[ P=0.6\times0+0.3\times0.2+0.1\times0.05=0.065 . \]
+Interpolation gives this reasonable combination a nonzero probability.
+\end{example}
+
+\section{Evaluation: perplexity}
+
+How do we judge whether a language model is good?
+\begin{itemize}
+  \item \textbf{Extrinsic evaluation}: put it inside a translation or speech recognition system and look at the final results. This is the most reliable, but it is slow and expensive.
+  \item \textbf{Intrinsic evaluation}: see how accurately it predicts text it has never seen.
+\end{itemize}
+
+The standard metric for intrinsic evaluation is \textbf{perplexity}. For a test text with $M$ words in total:
+\[
+\ell=\frac{1}{M}\sum_{\text{sentences } s}\log_2 P(s),\qquad \text{PPL}=2^{-\ell}.
+\]
+$-\ell$ is exactly the ``average surprise per word'' (cross-entropy) from Chapter 1, and perplexity converts it back into a ``number of choices.'' A perplexity of 100 means the model's average hesitation at each step is as if it were guessing uniformly among 100 words. \textbf{Lower perplexity is better}.
+
+Limitations of perplexity: if even one test word gets probability 0, the perplexity is infinite; perplexities with different vocabularies or in different domains cannot be compared directly; and low perplexity does not necessarily mean good performance on downstream tasks.
+
+\begin{example}
+On a 4-word test sentence, a model gives the probabilities $\tfrac14,\tfrac12,\tfrac18,\tfrac12$ in turn.
+\[
+\ell=\tfrac14(\log_2\tfrac14+\log_2\tfrac12+\log_2\tfrac18+\log_2\tfrac12)=\tfrac14(-2-1-3-1)=-1.75,
+\qquad \text{PPL}=2^{1.75}\approx3.4 .
+\]
+\end{example}
+
+\section{Doing things with language models}
+
+\begin{itemize}
+  \item \textbf{Completion}: find the $w$ that maximizes $P(w\mid\text{context})$. What is the most likely next word after ``where is SFU''?
+  \item \textbf{Generation}: start from \texttt{<s>}, randomly draw a word according to the probabilities, then use it as context to draw the next one, until you draw \texttt{</s>}. Sentences generated by a trigram model are locally fluent but make no sense as a whole.
+  \item \textbf{Scoring candidates}: did the speech recognizer hear ``high school principal'' or ``high school principle''? The language model says the former is more likely.
+\end{itemize}
+
+Today's neural language models are trained on corpora of hundreds of billions or even trillions of words (the course's example: GPT-3 used about 300 billion tokens), but the goal of ``predicting the next word'' has never changed.
+
+\begin{mentors}
+\Manning The n-gram model was the first lesson for my generation. Its value is that it turned ``the regularities of language'' into something that can be computed and evaluated. Perplexity is still one of the most important metrics during pretraining. But remember: an n-gram model sees only local context. Long-distance structure, such as agreement between a subject and a distant verb, or what a pronoun refers to, is invisible to it.
+
+\Hinton Smoothing methods are essentially telling the model by hand that ``similar contexts should lead to similar predictions.'' But an n-gram model does not know that ``cat'' and ``dog'' are similar, so it can only rely on crude tricks like backoff. Bengio's neural language model in 2003 solved this with word vectors: having seen ``the cat sat on the mat,'' it naturally gives ``the dog sat on the mat'' a fairly high probability. That is the power of distributed representations.
+
+\LeCun Predicting the next word is a form of self-supervised learning: the labels are hidden in the data itself, with no human annotation needed. That is the right direction. But I should point out that in autoregressive generation every step can go wrong, and errors accumulate; and text is discrete, while the world is continuous. ``Predicting the next frame'' on continuous, high-dimensional sensory data is much harder, and that is exactly why I think we need new architectures.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Language model = scoring sentences = predicting the next word; the two are equivalent via the chain rule.
+  \item n-gram models simplify the problem with the Markov assumption, and their parameters come from counting.
+  \item Zipf's law causes severe sparsity, which calls for \texttt{<UNK>}, smoothing, interpolation and backoff.
+  \item Perplexity is the standard intrinsic evaluation metric; lower is better.
+\end{itemize}
+\end{summarybox}
+
+\source{L2 Language Modeling (1/7)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L2-language-models.pdf}
+\source{Michael Collins lecture notes: Language Modeling}{https://angelxuanchang.github.io/nlp-class/assets/mcollins-notes/lm.pdf}

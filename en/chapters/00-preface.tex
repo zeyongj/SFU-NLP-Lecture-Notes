@@ -1,0 +1,57 @@
+\chapter*{Preface}
+\addcontentsline{toc}{chapter}{Preface}
+
+\section*{What these notes are}
+
+These are study notes. A Chinese edition with identical content is in the same repository (\texttt{nlp-lecture-}\allowbreak\texttt{notes.pdf}). The notes cover two courses taught by Professor Angel Xuan Chang at Simon Fraser University (SFU) in Spring 2026:
+
+\begin{itemize}
+  \item \textbf{CMPT 413/713, \emph{Natural Language Processing}}: an introductory course taken together by senior undergraduates and graduate students, with 25 lectures. The course website posts most of the lecture materials (PDF slides) and two sets of lecture notes by Michael Collins.
+  \item \textbf{CMPT 839, \emph{Advanced Natural Language Processing and Understanding}}: an advanced graduate course. Its website \textbf{does not post lecture materials}; it only lists the title and the assigned papers for each lecture. So Part III is written from those titles and papers, and wherever the course gives no material of its own, I mark the text separately with a gray ``Background'' box.
+\end{itemize}
+
+All the text in these notes has been reorganized and written in my own words; nothing is copied from the slides. Each chapter ends with links to the original lecture materials, for readers who want to see the originals. Copyright in the course materials belongs to their authors.
+
+\section*{Who these notes are for}
+
+Assume you have just finished high school: you can solve equations, you know about functions and logarithms, and you have learned a little probability, but you have not taken university linear algebra or calculus, and you have not written much code.
+
+To help you read all the way through, these notes follow a few rules:
+\begin{enumerate}
+  \item \textbf{Intuition first, formulas second.} Each new idea starts with an everyday example that makes clear ``what problem it is trying to solve,'' and only then comes the mathematical notation.
+  \item \textbf{Math is taught as it is needed.} Chapter 1 is a ``math toolbox'' that covers only what is actually used later. When a new symbol appears, the main text reminds you of it again.
+  \item \textbf{If it can be computed, compute it by hand.} The green ``Work it out'' boxes contain examples small enough to finish with small numbers. Try them with a pen.
+  \item \textbf{Standard terminology.} Technical terms follow standard English usage, the same words you will meet in papers, code and the courses themselves. Appendix A gives the Chinese equivalents in a full glossary.
+\end{enumerate}
+
+\section*{Three ``mentors''}
+
+Leo wanted these notes to carry the perspective of three researchers: Christopher Manning, Geoffrey Hinton and Yann LeCun. So each chapter ends with a purple ``What the three mentors think'' box.
+
+To be clear from the start: \textbf{these comments are written from the three researchers' published research and publicly stated views. They are not anything the three of them actually said about these two courses or these notes.} Roughly, their concerns are:
+
+\begin{itemize}
+  \item \textbf{Christopher Manning} (Stanford): an NLP researcher with a background in linguistics. GloVe word vectors, Stanford Dependencies, the neural dependency parser, and linguistic analyses of BERT's attention heads all came from his group. He always asks: how does what a model learns relate to the structure of language?
+  \item \textbf{Geoffrey Hinton} (Toronto): one of the people who popularized backpropagation, a leading figure behind the idea of ``distributed representations,'' one of the founders of deep learning, winner of the 2018 Turing Award and the 2024 Nobel Prize in Physics. He cares about how knowledge is spread out as vectors across huge numbers of neurons, and about the risks of large models.
+  \item \textbf{Yann LeCun} (New York University / Meta): inventor of convolutional neural networks and winner of the 2018 Turing Award. He has long argued for self-supervised learning, while publicly criticizing the idea that ``autoregressive LLMs that only predict the next word can lead to human-level intelligence,'' and advocating learning ``world models'' (such as the JEPA architecture he proposed).
+\end{itemize}
+
+The three do not always agree, and that is exactly what makes it interesting.
+
+\section*{How to read these notes}
+
+\begin{itemize}
+  \item You can skim Chapter 1 first and come back to it when you need something later.
+  \item Chapters 2 to 11 are the foundation: language models, classification, word vectors, sequence models, Transformers, pretraining. Read them in order.
+  \item Chapters 12 to 17 cover how large language models (LLMs) are used, improved and trained. This is the cutting edge as of 2026.
+  \item Chapters 18 to 23 are special topics: doing a project, parsing, retrieval, guest lectures, multimodality, and a wrap-up. Pick the ones that interest you.
+  \item Chapter 24 corresponds to CMPT 839, and Chapter 26 is the knowledge graph, which links all the concepts into one web.
+\end{itemize}
+
+\section*{What is not covered}
+
+\begin{itemize}
+  \item The CMPT 413 guest lecture on March 23 (Issam Laradji, on new directions in large models and agents) and the final project presentations on April 8 have no lecture materials on the website, so there are no notes for them.
+  \item The Jurafsky \& Martin textbook chapters, external blog posts and original papers that the course refers to were not each read closely; their key points are cited only where needed.
+  \item CMPT 839 has no lecture materials, so Chapter 24 is based only on the abstracts and public content of the assigned papers. See the note at the start of that chapter for details.
+\end{itemize}

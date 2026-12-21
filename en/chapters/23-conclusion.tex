@@ -1,0 +1,61 @@
+\chapter{CMPT 413 Wrap-up: Looking Back on the Journey}
+\label{ch:conclusion}
+
+\section{Why Language Is Hard}
+
+Language is the symbol system humans use to express feelings, pass on information and store knowledge. It is discrete, it combines a finite set of symbols into an infinite range of meanings, and everyone can learn it. The difficulties are: ambiguity at many levels, scale, sparsity (the long tail), change, enormous expressive power, background knowledge that goes unsaid, and the fact that we do not actually know what the ideal representation should be.
+
+\section{The Skeleton of the Whole Course}
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.35cm and 0.7cm,box/.style={draw,rounded corners,align=center,minimum height=0.95cm,minimum width=3.1cm,font=\small}]
+\node[box,fill=orange!15] (a) {Language models\\Chapter 3};
+\node[box,fill=orange!15,right=of a] (b) {Classification\\Chapters 4--5};
+\node[box,fill=green!15,right=of b] (c) {Word vectors\\Chapter 6};
+\node[box,fill=blue!12,below=of a] (d) {HMM\\Chapter 7};
+\node[box,fill=blue!12,right=of d] (e) {RNN/LSTM\\Chapter 8};
+\node[box,fill=blue!12,right=of e] (f) {Seq2seq+attention\\Chapter 9};
+\node[box,fill=purple!12,below=of d] (g) {Transformer\\Chapter 10};
+\node[box,fill=purple!12,right=of g] (h) {Pretraining\\Chapter 11};
+\node[box,fill=pink!25,right=of h] (i) {Prompting/PEFT\\Chapter 13};
+\node[box,fill=red!12,below=of g] (j) {Post-training\\Chapter 15};
+\node[box,fill=red!12,right=of j] (k) {Reasoning/RL\\Chapter 16};
+\node[box,fill=yellow!20,right=of k] (l) {Scale/data\\Chapter 17};
+\node[box,fill=brown!15,below=of j] (m) {Syntax\\Chapter 19};
+\node[box,fill=teal!15,right=of m] (n) {Retrieval/agents\\Chapter 20};
+\node[box,fill=lime!20,right=of n] (o) {Multimodal\\Chapter 22};
+\foreach \x/\y in {a/b,b/c,d/e,e/f,g/h,h/i,j/k,k/l} \draw[-Stealth] (\x)--(\y);
+\draw[-Stealth] (c.south) -- (f.north);
+\draw[-Stealth] (f.south) -- ++(0,-0.15) -| (g.north);
+\draw[-Stealth] (i.south) -- ++(0,-0.15) -| (j.north);
+\end{tikzpicture}
+\end{center}
+
+The content of the course can be grouped into four categories: \textbf{representations} (word vectors, compositional representations, structured representations), \textbf{LLM techniques} (prompting, efficient fine-tuning, pretraining, post-training), \textbf{methods} (language models, statistical methods, neural models, dynamic programming), and \textbf{applications} (translation, generation, question answering, grounding).
+
+\section{Four Core Questions}
+
+\begin{enumerate}
+  \item How do we represent language? How do we compose the meaning of the whole from its parts?
+  \item How do we map text into a representation a machine can work with (encoding / understanding)?
+  \item How do we generate text from a representation (decoding / generation)?
+  \item What algorithms do we use to learn these representations?
+\end{enumerate}
+
+\paragraph{Encoding} A vector made of a list of real numbers is the most common representation: it is easy to compute with and naturally supports similarity. Word vectors are learned by predicting the next word (LM) or by filling in blanks (MLM). The ways of composing them into sentences are, in order: weighted averages / bag of words, n-gram windows, CNNs, RNNs, Transformers, and graph neural networks.
+
+\paragraph{Decoding} Generate one word at a time (autoregressively); each step is ``classification over the vocabulary'' (or copying from the input). Training uses maximum likelihood (cross-entropy); decoding uses greedy search, beam search or sampling.
+
+\paragraph{Large models} Scale brings emergent abilities; models can be used zero-shot or few-shot, or they can be fine-tuned. The pipeline is ``large-scale pretraining $\to$ instruction tuning $\to$ preference optimization''. Small models with under 10 billion parameters rely on pruning, distillation and quantization.
+
+\section{Open Problems}
+
+Interpretability, compositional generalization, grounded understanding, unsupervised and few-shot learning, the acquisition and emergence of language, incorporating domain knowledge, better evaluation, practical and efficient systems, bias, trust and ethics.
+
+\section{Social Impact}
+
+At the end, the course discussed the impact of large models on jobs, education, health advice and companionship, with both benefits and harms: hallucination, excessive agreement with the user (sycophancy), adverse events linked to chatbot use, and the privacy problems that come from more and more people handing their personal information to AI. The course's advice to students: \textbf{keep learning, use AI to learn, but do not blindly trust AI's output.}
+
+Follow-up courses at SFU include CMPT 839 \emph{Advanced Natural Language Processing} (Part III of these notes), as well as special-topics courses such as trustworthy deep learning and human-centred AI.
+
+\source{L26 Conclusion (4/1)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L26-conclusion.pdf}

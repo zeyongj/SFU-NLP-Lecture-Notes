@@ -1,0 +1,153 @@
+\chapter{Word Vectors: Giving Words a ``Location''}
+\label{ch:wordvec}
+
+\begin{intuition}
+Suppose you see an unfamiliar word, ``tejuino'', for the first time, and all you know is that it shows up in these sentences: ``There is a bottle of \underline{\quad} on the table'', ``Can \underline{\quad} get you drunk?'', ``We make \underline{\quad} out of corn''. You would probably guess that it is a drink made from corn, possibly alcoholic. You did not look it up in a dictionary; you only looked at \textbf{which words it appears together with}. That is the entire intuition behind word vectors.
+\end{intuition}
+
+\section{The problem with one-hot vectors}
+
+The traditional approach treats every word as a separate symbol and represents it with a one-hot vector: if the vocabulary has 500,000 words, the vector has 500,000 dimensions, and exactly one position is 1.
+
+The problem is that the dot product of the one-hot vectors for ``hotel'' and ``motel'' is 0, exactly the same as for ``hotel'' and ``banana''. Nothing the model learns about ``hotel'' carries over to ``motel''.
+
+What we want are \textbf{dense, low-dimensional} vectors (usually 50 to 1000 dimensions) in which words with similar meanings have similar vectors. Such vectors are called \textbf{word embeddings}, or word vectors.
+
+\section{The distributional hypothesis}
+
+In 1957 the linguist J.~R.~Firth said something that has been quoted over and over; roughly: ``You shall know a word by the company it keeps.'' This is called the \textbf{distributional hypothesis}: \textbf{words that appear in similar contexts have similar meanings}.
+
+There are two big families of methods for turning this idea into vectors: \textbf{counting methods} and \textbf{prediction methods}.
+
+\section{Counting methods: the co-occurrence matrix}
+
+\subsection{The word--context matrix}
+
+Scan a large amount of text and, for each word, record which words appear within a few positions of it (say 4 words on each side) and how many times each one appears. The result is a big table: each row is a target word, each column is a context word, and each cell holds a co-occurrence count. Each row is then a (very long) word vector.
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+& sugar & eat & computer & data\\
+\midrule
+apricot & 8 & 5 & 0 & 0\\
+pineapple & 7 & 6 & 0 & 0\\
+digital & 0 & 0 & 9 & 6\\
+information & 0 & 1 & 7 & 8\\
+\bottomrule
+\end{tabular}
+\end{center}
+The rows for ``apricot'' and ``pineapple'' look alike, and the rows for ``digital'' and ``information'' look alike. (The numbers in the table are for illustration only.)
+
+\subsection{The trouble with raw counts, and PMI}
+
+Words like ``the'', ``is'' and ``a'' co-occur many times with almost every word, but they carry little information. A better measure is \textbf{pointwise mutual information} (PMI): how many times more often two words actually appear together than they would ``if they had nothing to do with each other and met purely by chance''.
+\[
+\text{PMI}(w,c)=\log_2\frac{P(w,c)}{P(w)\,P(c)} .
+\]
+A PMI greater than 0 means the two words appear together more often than chance. Negative values are not very reliable (you need an enormous amount of data to be sure that two words ``rarely appear together''), so negative values are often clipped to 0. This is called \textbf{PPMI} (Positive PMI).
+
+\begin{example}
+In a small corpus, 19 co-occurrences are recorded in total. ``information'' and ``data'' co-occur 6 times, ``information'' takes part in 11 co-occurrences, and ``data'' takes part in 7:
+\[
+P(\text{information},\text{data})=\tfrac{6}{19}\approx0.32,\quad P(\text{information})=\tfrac{11}{19}\approx0.58,\quad P(\text{data})=\tfrac{7}{19}\approx0.37,
+\]
+\[
+\text{PMI}=\log_2\frac{0.32}{0.58\times0.37}\approx\log_2 1.48\approx0.57 .
+\]
+\end{example}
+
+PMI favours rare words. A common fix is to raise the frequencies of the context words to the power 0.75 and then renormalize, which slightly raises the probability of rare contexts; another is to add a small constant to all the counts.
+
+Another familiar weighting scheme is \textbf{TF-IDF} from information retrieval: the more often a word appears in a document (TF), the more important it is, but a word that appears in every document (low IDF) is not important. It is often used for document retrieval and less often for building word vectors.
+
+\subsection{Compressing into dense vectors: SVD}
+
+The PPMI matrix is huge and sparse (most cells are 0). \textbf{Singular value decomposition} (SVD) factors a large matrix into a product of three matrices, $X=U\Sigma V^\top$. Keeping only the $k$ largest singular values gives each word a $k$-dimensional dense vector. The downsides are that it is expensive to compute (roughly the cube of the vocabulary size), and it cannot be trained end to end together with other neural networks.
+
+\section{Prediction methods: word2vec}
+
+word2vec, proposed by Mikolov and colleagues in 2013, took a different route: \textbf{instead of counting, train a small model to predict the context}, and after training use the model's parameters as the word vectors.
+
+\subsection{Two architectures}
+
+\begin{itemize}
+  \item \textbf{CBOW}: use the surrounding words (averaged) to predict the word in the middle. Fast, and good for common words.
+  \item \textbf{Skip-gram}: use the word in the middle to predict each of the surrounding words. A bit slower, but better on small data and rare words.
+\end{itemize}
+
+\subsection{The Skip-gram objective}
+
+Each word has two vectors: $\bm u$ when it is the centre word and $\bm v$ when it is a context word. The window size is $m$ ($m$ words on each side). The probability that context word $c$ appears around centre word $t$ is defined with softmax:
+\[
+P(c\mid t)=\frac{\exp(\bm u_t\cdot\bm v_c)}{\sum_{k\in V}\exp(\bm u_t\cdot\bm v_k)} .
+\]
+Training objective: over the whole corpus, make the sum of the log probabilities of all (centre word, context word) pairs that actually occur as large as possible:
+\[
+J=-\frac1T\sum_{t=1}^{T}\ \sum_{-m\le j\le m,\ j\ne0}\log P(w_{t+j}\mid w_t).
+\]
+The larger the dot product, the higher the probability. So training pushes the vectors of words that often appear together towards similar directions.
+
+\subsection{Negative sampling: making training fast}
+
+The softmax denominator above sums over the whole vocabulary (hundreds of thousands of words), which is far too slow for every step. \textbf{Negative sampling} turns the problem into binary classification:
+\begin{itemize}
+  \item \textbf{Positive examples}: word pairs that really appear in the window, such as (apricot, jam).
+  \item \textbf{Negative examples}: draw $K$ random words from the vocabulary, such as (apricot, aardvark) and (apricot, puddle), and pretend they are ``fake neighbours''.
+\end{itemize}
+A sigmoid decides whether a pair of words are real neighbours, and the loss is
+\[
+L=-\log\sigma(\bm u_t\cdot\bm v_c)-\sum_{i=1}^{K}\log\sigma(-\bm u_t\cdot\bm v_{j_i}).
+\]
+Each step needs only $K+1$ dot products ($K$ is usually 5 to 20). Negative examples are drawn according to word frequency raised to the power 0.75, which gives rare words a slightly better chance of being picked than drawing by raw frequency.
+
+This is \textbf{SGNS} (Skip-Gram with Negative Sampling). In 2014 Levy and Goldberg proved a beautiful result: SGNS is in fact implicitly factorizing a (shifted) PMI matrix. So counting methods and prediction methods really belong to the same family.
+
+\section{Other classic word vectors}
+
+\begin{itemize}
+  \item \textbf{GloVe} (Pennington, Socher, Manning, 2014): directly fits the logarithm of the global co-occurrence counts, $\bm w_i\cdot\tilde{\bm w}_j+b_i+\tilde b_j\approx\log X_{ij}$, and down-weights extremely frequent word pairs. It trains fast and suits large corpora.
+  \item \textbf{FastText}: splits a word into character pieces (for example, ``where'' becomes \texttt{<wh}, \texttt{whe}, \texttt{her}, \texttt{ere}, \texttt{re>}), and the word vector is the sum of the piece vectors. The benefit is that even a new word never seen before can be assembled into a vector, which is especially useful for languages with rich word forms.
+\end{itemize}
+
+\section{How to evaluate word vectors}
+
+\begin{itemize}
+  \item \textbf{Extrinsic evaluation}: plug the vectors into a downstream task (such as sentiment classification) and see how well it does. This matters most, but it is slow.
+  \item \textbf{Word similarity}: compute the correlation with similarity scores given by people (such as WordSim-353).
+  \item \textbf{Word analogies}: the classic ``king $-$ man $+$ woman $\approx$ queen''. Find the word with the highest cosine similarity to $\bm u_b-\bm u_a+\bm u_c$.
+\end{itemize}
+Note that hyperparameters (window size, number of negative examples, how frequencies are handled) often affect the results as much as the algorithm itself.
+
+\section{Bias in word vectors}
+
+Word vectors are learned from text written by people, so they also pick up the social biases in that text. Research has found that the associations between occupation words and gender words correlate strongly with the real gender ratios in those occupations, and can even reflect changes across decades. When word vectors are used in systems such as résumé screening, this is a problem that has to be taken seriously.
+
+\section{Static versus contextual word vectors}
+
+word2vec and GloVe give each word \textbf{one fixed vector}; these are called static word vectors. But ``bank'' means completely different things in ``river bank'' and ``bank account''. \textbf{Contextual embeddings} give the same word different vectors in different sentences. They are produced by a neural network that reads the whole sentence: ELMo uses a bidirectional LSTM, and BERT uses a Transformer (Chapters 8, 10 and 11).
+
+Neural language models are another way to learn word vectors: the feed-forward neural language model of Bengio and colleagues (2003) concatenates the vectors of the previous few words, passes them through a hidden layer, and then uses softmax to predict the next word. The word vectors form the model's first layer and are trained together with all the other parameters.
+
+There are three ways to use word vectors: initialize them randomly and train them along with the task; use pre-trained vectors and freeze them; or use pre-trained vectors and keep fine-tuning them.
+
+\begin{mentors}
+\Manning GloVe is work from our group. Our starting point was this: counting methods use global statistics, while prediction methods train efficiently and do well on analogies, so could we get the best of both? Later analysis also showed that the two routes are essentially connected. I want to stress a limitation of word vectors: they squeeze all the meanings of a word into a single point, while linguistics tells us that words with multiple meanings are everywhere. Contextual vectors are what really solved this problem.
+
+\Hinton I have been talking about distributed representations since the 1980s: a concept is not stored in a single ``grandmother cell'', but is represented jointly by a pattern of activity across many neurons. The success of word2vec got the whole field to accept this. ``King $-$ man $+$ woman $=$ queen'' shows that directions in a vector space can encode meaningful relationships.
+
+\LeCun Negative sampling is really a form of \textbf{contrastive learning}: pull the energy of positive examples down and push the energy of negative examples up. This fits the same framework as the ``energy-based models'' I advocate. Later work such as CLIP and contrastive sentence embeddings continues this idea. The hard part of contrastive learning is choosing the negative examples, and that is one of the reasons I later moved towards non-contrastive methods (such as JEPA).
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item One-hot vectors have no notion of similarity; dense word vectors put similar words close together.
+  \item The distributional hypothesis: a word's meaning is determined by its contexts.
+  \item Counting methods: co-occurrence matrix $\to$ PPMI $\to$ SVD; prediction methods: word2vec (CBOW / Skip-gram).
+  \item Negative sampling turns a big softmax into several binary classifications; SGNS is equivalent to factorizing a PMI matrix.
+  \item Word vectors inherit the biases in their corpus; static vectors cannot tell apart the meanings of a word with several senses, so contextual vectors are needed.
+\end{itemize}
+\end{summarybox}
+
+\source{L6 NN review and word representations (1/19)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L6-wordvectors.pdf}
+\source{L7 Word representations and neural language models (1/21)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L7-word2vec.pdf}

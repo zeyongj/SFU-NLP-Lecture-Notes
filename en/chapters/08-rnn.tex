@@ -1,0 +1,139 @@
+\chapter{Recurrent Neural Networks, LSTMs, and GRUs}
+\label{ch:rnn}
+
+\begin{intuition}
+Read this sentence: ``As the proctor started the clock, the students opened their \underline{\quad\quad}.'' To guess ``exams'', you need to remember ``proctor'', which came much earlier. An n-gram model only looks at the previous two or three words and cannot see ``proctor''. We need a model that can \textbf{remember as it reads}, and that can handle sentences of any length. That is the recurrent neural network (RNN).
+\end{intuition}
+
+\section{From fixed windows to recurrence}
+
+\subsection{The fixed-window neural language model}
+
+The approach of Bengio et al.\ (2003): concatenate the vectors of the previous $n$ words, pass them through a hidden layer, and use softmax to predict the next word:
+\[
+\bm e=[\bm e_{w_{t-n}};\dots;\bm e_{w_{t-1}}],\quad \bm h=\tanh(W\bm e+\bm b_1),\quad P(w_t)=\softmax(U\bm h+\bm b_2).
+\]
+It solves the sparsity problem of n-grams (similar words have similar vectors), and it does not need to store all the n-grams. But the window is still fixed and still short; every time the window grows a little, a big chunk of parameters is added; and different positions in the window use different weights, so the same word in position 1 and in position 3 is treated as two different things.
+
+\subsection{The core idea of the RNN}
+
+A \textbf{recurrent neural network} (RNN) uses only \textbf{one set of weights}, reused at every position. It keeps a \textbf{hidden state} $\bm h_t$, like a ``reading notebook'' that is constantly being updated:
+\[
+\bm h_t=g(W_h\bm h_{t-1}+W_x\bm x_t+\bm b),\qquad \hat{\bm y}_t=\softmax(W_o\bm h_t).
+\]
+Each time it reads a word $\bm x_t$, it mixes the old notes $\bm h_{t-1}$ with the new word and writes new notes $\bm h_t$. $g$ is usually tanh.
+
+\begin{center}
+\begin{tikzpicture}[node distance=1.6cm,box/.style={draw,rounded corners,minimum width=1cm,minimum height=0.7cm,fill=blue!8}]
+\node[box] (h1) {$\bm h_1$}; \node[box,right=of h1] (h2) {$\bm h_2$}; \node[box,right=of h2] (h3) {$\bm h_3$}; \node[box,right=of h3] (h4) {$\bm h_4$};
+\node[below=0.6cm of h1] (x1) {the}; \node[below=0.6cm of h2] (x2) {students}; \node[below=0.6cm of h3] (x3) {opened}; \node[below=0.6cm of h4] (x4) {their};
+\node[above=0.6cm of h1] (y1) {$\hat y_1$}; \node[above=0.6cm of h2] (y2) {$\hat y_2$}; \node[above=0.6cm of h3] (y3) {$\hat y_3$}; \node[above=0.6cm of h4] (y4) {prediction: exams?};
+\foreach \i in {1,2,3,4} {\draw[-Stealth] (x\i)--(h\i); \draw[-Stealth] (h\i)--(y\i);}
+\draw[-Stealth] (h1)--node[above]{\small $W_h$}(h2); \draw[-Stealth] (h2)--node[above]{\small $W_h$}(h3); \draw[-Stealth] (h3)--node[above]{\small $W_h$}(h4);
+\end{tikzpicture}
+\end{center}
+
+\subsection{Strengths and weaknesses}
+
+Strengths: it can handle inputs of any length; the model size does not grow with the input length; in theory, step $t$ can use information from long ago; every position uses the same weights, so all positions are treated symmetrically.
+
+Weaknesses: it must compute step by step in order, which is hard to parallelize, so training is slow; in practice it is hard for it to remember information from long ago (the reason is explained below).
+
+\section{Training an RNN language model}
+
+At each position the model predicts the next word, and the loss is cross-entropy:
+\[
+J^{(t)}=-\log\hat y^{(t)}_{x_{t+1}},\qquad J=\frac1T\sum_{t=1}^{T}J^{(t)}.
+\]
+For example, for the sentence ``students opened their exams'': at ``students'' it predicts ``opened'', at ``opened'' it predicts ``their'', and so on, and the losses at all positions are averaged.
+
+In practice, training handles one sentence or one batch of sentences at a time (not the whole corpus) and uses stochastic gradient descent.
+
+\subsection{Backpropagation through time}
+
+Because the same $W_h$ is used at every step, its gradient is the \textbf{sum} of the contributions from every step. We ``unroll'' the RNN over time into a very deep network and then backpropagate just as in an ordinary neural network. This is called \textbf{backpropagation through time} (BPTT). When the sequence is too long, we only propagate back a fixed number of steps; this is called \textbf{truncated BPTT}.
+
+\section{Vanishing and exploding gradients}
+
+\subsection{The cause}
+
+The gradient of the loss at step $t$ with respect to the hidden state at a much earlier step $k$ has to pass through a long chain of multiplications:
+\[
+\frac{\partial J^{(t)}}{\partial\bm h_k}=\frac{\partial J^{(t)}}{\partial\bm h_t}\prod_{j=k+1}^{t}\frac{\partial\bm h_j}{\partial\bm h_{j-1}} .
+\]
+Every factor contains the same matrix $W_h$ and the derivative of tanh (which is at most 1). Just as multiplying $0.9$ by itself 50 times gives $0.005$, and multiplying $1.1$ by itself 50 times gives $117$: if the ``magnification factor'' of $W_h$ (its largest eigenvalue) is less than 1, the gradient shrinks exponentially, which is called the \textbf{vanishing gradient} problem; if it is greater than 1, the gradient grows exponentially, which is called the \textbf{exploding gradient} problem.
+
+\subsection{Consequences and remedies}
+
+\begin{itemize}
+  \item \textbf{Exploding gradients}: the parameters are suddenly pushed very far away and training collapses. The fix is simple: \textbf{gradient clipping}, which scales the gradient down proportionally whenever its length exceeds a threshold.
+  \item \textbf{Vanishing gradients}: signals from far away cannot travel back, so the model only learns to use the last few words. Clipping cannot help here, because the signal is already almost 0. We need to \textbf{change the architecture}.
+\end{itemize}
+
+\section{LSTM: memory with a ``conveyor belt''}
+
+The \textbf{Long Short-Term Memory} network (LSTM) was proposed by Hochreiter and Schmidhuber in 1997, but only really took off around 2013--2015.
+
+Its key is a separate \textbf{cell state} $\bm c_t$. Think of it as a conveyor belt on which information flows by \textbf{addition}, instead of being multiplied by a matrix at every step. Three \textbf{gates} control the conveyor belt:
+\begin{align*}
+\bm f_t&=\sigma(W_f\bm h_{t-1}+U_f\bm x_t+\bm b_f) &&\text{forget gate: how much old memory to keep}\\
+\bm i_t&=\sigma(W_i\bm h_{t-1}+U_i\bm x_t+\bm b_i) &&\text{input gate: how much new information to write}\\
+\bm o_t&=\sigma(W_o\bm h_{t-1}+U_o\bm x_t+\bm b_o) &&\text{output gate: how much to show outside}\\
+\tilde{\bm c}_t&=\tanh(W_c\bm h_{t-1}+U_c\bm x_t+\bm b_c) &&\text{candidate new memory}\\
+\bm c_t&=\bm f_t\odot\bm c_{t-1}+\bm i_t\odot\tilde{\bm c}_t &&\text{update the conveyor belt}\\
+\bm h_t&=\bm o_t\odot\tanh(\bm c_t) &&\text{output}
+\end{align*}
+
+The gate values lie between 0 and 1 (because they use the sigmoid), where 0 means ``fully closed'' and 1 means ``fully open'', like a water tap. When the forget gate is close to 1 and the input gate is close to 0, $\bm c_t\approx\bm c_{t-1}$, so information can be carried unchanged for many steps, and the gradient can also flow back along this additive path.
+
+The LSTM does not guarantee that gradients never vanish, but it makes learning long-distance dependencies much easier.
+
+\begin{example}
+How many parameters does an LSTM have? There are four groups of ``$W$, $U$ and $\bm b$''. With hidden size $d$ and input size $m$, each group has $d\times d+d\times m+d$ parameters, for a total of $4(d^2+dm+d)$. With $d=100$ and $m=50$, that is $4\times(10000+5000+100)=60400$.
+\end{example}
+
+\section{GRU: the streamlined version}
+
+The \textbf{Gated Recurrent Unit} (GRU) has only two gates and no separate cell state:
+\begin{align*}
+\bm r_t&=\sigma(W_r\bm h_{t-1}+U_r\bm x_t+\bm b_r) &&\text{reset gate}\\
+\bm z_t&=\sigma(W_z\bm h_{t-1}+U_z\bm x_t+\bm b_z) &&\text{update gate}\\
+\tilde{\bm h}_t&=\tanh(W(\bm r_t\odot\bm h_{t-1})+U\bm x_t+\bm b)\\
+\bm h_t&=(1-\bm z_t)\odot\bm h_{t-1}+\bm z_t\odot\tilde{\bm h}_t
+\end{align*}
+When the reset gate is close to 0, the model can ``forget'' a past that is no longer relevant; when the update gate is close to 0, the old state is kept almost unchanged, playing the same role as the LSTM's conveyor belt. The GRU has fewer parameters and is faster to compute, and it often works about as well as the LSTM. Some research has also found that a ``minimal'' version, which removes the gates' dependence on the previous step's state, can be trained in parallel like a Transformer.
+
+\section{What RNNs can do}
+
+\begin{itemize}
+  \item \textbf{Text generation}: at each step, sample a word from the output distribution, then feed it in as the input to the next step. Karpathy used a character-level RNN to generate convincing Shakespeare-style text and code.
+  \item \textbf{Sequence labeling}: apply softmax to $\bm h_t$ at each position to predict a tag (the neural version of the task in Chapter 7).
+  \item \textbf{Text classification}: use the last hidden state $\bm h_n$ (or the average or maximum of all states) to represent the whole sentence.
+  \item \textbf{Conditional generation}: generate based on an input (such as a sentence in another language), covered in detail in Chapter 9.
+\end{itemize}
+
+\section{Two common improved architectures}
+
+\paragraph{Multi-layer RNNs} Use the sequence of hidden states of layer $i$ as the input to layer $i+1$; 2 to 4 layers are common. (With the help of residual connections, Transformers can stack dozens of layers.)
+
+\paragraph{Bidirectional RNNs} One RNN reads from left to right, another reads from right to left, and the states from the two directions are concatenated: $\bm h_t=[\overrightarrow{\bm h}_t;\overleftarrow{\bm h}_t]$. The meaning of a word often depends on the context on both sides, so this is well suited to labeling and classification. But it \textbf{cannot be used to generate text}: during generation, the words to the right have not been written yet.
+
+\begin{mentors}
+\Manning Between 2014 and 2017, the bidirectional LSTM was the standard setup for almost every NLP task, jokingly called ``BiLSTM hegemony''. Our group's neural dependency parsing, machine translation, and reading comprehension work were all built on it. It gave NLP, for the first time, a general-purpose encoder that could read and understand a whole sentence.
+
+\Hinton The vanishing gradient problem was studied systematically in the early 1990s by Hochreiter, Bengio, and others, and it was one of the main reasons deep networks were hard to train at the time. The gating in LSTMs and, later, residual connections are both, at heart, building a ``highway'' for the gradient. It is worth mentioning that my student Ilya Sutskever used LSTMs for sequence-to-sequence learning, which directly opened the era of neural machine translation.
+
+\LeCun The sequential computation of RNNs is a hard engineering flaw; hardware likes parallelism. Still, I would say that the idea of ``maintaining a state that is updated over time'' is itself very important; any agent that acts in the real world needs it. Later state space models (Mamba, in Chapter 24) picked this idea up again and solved the problem of parallel training.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item An RNN updates its hidden state word by word with one set of shared weights, and can handle sequences of any length.
+  \item Training uses BPTT; long sequences lead to vanishing or exploding gradients.
+  \item Exploding gradients are handled with gradient clipping; vanishing gradients need the gating and additive memory of LSTMs and GRUs.
+  \item RNNs can do generation, labeling, and classification; bidirectional and multi-layer RNNs are common enhancements, but bidirectional ones cannot be used for generation.
+\end{itemize}
+\end{summarybox}
+
+\source{L9 RNN (1/26)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L9-RNN.pdf}
+\source{L10 LSTM / GRU (1/28)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L10-LSTM-GRU.pdf}

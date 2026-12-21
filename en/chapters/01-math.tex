@@ -1,0 +1,164 @@
+\chapter{The Math Toolbox}
+\label{ch:math}
+
+This chapter covers only the math that is actually used later. Each section comes with a small example related to language.
+
+\section{Summation and product notation}
+
+$\sum$ is read ``sigma'' and means adding up a list of numbers; $\prod$ is read ``pi'' and means multiplying a list of numbers together:
+\[
+\sum_{i=1}^{4} i = 1+2+3+4 = 10,\qquad \prod_{i=1}^{4} i = 1\times2\times3\times4 = 24 .
+\]
+The subscript $i=1$ is the starting point and the $4$ on top is the end point. Later, when we write ``the probability of a sentence is the product of the probabilities of its words,'' we will use $\prod$.
+
+\section{Logarithms and exponentials}
+
+$e \approx 2.718$ is Euler's number. $\exp(x)=e^x$ is always positive, and it grows faster and faster as $x$ gets larger. $\log x$ is its inverse function (in this book, $\log$ with no base usually means the natural logarithm $\ln$; $\log_2$ means base 2).
+
+There is really only one property you need most: \textbf{logarithms turn multiplication into addition},
+\[
+\log(ab) = \log a + \log b .
+\]
+Why does this matter? Take a 20-word sentence where each word has a probability of about 0.01. Multiplied together, that is $10^{-40}$, and a computer may ``underflow'' to 0 because the number is too small. After taking logs, it becomes 20 copies of $-4.6$ added together, which is $-92$: no problem at all. That is why NLP almost always computes with \textbf{log probabilities}.
+
+\section{Probability}
+
+\subsection{Basic probability and conditional probability}
+
+$P(A)$ is the chance that event $A$ happens; it is between 0 and 1. $P(A\mid B)$ is read ``the probability of $A$ given $B$'' and is called a \textbf{conditional probability}:
+\[
+P(A\mid B) = \frac{P(A,B)}{P(B)} .
+\]
+
+\begin{example}
+In a big pile of English text, ``the'' appears 10000 times, and the two-word combination ``the cat'' appears 50 times. Then the probability that ``after seeing \emph{the}, the next word is \emph{cat}'' can be estimated as
+\[ P(\text{cat}\mid\text{the}) \approx \frac{50}{10000} = 0.005 . \]
+This is the core calculation of the language models in Chapter 3.
+\end{example}
+
+\subsection{The chain rule}
+
+A joint probability can be broken into a product of conditional probabilities. This is called the \textbf{chain rule}:
+\[
+P(w_1,w_2,w_3) = P(w_1)\,P(w_2\mid w_1)\,P(w_3\mid w_1,w_2).
+\]
+It needs no assumptions and is always true. Language models start from this formula.
+
+\subsection{Bayes' rule}
+
+\[
+P(B\mid A) = \frac{P(A\mid B)\,P(B)}{P(A)} .
+\]
+It lets us compute probabilities ``in reverse'': if we know ``the probability that a spam email contains the word \emph{winner},'' we can compute ``the probability that an email containing \emph{winner} is spam.'' The Naive Bayes classifier in Chapter 4 is built on this formula.
+
+\subsection{Expectation}
+
+The \textbf{expectation} of a random variable $X$ is simply ``the average weighted by probability'': $\mathbb{E}[X]=\sum_x x\,P(x)$. The expectation of rolling a fair die is $(1+2+\dots+6)/6=3.5$.
+
+\section{Vectors and the dot product}
+
+\subsection{Vectors}
+
+A \textbf{vector} is just an ordered list of numbers, such as $\bm{u}=(2,1,0)$. You can think of it as an arrow in space. In NLP, we turn every word into a vector, so that words can ``do math.'' $\bm{u}\in\R^d$ means that $\bm u$ is a vector made of $d$ real numbers.
+
+\subsection{Dot product and cosine similarity}
+
+The \textbf{dot product} of two vectors multiplies the entries in matching positions and adds the results:
+\[
+\bm u\cdot\bm v = \sum_{i=1}^{d} u_i v_i .
+\]
+The length of a vector is $\|\bm u\|=\sqrt{\bm u\cdot\bm u}$. Dividing the dot product by the two lengths gives the cosine of the angle between the two arrows, called the \textbf{cosine similarity}:
+\[
+\cos(\bm u,\bm v)=\frac{\bm u\cdot\bm v}{\|\bm u\|\,\|\bm v\|}\in[-1,1].
+\]
+A value of 1 means exactly the same direction; 0 means unrelated (perpendicular).
+
+\begin{example}
+Let ``cat'' $=(2,1,0)$, ``dog'' $=(2,0.8,0.2)$ and ``car'' $=(0,0.2,3)$.
+\[
+\cos(\text{cat},\text{dog})=\frac{4+0.8+0}{\sqrt5\cdot\sqrt{4.68}}\approx 0.99,\qquad
+\cos(\text{cat},\text{car})=\frac{0+0.2+0}{\sqrt5\cdot\sqrt{9.04}}\approx 0.03 .
+\]
+``Cat'' and ``dog'' are very alike, while ``cat'' and ``car'' are almost unrelated. Good word vectors should have exactly this property.
+\end{example}
+
+\section{Matrices}
+
+A \textbf{matrix} is a table of numbers. $W\in\R^{m\times n}$ means $m$ rows and $n$ columns. Multiplying a matrix by a vector, $W\bm x$, gives a new vector whose $i$-th entry is the dot product of row $i$ of $W$ with $\bm x$:
+\[
+\begin{pmatrix}1&2\\0&3\end{pmatrix}\begin{pmatrix}4\\5\end{pmatrix}
+=\begin{pmatrix}1\cdot4+2\cdot5\\0\cdot4+3\cdot5\end{pmatrix}=\begin{pmatrix}14\\15\end{pmatrix}.
+\]
+Intuitively, a matrix is ``a machine that turns one vector into another vector.'' Each layer of a neural network is, at heart, ``multiply by a matrix, then add a bit of nonlinearity.'' $W^\top$ denotes the \textbf{transpose}, which swaps rows and columns. $\odot$ means multiplying two vectors \textbf{entry by entry}.
+
+\section{Functions, derivatives and gradient descent}
+
+\subsection{Derivatives}
+
+The \textbf{derivative} $f'(x)$ of a function $f(x)$ at a point is the slope of the curve there: it tells you ``if $x$ increases a tiny bit, how much does $f$ change.'' For example, when $f(x)=x^2$, $f'(x)=2x$.
+
+\subsection{The chain rule (calculus version)}
+
+If $y=f(g(x))$, then
+\[
+\frac{dy}{dx}=f'(g(x))\cdot g'(x).
+\]
+Think of gears: if one turn of the big gear turns the middle gear three times, and one turn of the middle gear turns the small gear twice, then one turn of the big gear turns the small gear six times. A neural network has many layers, and during training we multiply the ``influence'' back through them one layer at a time. This is \textbf{backpropagation}.
+
+\subsection{Gradients and gradient descent}
+
+When a function has many inputs, lining up its derivative with respect to each input gives a vector called the \textbf{gradient} $\nabla L$. The gradient points in the direction in which the function rises fastest.
+
+Training a model means finding a set of parameters $\theta$ that makes the \textbf{loss function} $L(\theta)$ (which measures how badly the model is wrong) as small as possible. The method is very simple: standing on a hillside, take a small step in the steepest downhill direction, and repeat:
+\[
+\theta \leftarrow \theta - \eta\,\nabla L(\theta).
+\]
+$\eta$ is called the \textbf{learning rate}; it is the size of each step. Steps that are too small make progress slowly; steps that are too large overshoot the bottom of the valley and bounce back and forth. Estimating the gradient from only a small batch of data at each step is called \textbf{stochastic gradient descent (SGD)}.
+
+\begin{example}
+Minimize $L(\theta)=(\theta-3)^2$. The derivative is $2(\theta-3)$. Start from $\theta=0$ with $\eta=0.25$:
+\[
+\theta_1 = 0-0.25\times(-6)=1.5,\quad \theta_2 = 1.5-0.25\times(-3)=2.25,\quad \theta_3=2.625,\ \dots
+\]
+Each step closes half of the remaining distance to 3.
+\end{example}
+
+\section{Two key functions: sigmoid and softmax}
+
+\textbf{Sigmoid} squashes any real number into the range between 0 and 1, so it can be used as a probability:
+\[
+\sigma(z)=\frac{1}{1+e^{-z}},\qquad \sigma(0)=0.5,\ \sigma(5)\approx0.993,\ \sigma(-5)\approx0.007 .
+\]
+\textbf{Softmax} turns a list of arbitrary real numbers (called logits, or ``scores'') into a list of probabilities that add up to 1:
+\[
+\softmax(\bm z)_i=\frac{e^{z_i}}{\sum_j e^{z_j}} .
+\]
+\begin{example}
+Scores $\bm z=(2,1,0)$: $e^2\approx7.39$, $e^1\approx2.72$, $e^0=1$, for a total of $11.11$. So the softmax result is about $(0.67,0.24,0.09)$: the highest score takes most of the probability, but the others do not get 0.
+\end{example}
+
+\section{Entropy, cross-entropy and ``surprise''}
+
+If an event has probability $p$, our ``surprise'' when it happens is defined as $-\log_2 p$ bits. When an event with probability $1/2$ happens, the surprise is 1 bit; when an event with probability $1/1024$ happens, the surprise is 10 bits.
+
+\textbf{Entropy} is the average surprise: $H(p)=-\sum_x p(x)\log_2 p(x)$. The entropy of a fair coin flip is 1 bit.
+
+If the true distribution is $p$ and we predict with a model $q$, the average surprise is called the \textbf{cross-entropy}:
+\[
+H(p,q)=-\sum_x p(x)\log q(x).
+\]
+The more accurate the model, the smaller the cross-entropy; its minimum is the entropy itself. Almost every NLP model is trained by minimizing cross-entropy, which is also called the \textbf{negative log-likelihood}.
+
+\section{Maximum likelihood estimation}
+
+Given data, choosing the parameters that make ``the probability of seeing this data'' as large as possible is called \textbf{maximum likelihood estimation (MLE)}. For ``counting'' models, the MLE answer is usually just the frequency: flip a coin 10 times and get 7 heads, and the MLE estimate of the probability of heads is 0.7. In Chapter 3 we will see that the simplest language models are counted up in exactly this way.
+
+\begin{summarybox}
+\begin{itemize}
+  \item Logarithms turn products into sums; NLP always uses log probabilities.
+  \item Conditional probability, the chain rule and Bayes' rule are the foundation of language models and classifiers.
+  \item Words are represented as vectors; the dot product and cosine similarity measure ``how alike'' they are.
+  \item Training = minimizing a loss with gradient descent; the loss is usually cross-entropy.
+  \item Sigmoid outputs one probability; softmax outputs a set of probabilities.
+\end{itemize}
+\end{summarybox}

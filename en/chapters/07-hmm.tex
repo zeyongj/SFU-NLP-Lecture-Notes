@@ -1,0 +1,127 @@
+\chapter{Sequence Labeling and Hidden Markov Models}
+\label{ch:hmm}
+
+\begin{intuition}
+``I can can a can.'' (I am able to put something into a can.) The same word ``can'' appears three times, as a modal verb, a verb, and a noun. To decide the part of speech of each word, you cannot look at the word alone; you also have to look at its neighbors. Giving a label to \textbf{every word} in a sentence is called \textbf{sequence labeling}. The hidden Markov model in this chapter is the classic way to solve it, and the Viterbi algorithm inside it will show up again and again later, in decoding and in parsing.
+\end{intuition}
+
+\section{Sequence labeling tasks}
+
+\begin{itemize}
+  \item \textbf{Part-of-speech tagging} (POS tagging): nouns, verbs, adjectives, and so on. The Penn Treebank tag set commonly used for English has 45 tags, such as DT (determiner), NN (noun), VBD (past-tense verb), and IN (preposition).
+  \item \textbf{Named entity recognition} (NER): finding names of people, places, and organizations.
+  \item \textbf{Chunking} (shallow parsing): finding the boundaries of noun phrases and verb phrases.
+\end{itemize}
+
+Words can be divided into \textbf{closed classes} (function words such as prepositions and determiners, which rarely get new members) and \textbf{open classes} (nouns, verbs, adjectives, adverbs, where new words keep appearing).
+
+The last two tasks label \textbf{spans}, which are usually turned into word-by-word labels with \textbf{BIO encoding}: B marks the beginning of a span, I marks the inside of a span, and O marks a word outside any span. For example, ``Michael/B-PER Jordan/I-PER played/O''.
+
+\subsection{A strong baseline}
+
+The simplest method: give every word the tag it has most often in the training set. On English news text this already reaches about 92\% per-word accuracy. That sounds good, but note that \textbf{errors add up}: in a 14-word sentence where each word is 92\% correct, the chance that the whole sentence is correct is only $0.92^{14}\approx31\%$; even at 98\%, the whole sentence is fully correct only about 75\% of the time.
+
+\section{Hidden Markov models}
+
+\subsection{The setup}
+
+Imagine an ``invisible machine'': it jumps around among a number of \textbf{hidden states} (here, the part-of-speech tags), and every time it lands in a state it ``emits'' a visible \textbf{observation} (here, a word). We only see the words and have to guess the tag sequence behind them.
+
+A \textbf{hidden Markov model} (HMM) consists of three sets of parameters:
+\begin{enumerate}
+  \item \textbf{Initial probabilities} $\pi(s)$: the probability that a sentence starts with tag $s$.
+  \item \textbf{Transition probabilities} $P(s_t\mid s_{t-1})$: the probability that the next tag is $s_t$ given that the previous tag was $s_{t-1}$. For example, a determiner is very likely to be followed by a noun.
+  \item \textbf{Emission probabilities} $P(o_t\mid s_t)$: the probability of writing the word $o_t$ when the tag is $s_t$. For example, the probability that the noun tag emits ``cat''.
+\end{enumerate}
+
+It makes two assumptions:
+\begin{itemize}
+  \item \textbf{Markov assumption}: the next tag depends only on the previous tag.
+  \item \textbf{Output independence assumption}: each word depends only on its own tag.
+\end{itemize}
+
+So the joint probability of a tag sequence $S$ and a word sequence $O$ is
+\[
+P(S,O)=\pi(s_1)P(o_1\mid s_1)\prod_{t=2}^{n}P(s_t\mid s_{t-1})P(o_t\mid s_t).
+\]
+
+\subsection{Learning the parameters}
+
+\paragraph{With labeled data} Just count (maximum likelihood):
+\[
+P(s_j\mid s_i)=\frac{C(s_i,s_j)}{C(s_i)},\qquad P(o\mid s)=\frac{C(s,o)}{C(s)}.
+\]
+
+\paragraph{Without labels} Use the \textbf{EM algorithm} (expectation--maximization; on HMMs it is called the Baum--Welch algorithm): first initialize the parameters arbitrarily; in the E step, use the current parameters to compute the ``expected counts'' of each transition and emission; in the M step, re-estimate the parameters from these expected counts; repeat. One can prove that the likelihood of the data never decreases from one round to the next.
+
+\section{Decoding: finding the most likely tag sequence}
+
+The goal is
+\[
+\hat S=\argmax_{S}P(S)P(O\mid S).
+\]
+With $K$ tags and $n$ words there are $K^n$ possible sequences. For a 20-word sentence with 45 tags that is $45^{20}\approx10^{33}$ sequences, far too many to try one by one.
+
+\subsection{Greedy decoding}
+
+At each step, just pick the tag that is best right now: $\hat s_t=\argmax_s P(o_t\mid s)P(s\mid\hat s_{t-1})$. It is fast, but once an earlier step goes wrong, there is no way back.
+
+\subsection{The Viterbi algorithm}
+
+The \textbf{Viterbi algorithm} is a classic example of \textbf{dynamic programming}. The key observation: \textbf{the best path that reaches the state ``word $i$ is tagged $j$'' must be the best path to some state of word $i-1$, plus one more step.} So we do not need to remember every path, only the best score for reaching each state:
+\[
+M[i,j]=\max_{k}\ M[i-1,k]\cdot P(s_j\mid s_k)\cdot P(o_i\mid s_j),
+\]
+with the initialization $M[1,j]=\pi(s_j)P(o_1\mid s_j)$. At the same time we record, at each step, ``which $k$ we came from'' (a backpointer). Once the table is filled, we start from the highest-scoring state in the last column and follow the pointers backwards to get the best sequence. The running time is only $O(K^2n)$.
+
+\begin{example}
+There are only two tags, DT (determiner) and NN (noun), and the sentence is ``the cat''. Let
+\begin{center}
+$\pi(\text{DT})=0.8,\ \pi(\text{NN})=0.2$;\quad
+$P(\text{NN}\mid\text{DT})=0.9,\ P(\text{DT}\mid\text{DT})=0.1$;\quad
+$P(\text{NN}\mid\text{NN})=0.3,\ P(\text{DT}\mid\text{NN})=0.7$;\\
+$P(\text{the}\mid\text{DT})=0.5,\ P(\text{the}\mid\text{NN})=0.01$;\quad
+$P(\text{cat}\mid\text{NN})=0.2,\ P(\text{cat}\mid\text{DT})=0$.
+\end{center}
+Column 1: $M[1,\text{DT}]=0.8\times0.5=0.4$, $M[1,\text{NN}]=0.2\times0.01=0.002$.
+
+Column 2 (cat):
+\[
+M[2,\text{NN}]=\max(0.4\times0.9,\ 0.002\times0.3)\times0.2=0.36\times0.2=0.072,\quad\text{coming from DT};
+\]
+$M[2,\text{DT}]=0$ (DT does not emit ``cat''). The best sequence is DT NN, with probability 0.072.
+\end{example}
+
+\subsection{Beam search}
+
+When there are many tags, even $O(K^2n)$ can be too slow. \textbf{Beam search} keeps only the $\beta$ highest-scoring partial paths at each step and throws the rest away. It is fast, but it is not guaranteed to find the best answer. Beam search later became the standard decoding method for machine translation and text generation (Chapter 9).
+
+\section{Extensions}
+
+\begin{itemize}
+  \item \textbf{Trigram HMM}: the next tag looks at the previous two tags. This gives more information, but also more parameters, which makes the counts sparser.
+  \item \textbf{Forward algorithm}: replace the $\max$ in Viterbi with a sum, and you get the total probability $P(O)$ over all tag sequences. This turns the HMM itself into a language model too.
+  \item \textbf{MEMM} (maximum entropy Markov model): a discriminative version that directly models $P(s_i\mid o_i,s_{i-1})$ and can use rich features (prefixes and suffixes, capitalization, and so on).
+  \item \textbf{CRF} (conditional random field): normalizes globally over the whole sequence and makes fewer independence assumptions; it was once the strongest method for sequence labeling. Decoding still uses Viterbi.
+\end{itemize}
+The correspondence between generative models (naive Bayes, HMM) and discriminative models (logistic regression, MEMM, CRF) is exactly the same as in Chapters 4 and 5.
+
+\begin{mentors}
+\Manning Part-of-speech tagging is a problem I spent a lot of time on early in my career. In 2011 I wrote a paper whose title was roughly ``Part-of-speech tagging from 97\% to 100\%: is it time for some linguistics?''. 97\% per word already sounds high, but many of the remaining errors come from inconsistencies in the annotation guidelines themselves, or require really understanding the sentence. Good engineering needs a sensitivity to linguistic phenomena.
+
+\Hinton The hidden state of an HMM is discrete: it can only be in one of $K$ states at a time. To remember information like ``the subject mentioned earlier is singular, and it is a person's name, and no verb has appeared yet'', the number of discrete states would explode. The hidden state of a recurrent neural network is a vector of real numbers that can encode many independent facts at once. This is the fundamental advantage of distributed representations over discrete states.
+
+\LeCun Viterbi and beam search are both search at inference time. I have always believed that intelligent systems need to optimize and plan at inference time, rather than doing only a single forward computation. Today's ``test-time compute'' and tree search in large models really bring this old idea back.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Sequence labeling gives each word a label; span tasks use BIO encoding.
+  \item HMM: hidden tags jump according to transition probabilities, and each tag produces a word according to emission probabilities.
+  \item With labeled data, just count; without labels, use EM (Baum--Welch).
+  \item The Viterbi algorithm uses dynamic programming to find the best tag sequence in $O(K^2n)$ time; beam search is an approximate speed-up.
+  \item MEMMs and CRFs are discriminative alternatives that can use richer features.
+\end{itemize}
+\end{summarybox}
+
+\source{L8 Sequence modeling (HMMs) (1/26)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L8-sequence-modeling.pdf}

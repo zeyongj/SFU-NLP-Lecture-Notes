@@ -1,0 +1,111 @@
+\chapter{Inside a Modern Large Language Model}
+\label{ch:modern}
+
+\begin{intuition}
+The 2017 Transformer is like a classic car model. In the years since, engineers have not replaced the basic principle of the engine, but they have swapped out almost every part: steadier ``shock absorbers'' (normalization), a smarter ``odometer'' (position encoding), a more fuel-efficient ``fuel system'' (variants of attention), and ``multiple engines'' that switch on only when needed (mixture of experts). This chapter looks at these parts one by one.
+\end{intuition}
+
+\section{The Original versus the Modern Version}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+Part & Original Transformer (2017) & Modern models like LLaMA\\
+\midrule
+Where normalization goes & After (post-norm) & Before (pre-norm)\\
+Normalization method & LayerNorm & RMSNorm\\
+Activation function & ReLU & SwiGLU\\
+Position encoding & Sinusoidal (added to the input) & RoPE (rotary)\\
+Attention & Standard multi-head & Grouped-query attention (GQA)\\
+\bottomrule
+\end{tabular}
+\end{center}
+Google's PaLM also places attention and the feed-forward network \textbf{in parallel} ($\bm y=\bm x+\text{MLP}(\text{LN}(\bm x))+\text{Attn}(\text{LN}(\bm x))$), which reportedly made training about 15\% faster; it also removed all bias terms and shares the word-vector matrix between the input and the output.
+
+\section{How Position Encoding Evolved}
+
+\subsection{Absolute and Relative Position}
+
+An \textbf{absolute position encoding} tells the model ``I am word number 37''; a \textbf{relative position encoding} tells the model ``you are 3 positions before me.'' For language, the relative distance is usually what matters more.
+
+\begin{itemize}
+  \item \textbf{Learned absolute position vectors}: flexible, but unusable beyond the training length.
+  \item \textbf{Relative position bias} (Shaw et al.): add a learned, distance-dependent bias to the attention scores.
+  \item \textbf{ALiBi}: simply add no position vectors at all; instead, subtract from the attention scores a penalty proportional to the distance. The farther away a word is, the less attention it gets, and this works very well when extrapolating to longer texts.
+\end{itemize}
+
+\subsection{RoPE: Rotary Position Embedding}
+
+The idea behind RoPE is clever: treat every two dimensions of the query and key vectors as a point in a plane, then \textbf{rotate} it by an angle $m\omega_i$ that depends on the position $m$:
+\[
+\begin{pmatrix}x'_1\\x'_2\end{pmatrix}=\begin{pmatrix}\cos m\omega&-\sin m\omega\\ \sin m\omega&\cos m\omega\end{pmatrix}\begin{pmatrix}x_1\\x_2\end{pmatrix}.
+\]
+When both vectors are rotated and then their dot product is taken, the result depends only on their \textbf{difference in angle}, that is, on the difference in position $m-n$. So an operation on absolute positions achieves the effect of relative positions. Moreover, the farther apart two words are, the smaller the dot product tends to be overall, which matches the intuition that ``distant words are usually less related.''
+
+\begin{mathbox}
+Why does the dot product after rotation depend only on the difference in position? Think of a two-dimensional vector as a complex number $z=x_1+ix_2$; rotating by $\theta$ is just multiplying by $e^{i\theta}$. With $q$ at position $m$ and $k$ at position $n$, their ``complex dot product'' is $\text{Re}\big(qe^{im\omega}\,\overline{ke^{in\omega}}\big)=\text{Re}\big(q\bar k\,e^{i(m-n)\omega}\big)$, which contains only $m-n$.
+\end{mathbox}
+
+RoPE is simple to compute (just element-wise multiplications and additions), and it works well with the \textbf{KV cache} used at inference time (keys and values that have already been computed are stored, so they do not need to be recomputed when generating a new word). To handle longer contexts, recent models have raised RoPE's base from 10,000 to 500,000, or used \textbf{position interpolation} to squeeze the positions of a long sequence into the range seen during training.
+
+Research has also found that decoder-only models can infer position from the causal mask even with \textbf{no} position encoding at all (NoPE); alternating NoPE layers with RoPE layers also works well.
+
+\section{Normalization}
+
+\textbf{LayerNorm} first subtracts the mean, then divides by the standard deviation, then multiplies by a gain and adds a bias. \textbf{RMSNorm} is simpler: it does not subtract the mean and has no bias:
+\[
+\text{RMSNorm}(\bm x)=\frac{\bm x}{\sqrt{\frac1n\sum_i x_i^2}}\odot\bm g .
+\]
+It works about as well, but is faster.
+
+Where the normalization is placed also matters:
+\begin{itemize}
+  \item Post-norm: $\bm z_{\ell+1}=\text{LN}(f(\bm z_\ell)+\bm z_\ell)$, the original usage; it needs a learning-rate warm-up.
+  \item Pre-norm: $\bm z_{\ell+1}=f(\text{LN}(\bm z_\ell))+\bm z_\ell$; the residual pathway stays ``clean,'' training is faster and more stable, and this is now the most common choice.
+\end{itemize}
+
+\section{Activation Functions: Gating}
+
+The \textbf{GLU} (gated linear unit) lets one part of the computation ``switch on and off'' another part: $\sigma(\bm xW)\odot\bm xV$. Replacing the sigmoid with the Swish function gives \textbf{SwiGLU}, which PaLM and LLaMA adopted. Another simple option is squared ReLU, which works about as well as SwiGLU, and many of the values it produces are 0 (sparse).
+
+\section{Variants of Attention}
+
+\begin{itemize}
+  \item \textbf{QK normalization}: normalize the queries and keys to unit length first, to keep attention scores from blowing up and to keep attention from collapsing onto a single word.
+  \item \textbf{Sliding-window attention}: most layers look only at a nearby stretch of text, and only every few layers is there a global attention layer (Longformer, Gemma 3).
+  \item \textbf{Grouped-query attention (GQA)}: many query heads share a small number of key and value groups. During generation the KV cache becomes several times smaller, with almost no change in quality. The extreme case is all heads sharing a single group (multi-query attention, MQA).
+  \item \textbf{Multi-head latent attention (MLA)} (DeepSeek): first compress the keys and values into a low-dimensional ``latent vector'' that goes into the cache, then expand it again when it is used, saving even more memory.
+\end{itemize}
+
+\section{Other Design Directions}
+
+\subsection{Mixture of Experts}
+
+A \textbf{mixture of experts (MoE)} replaces the feed-forward network with many ``expert'' networks plus a \textbf{router}, and each word is sent to only a few of the experts. The benefit is that the model can have a huge total number of parameters (a large capacity for knowledge), while each word actually uses very few of them (cheap computation). For example, one version of LLaMA 4 has 400 billion parameters in total, but only about 17 billion are activated for each word, with 128 experts to choose from plus one shared expert.
+
+\subsection{Multi-Token Prediction}
+
+The main network is shared, and a few extra small modules are attached that separately predict the 2nd, 3rd, \ldots\ word ahead (used by DeepSeek-V3).
+
+\subsection{Optimizers}
+
+SGD $\to$ Adam (adds momentum and adaptive step sizes) $\to$ AdamW (separates weight decay from the gradient update). In the original Transformer paper, the learning rate first rises linearly (warm-up), then decreases with the inverse square root of the step number. The newer \textbf{Muon} optimizer orthogonalizes the updates to the weight matrices and has performed very well in training some large models; it is usually applied only to the weight matrices, while the word vectors still use AdamW.
+
+\begin{mentors}
+\Manning Most of these changes are engineering ``small fixes and patches.'' Each one on its own gives only a small improvement, but stacked together they add up to a lot. Interestingly, after seven or eight years of exploration, everyone's designs have converged on a very similar recipe. This also shows that, at a large enough scale, architectural details matter far less than data and training methods.
+
+\Hinton RoPE is a beautiful mathematical idea: encode position with rotations, so that relative relationships appear naturally in the dot product. Neural networks have many examples like this: a good inductive bias is not a rule forced in from outside, but something that makes the right structure ``easy to learn.''
+
+\LeCun MoE illustrates one point: an intelligent system does not need to call on all of its knowledge at every step. I would also point out that all these optimizations make the Transformer cheaper and able to handle longer texts, but they do not change its essential nature of ``generating one word at a time.'' Gains in efficiency are important, but they cannot replace an architectural breakthrough.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item The modern recipe: pre-norm RMSNorm + SwiGLU + RoPE + GQA (LLaMA style).
+  \item RoPE uses rotations to encode relative position into the dot product; ALiBi and NoPE are other options.
+  \item GQA, MLA, sliding windows and QK normalization make attention cheaper and more stable.
+  \item MoE gives a model many parameters but little computation; AdamW and Muon are common optimizers.
+\end{itemize}
+\end{summarybox}
+
+\source{L17 Modern LLM architecture (2/25)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L17-modern-llms.pdf}

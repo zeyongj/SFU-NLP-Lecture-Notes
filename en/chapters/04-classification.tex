@@ -1,0 +1,193 @@
+\chapter{Text Classification: Naive Bayes and How to Evaluate}
+\label{ch:nb}
+
+\begin{intuition}
+How does your email service know whether a message is spam? How does an online store know whether a review is positive or negative? These are both examples of \textbf{text classification}: the input is a piece of text and the output is a category label. Classification is one of the most basic tasks in NLP, and many tasks that look complicated can be rewritten as classification: a language model ``classifies'' the next word out of the whole vocabulary, and a dialogue system first has to decide whether the user's ``intent'' is to change an address or to file an insurance claim.
+\end{intuition}
+
+\section{A few basic machine learning terms}
+
+\begin{itemize}
+  \item \textbf{Supervised learning}: the training data comes with the correct answers (labels). \textbf{Unsupervised learning} has no labels.
+  \item \textbf{Classification} outputs a discrete category; \textbf{regression} outputs a continuous number.
+  \item A \textbf{generative model} learns ``how the data is produced'', that is, $P(x\mid y)P(y)$; a \textbf{discriminative model} learns $P(y\mid x)$ directly. Naive Bayes in this chapter is generative; logistic regression in the next chapter is discriminative.
+\end{itemize}
+
+The formal definition of text classification: given a document $d$ and a set of classes $C=\{c_1,\dots,c_m\}$, output the class of $d$. Supervised learning means learning a function $F: d\mapsto c$ from labelled examples $\{(d_i,c_i)\}$.
+
+\section{The most naive approach: hand-written rules}
+
+``If it contains `winner' or `free', it is spam.'' Rules are simple and sometimes quite accurate, but writing them takes a lot of time, they stop working when you move to a different domain, and there are many patterns that people would never think of. So we let the machine learn from data.
+
+\section{Naive Bayes}
+
+\subsection{The idea}
+
+We want to find the most likely class:
+\[
+\hat c=\argmax_{c} P(c\mid d).
+\]
+Flip it around with Bayes' rule. The denominator $P(d)$ is the same for every class, so we can drop it:
+\[
+\hat c=\argmax_c \frac{P(d\mid c)P(c)}{P(d)}=\argmax_c P(d\mid c)\,P(c).
+\]
+$P(c)$ is called the \textbf{prior}: how common this class is before we look at the content. $P(d\mid c)$ is called the \textbf{likelihood}: if the document belongs to this class, how likely is it that someone would write a document like this one.
+
+\subsection{What is ``naive'' about it}
+
+A document $d$ is made of many words, so $P(d\mid c)$ is very hard to estimate directly. Naive Bayes makes two bold assumptions:
+\begin{enumerate}
+  \item The \textbf{bag-of-words assumption}: the position of a word does not matter; we only look at how many times each word appears.
+  \item The \textbf{conditional independence assumption}: once we know the class, the words appear independently of each other.
+\end{enumerate}
+So
+\[
+\hat c=\argmax_c P(c)\prod_{i} P(w_i\mid c).
+\]
+These assumptions are clearly false (``New'' and ``York'' very often appear together), but the classifier often works surprisingly well.
+
+\subsection{Training is just counting}
+
+\[
+\hat P(c)=\frac{\text{number of documents in } c}{\text{total number of documents}},\qquad
+\hat P(w\mid c)=\frac{\text{count}(w,c)+\alpha}{\sum_{w'\in V}\text{count}(w',c)+\alpha|V|}.
+\]
+The $\alpha$ in the numerator (usually 1) is exactly the add-one smoothing from Chapter 3. It stops the whole product from becoming 0 just because some word never appeared in some class.
+
+\begin{example}
+The training set has 4 movie reviews and the vocabulary is $V=\{\text{good},\text{great},\text{boring},\text{awful}\}$, $|V|=4$:
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+No. & Text & Label\\
+\midrule
+1 & good great good & positive\\
+2 & great good & positive\\
+3 & boring awful & negative\\
+4 & boring good & positive\\
+\bottomrule
+\end{tabular}
+\end{center}
+Priors: $P(\text{pos})=3/4$, $P(\text{neg})=1/4$.
+
+The positive class has $3+2+2=7$ words in total: good 4 times, great 2 times, boring 1 time, awful 0 times. With add-one smoothing the denominator is $7+4=11$:
+$P(\text{good}\mid\text{pos})=5/11$, $P(\text{great}\mid\text{pos})=3/11$, $P(\text{boring}\mid\text{pos})=2/11$, $P(\text{awful}\mid\text{pos})=1/11$.
+
+The negative class has 2 words in total (boring 1, awful 1), so the denominator is $2+4=6$:
+$P(\text{boring}\mid\text{neg})=2/6$, $P(\text{awful}\mid\text{neg})=2/6$, and good and great are both $1/6$.
+
+A new review, ``boring awful good'':
+\[
+\text{pos}:\ \tfrac34\cdot\tfrac{2}{11}\cdot\tfrac{1}{11}\cdot\tfrac{5}{11}\approx0.0056,\qquad
+\text{neg}:\ \tfrac14\cdot\tfrac26\cdot\tfrac26\cdot\tfrac16\approx0.0046 .
+\]
+The prediction is positive, but it is close. The larger prior of the positive class helped. Without smoothing, $P(\text{awful}\mid\text{pos})=0$, and the positive score would drop straight to zero.
+\end{example}
+
+\subsection{Some practical details}
+
+\begin{itemize}
+  \item In practice we add logarithms instead of multiplying probabilities, to avoid underflow.
+  \item \textbf{Binarized} Naive Bayes: each word is counted only once per document. For sentiment classification this is often better.
+  \item Handling negation: turn ``not good'' into a new word, ``NOT\_good''.
+  \item Words never seen in training are simply ignored at test time.
+  \item Removing stop words such as ``the'', ``a'' and ``of'' usually does not help much.
+  \item Features can be anything: URLs, the proportion of capital letters, emoji. TF-IDF weighting can push down words that are common but useless.
+\end{itemize}
+
+\subsection{Strengths and weaknesses}
+
+Strengths: simple, fast to train, good on small data, and a very good \textbf{baseline}. Weaknesses: it becomes overconfident when the independence assumption does not hold; it is biased towards common classes; and the features have to be designed by people. Modern NLP uses large neural networks that learn features automatically, but Naive Bayes is still worth running first as a point of comparison when you do experiments.
+
+\section{How to evaluate a classifier}
+
+\subsection{The confusion matrix}
+
+Take binary classification as an example. Comparing the predictions with the true answers gives four cases:
+
+\begin{center}
+\begin{tabular}{l|cc}
+ & Actually positive & Actually negative\\
+\hline
+Predicted positive & True positive TP & False positive FP\\
+Predicted negative & False negative FN & True negative TN\\
+\end{tabular}
+\end{center}
+
+\subsection{Accuracy is not enough}
+
+\textbf{Accuracy} $=\dfrac{TP+TN}{\text{total}}$. It is intuitive, but it can fool you: if 99\% of emails are normal, a classifier that ``always says normal'' has 99\% accuracy, yet it never catches a single spam email.
+
+\subsection{Precision, recall and F1}
+
+\[
+\text{Precision } P=\frac{TP}{TP+FP},\qquad \text{Recall } R=\frac{TP}{TP+FN}.
+\]
+\begin{itemize}
+  \item \textbf{Precision}: of the items I said were positive, how many really are positive? (How accurate are my ``alarms''?)
+  \item \textbf{Recall}: of the truly positive items, how many did I find? (How many ``slip through the net''?)
+\end{itemize}
+The two pull against each other: if you call every example positive, recall is 1 but precision is very low; if you only say positive when you are one hundred percent sure, precision is high and recall is low.
+
+The \textbf{F1 score} is the harmonic mean of the two:
+\[
+F_1=\frac{2PR}{P+R},\qquad F_\beta=\frac{(1+\beta^2)PR}{\beta^2P+R}.
+\]
+When $\beta>1$, recall counts more (for example, in disease screening it is better to flag too many cases); when $\beta<1$, precision counts more.
+
+\begin{example}
+Two models both have 80\% accuracy on the same 250 examples:
+\begin{center}
+\begin{tabular}{lcccc|ccc}
+\toprule
+& TP & FP & FN & TN & $P$ & $R$ & $F_1$\\
+\midrule
+Model A & 100 & 5 & 45 & 100 & 0.95 & 0.69 & 0.80\\
+Model B & 50 & 25 & 25 & 150 & 0.67 & 0.67 & 0.67\\
+\bottomrule
+\end{tabular}
+\end{center}
+The accuracy is the same, but almost everything A flags is correct while it misses many; B makes the two kinds of error equally often. Accuracy cannot show this difference.
+\end{example}
+
+\subsection{Many classes: macro-averaging and micro-averaging}
+
+When there are many classes, first compute P, R and F1 for each class, then combine them:
+\begin{itemize}
+  \item \textbf{Macro-average}: take the plain average of the per-class scores, so every class counts equally.
+  \item \textbf{Micro-average}: add up the TP, FP and FN of all classes and then compute the score, so common classes dominate the result.
+\end{itemize}
+When the classes are imbalanced, the macro-average does a better job of exposing a model's problems on rare classes.
+
+\subsection{Thresholds and the PR curve}
+
+Many classifiers output a probability. We predict positive only when $P(\text{pos}\mid d)/P(\text{neg}\mid d)>T$. Raising $T$ makes precision go up and recall go down. Plotting $(R,P)$ for every value of $T$ gives the \textbf{precision--recall curve}, and you can pick the point where F1 is largest.
+
+\subsection{Training, validation and test sets}
+
+\begin{itemize}
+  \item \textbf{Training set}: used to learn the parameters.
+  \item \textbf{Validation set} (development set): used to tune hyperparameters, such as the smoothing constant $\alpha$ and the threshold $T$.
+  \item \textbf{Test set}: used only once, at the very end, to report results.
+\end{itemize}
+If you tune again and again on the test set, the test score no longer represents how the model really performs on new data. This is the easiest mistake to make in experiments, and also the most serious.
+
+\begin{mentors}
+\Manning In the early 2000s Naive Bayes was a very strong baseline for sentiment analysis and text classification, often not much worse than complicated models. I also used it as an example in \emph{Introduction to Information Retrieval}. Today, whatever classification task you take on, the first thing you should still do is run a simple baseline: if a large model is only slightly better than Naive Bayes, that suggests there may be something wrong with the task itself or the data.
+
+\Hinton The problem with Naive Bayes is that it treats each word as an independent piece of evidence and then simply multiplies them together, like a group of experts voting without talking to each other. A neural network can learn combinations of features, for example what it means when ``not'' and ``good'' appear together. That is exactly what hidden layers are for.
+
+\LeCun The evaluation section is very important. The most common way people fool themselves in machine learning is by tuning on the test set, or by reporting accuracy alone. Evaluation of today's large models has the same problem: if the test questions have already leaked into the training data, a high score tells you nothing.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Text classification: learn $F: d\mapsto c$; many NLP tasks can be seen as classification.
+  \item Naive Bayes = Bayes' rule + bag of words + conditional independence + smoothed counts.
+  \item Accuracy can mislead; look at precision, recall and F1; with many classes, distinguish macro-averaging from micro-averaging.
+  \item Keep training, validation and test strictly separate, and use the test set only once, at the end.
+\end{itemize}
+\end{summarybox}
+
+\source{L3 Text classification -- Naive Bayes (1/12)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L3-classification-naivebayes.pdf}
+\source{L3 Classification evaluation (1/12)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L3-classification-evaluation.pdf}

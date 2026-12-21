@@ -1,0 +1,96 @@
+\chapter{Tasks and Benchmarks: How to Give a Model an Exam}
+\label{ch:bench}
+
+\begin{intuition}
+Students have midterms, university entrance exams and the TOEFL; models have ``exams'' too, called \textbf{benchmarks}. A good benchmark has to test real ability, and it must not be beatable just by ``drilling practice questions''. The same story repeats throughout the history of NLP: a new set of exam questions comes out, within a few years models score close to full marks, and so people write a harder set.
+\end{intuition}
+
+\section{Common NLP Tasks}
+
+When introducing the final project, the course listed many tasks you could work on:
+\begin{itemize}
+  \item \textbf{Natural language inference} (NLI): decide whether a premise sentence ``entails'', ``contradicts'' or is ``unrelated to'' a hypothesis sentence (datasets such as SNLI and MNLI).
+  \item \textbf{Sentiment analysis} (e.g.\ the Stanford Sentiment Treebank, SST), \textbf{named entity recognition}, \textbf{coreference resolution}, \textbf{semantic role labeling}, \textbf{syntactic parsing}.
+  \item \textbf{Question answering}: extractive (find the answer span in a passage, as in SQuAD), conversational (CoQA), long-form (ELI5).
+  \item \textbf{Translation}, \textbf{summarization} (meeting summarization, e.g.\ AMI, ICSI, QMSum).
+\end{itemize}
+Common metrics: accuracy, precision, recall, F1, exact match, ROUGE (common for summarization; it looks at how many of the n-grams in the reference summary are recalled), evidence precision, and hallucination rate.
+
+\section{Comprehensive Benchmarks}
+
+\subsection{GLUE}
+
+GLUE (2019) bundles nine understanding tasks together:
+\begin{center}
+\begin{tabular}{lp{9.5cm}}
+\toprule
+Task & What it tests\\
+\midrule
+CoLA & Whether a sentence is grammatically acceptable (a correlation-coefficient-style metric ranging from $-1$ to 1)\\
+SST-2 & Sentiment of movie reviews, binary classification\\
+MRPC & Whether two sentences mean the same thing (68\% are positive examples, so both accuracy and F1 are reported)\\
+QQP & Whether two Quora questions are duplicates\\
+STS-B & Similarity score (1--5) for two sentences, evaluated with a correlation coefficient\\
+MNLI & Three-way inference: entailment / neutral / contradiction\\
+QNLI & Whether a sentence contains the answer to a question\\
+RTE & Binary entailment\\
+WNLI & Pronoun resolution rewritten as an entailment problem; the dev set is adversarial, so rote memorization actually hurts\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{SuperGLUE}
+
+By mid-2019, models had already beaten the human baseline on GLUE, so the harder SuperGLUE was released: yes/no question answering (BoolQ), whether the author is committed to the content of a clause (CB), causal reasoning (COPA), multi-sentence reading comprehension (MultiRC), reading comprehension requiring common sense (ReCoRD), whether the same word has the same meaning in two sentences (WiC), pronoun resolution (WSC), and more.
+
+\subsection{Commonsense Completion: SWAG and HellaSwag}
+
+Given a situation, choose the most plausible of four endings. SWAG uses ``adversarial filtering'' to remove options that could be chosen correctly just from word overlap. Even so, fine-tuned BERT quickly reached about 86\%, and stronger models exceed 94\%. On the upgraded HellaSwag, GPT-4 also reached over 95\% with a 10-example prompt.
+
+\subsection{LAMBADA}
+
+Predict the last word of a passage. Humans can only guess this word correctly after reading the whole passage, so it tests long-range understanding.
+
+\subsection{MMLU}
+
+Multiple-choice questions from 57 subjects (maths, physics, chemistry, humanities, social sciences, law\dots), testing broad knowledge and problem-solving ability. It is one of the standard exams for measuring large language models.
+
+\subsection{MTEB}
+
+A benchmark specifically for \textbf{text embeddings}: 8 kinds of tasks (bilingual sentence mining, classification, clustering, sentence-pair classification, reranking, retrieval, semantic similarity, summarization), 58 datasets, 112 languages. The retrieval systems in Chapter 20 depend on these vectors.
+
+\subsection{Others}
+
+Reasoning and maths (ARC, WinoGrande, DROP, GSM8K, MATH), question answering (Natural Questions, TriviaQA, HotpotQA), grammatical knowledge (BLiMP), and various shared tasks for generation, summarization, translation and structured prediction.
+
+\section{Lessons Learned from Benchmarks}
+
+\begin{itemize}
+  \item \textbf{Benchmarks saturate}: once scores get close to full marks, a benchmark can no longer tell models apart, and a harder version is needed.
+  \item \textbf{With imbalanced data, accuracy alone is not enough}: use F1 or a correlation coefficient.
+  \item \textbf{Watch out for ``shortcuts''}: a model may get the right answer from surface cues (word overlap, option length) without truly understanding. Adversarial filtering was designed for exactly this.
+  \item \textbf{Data contamination}: if the exam questions have leaked into the training data, the scores are distorted (Chapter 17 covers decontamination).
+\end{itemize}
+
+\section{About the Final Project}
+
+The course's advice on projects is also worth remembering: prefer pretrained models and few-shot prompting; narrow the scope of the topic; use existing datasets where possible. A project can build an application, reproduce a paper, apply a model to a new task, or probe a certain ability of a model. The course also specifically warns that empty, LLM-written summaries will lose marks.
+
+\begin{mentors}
+\Manning Our group made SNLI, and colleagues at Stanford made SQuAD, and we watched both of them get ``cracked'' quickly. Good benchmarks have driven progress in the field, but we have also found again and again that models exploit biases in the data; for example, in NLI you can guess many answers correctly from the hypothesis sentence alone. Benchmarks are necessary, but they cannot replace careful analysis of model behaviour.
+
+\Hinton What I care about more is generalization: how a model does on a distribution it has never seen. However well a model does on a benchmark, that benchmark is still just one fixed distribution. The abilities of large models are improving so fast that our current evaluation methods cannot really keep up, and that is one reason I worry about safety: we do not fully know what they will do.
+
+\LeCun Many benchmarks measure ``how much has been memorized'' rather than ``whether it can reason and plan''. A system can get a high score on the bar exam and yet be unable to do household chores that any ten-year-old can do. We need new benchmarks that test physical common sense and planning ability.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item GLUE / SuperGLUE test general understanding; SWAG and HellaSwag test common sense; LAMBADA tests long context; MMLU tests broad knowledge; MTEB tests text embeddings.
+  \item Benchmarks get beaten and must keep being upgraded; for imbalanced data use F1 or a correlation coefficient.
+  \item Watch out for shortcuts and data contamination.
+\end{itemize}
+\end{summarybox}
+
+\source{Benchmarks (2/11)}{https://angelxuanchang.github.io/nlp-class/assets/slides/benchmarks.pdf}
+\source{Project information (2/11)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/project-information.pdf}

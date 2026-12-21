@@ -1,11 +1,12 @@
 # 从零读懂 NLP：SFU 两门 NLP 课程的入门笔记与知识图谱
 
-Beginner-friendly notes (in Chinese, with English technical terms) for two SFU courses taught by Angel Xuan Chang in Spring 2026, plus a concept knowledge graph.
+Beginner-friendly notes for two SFU courses taught by Angel Xuan Chang in Spring 2026, plus a concept knowledge graph. Available in **Chinese** and **English** editions with identical content.
 
 - **CMPT 413/713 Natural Language Processing** — [schedule](https://angelxuanchang.github.io/nlp-class/schedule.html)
 - **CMPT 839 Advanced NLP and Understanding** — [course page](https://angelxuanchang.github.io/cmpt839/sp2026) (no slides published; notes follow the syllabus readings)
 
-📄 **PDF：[`nlp-lecture-notes.pdf`](nlp-lecture-notes.pdf)**（129 页）
+📄 **中文版 PDF：[`nlp-lecture-notes.pdf`](nlp-lecture-notes.pdf)**（129 页）
+📄 **English edition PDF: [`nlp-lecture-notes-en.pdf`](nlp-lecture-notes-en.pdf)** (134 pages, source in [`en/`](en/))
 
 ## 内容
 
@@ -16,6 +17,8 @@ Beginner-friendly notes (in Chinese, with English technical terms) for two SFU c
 | CMPT 839 | 24 按课程大纲的论文导读（现代 LLM、PEFT、后训练、高效 LLM、推理、状态空间模型……） |
 | 总览 | 25 三位“导师”的总评 · 26 知识图谱 |
 | 附录 | A 术语表（中英对照） · B 原始材料链接与覆盖情况 |
+
+英文版章节与中文版一一对应（The English edition has the same chapters, in the same order）。
 
 写作原则：读者设定为刚高中毕业；先讲直觉、再讲公式；数学现用现教；每章有“动手算一算”的小例子和小结。
 
@@ -29,13 +32,16 @@ Beginner-friendly notes (in Chinese, with English technical terms) for two SFU c
 - `graph/part1–3.svg` / `.pdf`：三个分区的放大图
 - `graph/knowledge_graph.graphml`：可导入 Gephi、yEd、Cytoscape、NetworkX
 - `graph/*.dot`：Graphviz 源文件
+- 文件名带 `_en` 的是英文标签版本（English-labelled versions end in `_en`, e.g. `graph/knowledge_graph_en.svg`）
 
 ## 编译
 
 需要 TeX Live（XeLaTeX、ctex）、Graphviz 和 Python 3。推荐安装 Noto CJK 字体，没有时 ctex 会自动选用系统中文字体。
 
 ```bash
-make          # 生成知识图谱并编译 PDF
+make          # 生成知识图谱并编译中英文两版 PDF
+make pdf-zh   # 只编译中文版
+make pdf-en   # 只编译英文版（源文件在 en/）
 make graph    # 只重新生成知识图谱
 make clean
 ```
@@ -44,4 +50,4 @@ make clean
 
 课程讲义的版权属于原课程作者。本仓库只包含重新组织、改写后的笔记，不包含讲义原文或原始幻灯片；每章末尾都附有原始讲义链接。
 
-笔记由 Zeyong Jin (Leo) 整理，Claude 协助阅读讲义与撰写。如发现错误，欢迎提 issue。
+笔记由 Zeyong Jin (Leo) 整理，Claude 协助阅读讲义与撰写；英文版由中文版翻译而来。如发现错误，欢迎提 issue。

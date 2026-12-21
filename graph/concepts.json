@@ -1,177 +1,1353 @@
 {
-  "groups": {
-    "math":   {"zh": "数学基础", "color": "#E8E8E8"},
-    "classic":{"zh": "经典统计 NLP", "color": "#FFE0B2"},
-    "repr":   {"zh": "表示学习", "color": "#C8E6C9"},
-    "seq":    {"zh": "序列模型", "color": "#B3E5FC"},
-    "tfm":    {"zh": "Transformer 与预训练", "color": "#D1C4E9"},
-    "use":    {"zh": "使用与适配 LLM", "color": "#F8BBD0"},
-    "post":   {"zh": "后训练与推理", "color": "#FFCDD2"},
-    "scale":  {"zh": "规模与效率", "color": "#FFF9C4"},
-    "struct": {"zh": "句法结构", "color": "#D7CCC8"},
-    "rag":    {"zh": "检索与智能体", "color": "#B2DFDB"},
-    "ground": {"zh": "接地与多模态", "color": "#DCEDC8"},
-    "eval":   {"zh": "评测与安全", "color": "#CFD8DC"},
-    "adv":    {"zh": "CMPT 839 进阶", "color": "#FFCCBC"}
+ "groups": {
+  "math": {
+   "zh": "数学基础",
+   "color": "#E8E8E8",
+   "en": "Math foundations"
   },
-  "nodes": [
-    ["prob", "概率与条件概率", "Probability", "math"],
-    ["bayes", "贝叶斯公式", "Bayes' rule", "math"],
-    ["vec", "向量与点积", "Vectors & dot product", "math"],
-    ["matrix", "矩阵乘法", "Matrix multiplication", "math"],
-    ["deriv", "导数与链式法则", "Derivative & chain rule", "math"],
-    ["gd", "梯度下降", "Gradient descent / SGD", "math"],
-    ["entropy", "熵与交叉熵", "Entropy & cross-entropy", "math"],
-    ["mle", "最大似然估计", "Maximum likelihood", "math"],
-
-    ["token", "分词", "Tokenization", "classic"],
-    ["lm", "语言模型", "Language model", "classic"],
-    ["chain", "链式分解", "Chain rule factorization", "classic"],
-    ["markov", "马尔可夫假设", "Markov assumption", "classic"],
-    ["ngram", "n-gram 模型", "n-gram LM", "classic"],
-    ["smooth", "平滑与回退", "Smoothing & backoff", "classic"],
-    ["ppl", "困惑度", "Perplexity", "classic"],
-    ["nb", "朴素贝叶斯", "Naive Bayes", "classic"],
-    ["prf", "精确率/召回率/F1", "Precision / Recall / F1", "classic"],
-    ["logreg", "逻辑回归", "Logistic regression", "classic"],
-    ["softmax", "Softmax", "Softmax", "classic"],
-    ["reg", "正则化", "Regularization", "classic"],
-
-    ["onehot", "独热向量", "One-hot vector", "repr"],
-    ["distrib", "分布假说", "Distributional hypothesis", "repr"],
-    ["ppmi", "PPMI 与 SVD", "PPMI & SVD", "repr"],
-    ["w2v", "word2vec", "word2vec (SGNS)", "repr"],
-    ["glove", "GloVe / FastText", "GloVe / FastText", "repr"],
-    ["embbias", "词向量偏见", "Embedding bias", "repr"],
-    ["ffnn", "前馈神经网络", "Feed-forward NN", "repr"],
-    ["backprop", "反向传播", "Backpropagation", "repr"],
-    ["ctxemb", "上下文词向量", "Contextual embeddings", "repr"],
-
-    ["tagging", "序列标注 (POS/NER)", "Sequence tagging", "seq"],
-    ["hmm", "隐马尔可夫模型", "HMM", "seq"],
-    ["viterbi", "维特比算法", "Viterbi / DP", "seq"],
-    ["crf", "MEMM / CRF", "MEMM / CRF", "seq"],
-    ["rnn", "循环神经网络", "RNN", "seq"],
-    ["vanish", "梯度消失/爆炸", "Vanishing / exploding gradients", "seq"],
-    ["lstm", "LSTM / GRU", "LSTM / GRU", "seq"],
-    ["seq2seq", "编码器-解码器", "Seq2seq", "seq"],
-    ["decode", "解码策略", "Decoding (beam, top-p)", "seq"],
-    ["bleu", "BLEU", "BLEU", "seq"],
-    ["attn", "注意力机制", "Attention", "seq"],
-
-    ["selfattn", "自注意力", "Self-attention", "tfm"],
-    ["mha", "多头注意力", "Multi-head attention", "tfm"],
-    ["posenc", "位置编码", "Positional encoding", "tfm"],
-    ["transformer", "Transformer", "Transformer", "tfm"],
-    ["bpe", "子词 BPE", "Subword (BPE)", "tfm"],
-    ["pretrain", "预训练", "Pretraining", "tfm"],
-    ["bert", "BERT (掩码 LM)", "BERT / MLM", "tfm"],
-    ["gpt", "GPT (自回归)", "GPT / autoregressive", "tfm"],
-    ["t5", "T5 / BART", "Encoder-decoder (T5)", "tfm"],
-
-    ["prompt", "提示与上下文学习", "Prompting / ICL", "use"],
-    ["cot", "思维链", "Chain-of-thought", "use"],
-    ["peft", "参数高效微调", "PEFT", "use"],
-    ["lora", "LoRA", "LoRA", "use"],
-    ["adapter", "Adapter / Prefix", "Adapters / prefix tuning", "use"],
-    ["modern", "现代 LLM 架构", "Modern LLM arch.", "use"],
-    ["rope", "RoPE", "Rotary position emb.", "use"],
-    ["moe", "混合专家", "Mixture of Experts", "use"],
-    ["gqa", "GQA / MLA", "GQA / MLA", "use"],
-
-    ["sft", "指令微调", "Instruction tuning (SFT)", "post"],
-    ["rm", "奖励模型", "Reward model", "post"],
-    ["rlhf", "RLHF / PPO", "RLHF / PPO", "post"],
-    ["dpo", "DPO 等", "DPO / SimPO / ORPO", "post"],
-    ["rlvr", "可验证奖励 RL", "RLVR", "post"],
-    ["grpo", "GRPO", "GRPO", "post"],
-    ["reasoning", "推理模型", "Reasoning models", "post"],
-    ["prm", "过程奖励模型", "Process reward model", "post"],
-
-    ["scaling", "规模定律", "Scaling laws", "scale"],
-    ["chinchilla", "Chinchilla 配比", "Compute-optimal", "scale"],
-    ["data", "数据清洗与去重", "Data curation", "scale"],
-    ["distill", "知识蒸馏", "Distillation", "scale"],
-    ["quant", "量化与剪枝", "Quantization / pruning", "scale"],
-    ["tts", "测试时计算", "Test-time compute", "scale"],
-
-    ["cfg", "上下文无关文法", "CFG / PCFG", "struct"],
-    ["cky", "CKY 算法", "CKY", "struct"],
-    ["dep", "依存句法", "Dependency parsing", "struct"],
-    ["shiftreduce", "移进-归约", "Transition-based", "struct"],
-
-    ["bm25", "稀疏检索 BM25", "Sparse retrieval", "rag"],
-    ["dense", "稠密检索", "Dense retrieval", "rag"],
-    ["contrast", "对比学习", "Contrastive learning", "rag"],
-    ["ann", "近似最近邻", "ANN (HNSW, FAISS)", "rag"],
-    ["rag", "检索增强生成", "RAG", "rag"],
-    ["agent", "LLM 智能体", "LLM agents", "rag"],
-
-    ["grounding", "符号接地", "Grounding", "ground"],
-    ["clip", "CLIP", "CLIP", "ground"],
-    ["vlm", "视觉语言模型", "VLM (LLaVA)", "ground"],
-    ["t2i", "文生图/3D", "Text-to-image / 3D", "ground"],
-    ["vla", "视觉-语言-动作", "VLA models", "ground"],
-
-    ["bench", "基准测试", "Benchmarks", "eval"],
-    ["analysis", "误差分析与消融", "Error analysis", "eval"],
-    ["jailbreak", "越狱与防御", "Jailbreaks & defenses", "eval"],
-    ["formal", "形式化数学", "Formal math (Lean)", "eval"],
-    ["interp", "可解释性", "Interpretability", "eval"],
-
-    ["ssm", "状态空间模型", "SSM (Mamba)", "adv"],
-    ["hyena", "长卷积 Hyena", "Hyena", "adv"],
-    ["linattn", "线性注意力", "Linear attention", "adv"],
-    ["longctx", "长上下文记忆", "Long context (UniMem)", "adv"],
-    ["tokenfree", "无分词模型", "Token-free models", "adv"],
-    ["selfevolve", "自我进化智能体", "Self-evolving agents", "adv"],
-    ["selfverify", "自我验证推理", "Self-verification", "adv"],
-    ["openmodel", "全开放模型", "Fully open models", "adv"]
+  "classic": {
+   "zh": "经典统计 NLP",
+   "color": "#FFE0B2",
+   "en": "Classical statistical NLP"
+  },
+  "repr": {
+   "zh": "表示学习",
+   "color": "#C8E6C9",
+   "en": "Representation learning"
+  },
+  "seq": {
+   "zh": "序列模型",
+   "color": "#B3E5FC",
+   "en": "Sequence models"
+  },
+  "tfm": {
+   "zh": "Transformer 与预训练",
+   "color": "#D1C4E9",
+   "en": "Transformers & pretraining"
+  },
+  "use": {
+   "zh": "使用与适配 LLM",
+   "color": "#F8BBD0",
+   "en": "Using & adapting LLMs"
+  },
+  "post": {
+   "zh": "后训练与推理",
+   "color": "#FFCDD2",
+   "en": "Post-training & reasoning"
+  },
+  "scale": {
+   "zh": "规模与效率",
+   "color": "#FFF9C4",
+   "en": "Scale & efficiency"
+  },
+  "struct": {
+   "zh": "句法结构",
+   "color": "#D7CCC8",
+   "en": "Syntactic structure"
+  },
+  "rag": {
+   "zh": "检索与智能体",
+   "color": "#B2DFDB",
+   "en": "Retrieval & agents"
+  },
+  "ground": {
+   "zh": "接地与多模态",
+   "color": "#DCEDC8",
+   "en": "Grounding & multimodal"
+  },
+  "eval": {
+   "zh": "评测与安全",
+   "color": "#CFD8DC",
+   "en": "Evaluation & safety"
+  },
+  "adv": {
+   "zh": "CMPT 839 进阶",
+   "color": "#FFCCBC",
+   "en": "CMPT 839 advanced"
+  }
+ },
+ "nodes": [
+  [
+   "prob",
+   "概率与条件概率",
+   "Probability",
+   "math"
   ],
-  "edges": [
-    ["prob", "bayes", "基础"], ["prob", "lm", "基础"], ["prob", "mle", "基础"],
-    ["vec", "matrix", "基础"], ["vec", "onehot", "基础"], ["deriv", "gd", "基础"],
-    ["deriv", "backprop", "基础"], ["entropy", "ppl", "基础"], ["mle", "ngram", "估计"],
-    ["entropy", "logreg", "损失"],
-    ["token", "lm", "前置"], ["lm", "chain", "定义"], ["chain", "markov", "近似"],
-    ["markov", "ngram", "得到"], ["ngram", "smooth", "需要"], ["lm", "ppl", "评测"],
-    ["bayes", "nb", "基础"], ["nb", "prf", "评测"], ["nb", "logreg", "生成→判别"],
-    ["logreg", "softmax", "多类"], ["logreg", "reg", "防过拟合"], ["gd", "logreg", "训练"],
-    ["logreg", "ffnn", "堆叠成"], ["backprop", "ffnn", "训练"],
-    ["onehot", "distrib", "缺陷→"], ["distrib", "ppmi", "计数法"], ["distrib", "w2v", "预测法"],
-    ["w2v", "glove", "变体"], ["w2v", "embbias", "问题"], ["ffnn", "w2v", "浅层网络"],
-    ["ngram", "ffnn", "神经 LM"],
-    ["markov", "hmm", "用于"], ["hmm", "viterbi", "解码"], ["tagging", "hmm", "方法"],
-    ["hmm", "crf", "判别式"], ["ffnn", "rnn", "加循环"], ["rnn", "vanish", "问题"],
-    ["vanish", "lstm", "解决"], ["rnn", "tagging", "方法"], ["lstm", "seq2seq", "组成"],
-    ["seq2seq", "decode", "生成"], ["seq2seq", "bleu", "评测"], ["seq2seq", "attn", "瓶颈→"],
-    ["lstm", "ctxemb", "ELMo"],
-    ["attn", "selfattn", "推广"], ["selfattn", "mha", "多头"], ["mha", "transformer", "组成"],
-    ["posenc", "transformer", "组成"], ["bpe", "transformer", "输入"], ["token", "bpe", "改进"],
-    ["transformer", "pretrain", "架构"], ["pretrain", "bert", "编码器"], ["pretrain", "gpt", "解码器"],
-    ["pretrain", "t5", "编-解码"], ["bert", "ctxemb", "提供"], ["viterbi", "decode", "动态规划→搜索"],
-    ["gpt", "prompt", "能力"], ["prompt", "cot", "技巧"], ["pretrain", "peft", "适配"],
-    ["peft", "lora", "方法"], ["peft", "adapter", "方法"], ["transformer", "modern", "演化"],
-    ["posenc", "rope", "演化"], ["modern", "rope", "组件"], ["modern", "moe", "组件"], ["modern", "gqa", "组件"],
-    ["gpt", "sft", "后训练"], ["sft", "rlhf", "下一步"], ["rm", "rlhf", "提供奖励"],
-    ["rlhf", "dpo", "简化"], ["rlhf", "grpo", "去掉评论家"], ["rlvr", "grpo", "算法"],
-    ["grpo", "reasoning", "训练"], ["cot", "reasoning", "基础"], ["prm", "reasoning", "监督"],
-    ["prm", "tts", "搜索"],
-    ["pretrain", "scaling", "规律"], ["scaling", "chinchilla", "修正"], ["data", "pretrain", "燃料"],
-    ["reasoning", "distill", "教小模型"], ["distill", "quant", "同为压缩"], ["reasoning", "tts", "用到"],
-    ["cfg", "cky", "解析"], ["viterbi", "cky", "同为 DP"], ["dep", "shiftreduce", "方法"],
-    ["ffnn", "shiftreduce", "分类器"], ["tagging", "dep", "前置"],
-    ["bm25", "rag", "检索器"], ["dense", "rag", "检索器"], ["contrast", "dense", "训练"],
-    ["dense", "ann", "加速"], ["ctxemb", "dense", "编码器"], ["prompt", "rag", "扩展"],
-    ["rag", "agent", "推广"], ["prompt", "agent", "ReAct"],
-    ["grounding", "clip", "实现"], ["contrast", "clip", "训练"], ["clip", "vlm", "视觉编码"],
-    ["gpt", "vlm", "语言骨干"], ["clip", "t2i", "引导"], ["vlm", "vla", "加动作"],
-    ["agent", "vla", "具身"],
-    ["prf", "bench", "指标"], ["bench", "analysis", "配合"], ["rlhf", "jailbreak", "对齐被绕过"],
-    ["rlvr", "formal", "可验证"], ["analysis", "interp", "深入"],
-    ["transformer", "linattn", "降复杂度"], ["rnn", "ssm", "思想相近"], ["ssm", "hyena", "同类"],
-    ["linattn", "longctx", "服务"], ["bpe", "tokenfree", "替代"], ["agent", "selfevolve", "进阶"],
-    ["formal", "selfverify", "思路"], ["reasoning", "selfverify", "进阶"], ["modern", "openmodel", "实例"],
-    ["lora", "linattn", "LoLCATs"], ["data", "openmodel", "公开"]
+  [
+   "bayes",
+   "贝叶斯公式",
+   "Bayes' rule",
+   "math"
+  ],
+  [
+   "vec",
+   "向量与点积",
+   "Vectors & dot product",
+   "math"
+  ],
+  [
+   "matrix",
+   "矩阵乘法",
+   "Matrix multiplication",
+   "math"
+  ],
+  [
+   "deriv",
+   "导数与链式法则",
+   "Derivative & chain rule",
+   "math"
+  ],
+  [
+   "gd",
+   "梯度下降",
+   "Gradient descent / SGD",
+   "math"
+  ],
+  [
+   "entropy",
+   "熵与交叉熵",
+   "Entropy & cross-entropy",
+   "math"
+  ],
+  [
+   "mle",
+   "最大似然估计",
+   "Maximum likelihood",
+   "math"
+  ],
+  [
+   "token",
+   "分词",
+   "Tokenization",
+   "classic"
+  ],
+  [
+   "lm",
+   "语言模型",
+   "Language model",
+   "classic"
+  ],
+  [
+   "chain",
+   "链式分解",
+   "Chain rule factorization",
+   "classic"
+  ],
+  [
+   "markov",
+   "马尔可夫假设",
+   "Markov assumption",
+   "classic"
+  ],
+  [
+   "ngram",
+   "n-gram 模型",
+   "n-gram LM",
+   "classic"
+  ],
+  [
+   "smooth",
+   "平滑与回退",
+   "Smoothing & backoff",
+   "classic"
+  ],
+  [
+   "ppl",
+   "困惑度",
+   "Perplexity",
+   "classic"
+  ],
+  [
+   "nb",
+   "朴素贝叶斯",
+   "Naive Bayes",
+   "classic"
+  ],
+  [
+   "prf",
+   "精确率/召回率/F1",
+   "Precision / Recall / F1",
+   "classic"
+  ],
+  [
+   "logreg",
+   "逻辑回归",
+   "Logistic regression",
+   "classic"
+  ],
+  [
+   "softmax",
+   "Softmax",
+   "Softmax",
+   "classic"
+  ],
+  [
+   "reg",
+   "正则化",
+   "Regularization",
+   "classic"
+  ],
+  [
+   "onehot",
+   "独热向量",
+   "One-hot vector",
+   "repr"
+  ],
+  [
+   "distrib",
+   "分布假说",
+   "Distributional hypothesis",
+   "repr"
+  ],
+  [
+   "ppmi",
+   "PPMI 与 SVD",
+   "PPMI & SVD",
+   "repr"
+  ],
+  [
+   "w2v",
+   "word2vec",
+   "word2vec (SGNS)",
+   "repr"
+  ],
+  [
+   "glove",
+   "GloVe / FastText",
+   "GloVe / FastText",
+   "repr"
+  ],
+  [
+   "embbias",
+   "词向量偏见",
+   "Embedding bias",
+   "repr"
+  ],
+  [
+   "ffnn",
+   "前馈神经网络",
+   "Feed-forward NN",
+   "repr"
+  ],
+  [
+   "backprop",
+   "反向传播",
+   "Backpropagation",
+   "repr"
+  ],
+  [
+   "ctxemb",
+   "上下文词向量",
+   "Contextual embeddings",
+   "repr"
+  ],
+  [
+   "tagging",
+   "序列标注 (POS/NER)",
+   "Sequence tagging",
+   "seq"
+  ],
+  [
+   "hmm",
+   "隐马尔可夫模型",
+   "HMM",
+   "seq"
+  ],
+  [
+   "viterbi",
+   "维特比算法",
+   "Viterbi / DP",
+   "seq"
+  ],
+  [
+   "crf",
+   "MEMM / CRF",
+   "MEMM / CRF",
+   "seq"
+  ],
+  [
+   "rnn",
+   "循环神经网络",
+   "RNN",
+   "seq"
+  ],
+  [
+   "vanish",
+   "梯度消失/爆炸",
+   "Vanishing / exploding gradients",
+   "seq"
+  ],
+  [
+   "lstm",
+   "LSTM / GRU",
+   "LSTM / GRU",
+   "seq"
+  ],
+  [
+   "seq2seq",
+   "编码器-解码器",
+   "Seq2seq",
+   "seq"
+  ],
+  [
+   "decode",
+   "解码策略",
+   "Decoding (beam, top-p)",
+   "seq"
+  ],
+  [
+   "bleu",
+   "BLEU",
+   "BLEU",
+   "seq"
+  ],
+  [
+   "attn",
+   "注意力机制",
+   "Attention",
+   "seq"
+  ],
+  [
+   "selfattn",
+   "自注意力",
+   "Self-attention",
+   "tfm"
+  ],
+  [
+   "mha",
+   "多头注意力",
+   "Multi-head attention",
+   "tfm"
+  ],
+  [
+   "posenc",
+   "位置编码",
+   "Positional encoding",
+   "tfm"
+  ],
+  [
+   "transformer",
+   "Transformer",
+   "Transformer",
+   "tfm"
+  ],
+  [
+   "bpe",
+   "子词 BPE",
+   "Subword (BPE)",
+   "tfm"
+  ],
+  [
+   "pretrain",
+   "预训练",
+   "Pretraining",
+   "tfm"
+  ],
+  [
+   "bert",
+   "BERT (掩码 LM)",
+   "BERT / MLM",
+   "tfm"
+  ],
+  [
+   "gpt",
+   "GPT (自回归)",
+   "GPT / autoregressive",
+   "tfm"
+  ],
+  [
+   "t5",
+   "T5 / BART",
+   "Encoder-decoder (T5)",
+   "tfm"
+  ],
+  [
+   "prompt",
+   "提示与上下文学习",
+   "Prompting / ICL",
+   "use"
+  ],
+  [
+   "cot",
+   "思维链",
+   "Chain-of-thought",
+   "use"
+  ],
+  [
+   "peft",
+   "参数高效微调",
+   "PEFT",
+   "use"
+  ],
+  [
+   "lora",
+   "LoRA",
+   "LoRA",
+   "use"
+  ],
+  [
+   "adapter",
+   "Adapter / Prefix",
+   "Adapters / prefix tuning",
+   "use"
+  ],
+  [
+   "modern",
+   "现代 LLM 架构",
+   "Modern LLM arch.",
+   "use"
+  ],
+  [
+   "rope",
+   "RoPE",
+   "Rotary position emb.",
+   "use"
+  ],
+  [
+   "moe",
+   "混合专家",
+   "Mixture of Experts",
+   "use"
+  ],
+  [
+   "gqa",
+   "GQA / MLA",
+   "GQA / MLA",
+   "use"
+  ],
+  [
+   "sft",
+   "指令微调",
+   "Instruction tuning (SFT)",
+   "post"
+  ],
+  [
+   "rm",
+   "奖励模型",
+   "Reward model",
+   "post"
+  ],
+  [
+   "rlhf",
+   "RLHF / PPO",
+   "RLHF / PPO",
+   "post"
+  ],
+  [
+   "dpo",
+   "DPO 等",
+   "DPO / SimPO / ORPO",
+   "post"
+  ],
+  [
+   "rlvr",
+   "可验证奖励 RL",
+   "RLVR",
+   "post"
+  ],
+  [
+   "grpo",
+   "GRPO",
+   "GRPO",
+   "post"
+  ],
+  [
+   "reasoning",
+   "推理模型",
+   "Reasoning models",
+   "post"
+  ],
+  [
+   "prm",
+   "过程奖励模型",
+   "Process reward model",
+   "post"
+  ],
+  [
+   "scaling",
+   "规模定律",
+   "Scaling laws",
+   "scale"
+  ],
+  [
+   "chinchilla",
+   "Chinchilla 配比",
+   "Compute-optimal",
+   "scale"
+  ],
+  [
+   "data",
+   "数据清洗与去重",
+   "Data curation",
+   "scale"
+  ],
+  [
+   "distill",
+   "知识蒸馏",
+   "Distillation",
+   "scale"
+  ],
+  [
+   "quant",
+   "量化与剪枝",
+   "Quantization / pruning",
+   "scale"
+  ],
+  [
+   "tts",
+   "测试时计算",
+   "Test-time compute",
+   "scale"
+  ],
+  [
+   "cfg",
+   "上下文无关文法",
+   "CFG / PCFG",
+   "struct"
+  ],
+  [
+   "cky",
+   "CKY 算法",
+   "CKY",
+   "struct"
+  ],
+  [
+   "dep",
+   "依存句法",
+   "Dependency parsing",
+   "struct"
+  ],
+  [
+   "shiftreduce",
+   "移进-归约",
+   "Transition-based",
+   "struct"
+  ],
+  [
+   "bm25",
+   "稀疏检索 BM25",
+   "Sparse retrieval",
+   "rag"
+  ],
+  [
+   "dense",
+   "稠密检索",
+   "Dense retrieval",
+   "rag"
+  ],
+  [
+   "contrast",
+   "对比学习",
+   "Contrastive learning",
+   "rag"
+  ],
+  [
+   "ann",
+   "近似最近邻",
+   "ANN (HNSW, FAISS)",
+   "rag"
+  ],
+  [
+   "rag",
+   "检索增强生成",
+   "RAG",
+   "rag"
+  ],
+  [
+   "agent",
+   "LLM 智能体",
+   "LLM agents",
+   "rag"
+  ],
+  [
+   "grounding",
+   "符号接地",
+   "Grounding",
+   "ground"
+  ],
+  [
+   "clip",
+   "CLIP",
+   "CLIP",
+   "ground"
+  ],
+  [
+   "vlm",
+   "视觉语言模型",
+   "VLM (LLaVA)",
+   "ground"
+  ],
+  [
+   "t2i",
+   "文生图/3D",
+   "Text-to-image / 3D",
+   "ground"
+  ],
+  [
+   "vla",
+   "视觉-语言-动作",
+   "VLA models",
+   "ground"
+  ],
+  [
+   "bench",
+   "基准测试",
+   "Benchmarks",
+   "eval"
+  ],
+  [
+   "analysis",
+   "误差分析与消融",
+   "Error analysis",
+   "eval"
+  ],
+  [
+   "jailbreak",
+   "越狱与防御",
+   "Jailbreaks & defenses",
+   "eval"
+  ],
+  [
+   "formal",
+   "形式化数学",
+   "Formal math (Lean)",
+   "eval"
+  ],
+  [
+   "interp",
+   "可解释性",
+   "Interpretability",
+   "eval"
+  ],
+  [
+   "ssm",
+   "状态空间模型",
+   "SSM (Mamba)",
+   "adv"
+  ],
+  [
+   "hyena",
+   "长卷积 Hyena",
+   "Hyena",
+   "adv"
+  ],
+  [
+   "linattn",
+   "线性注意力",
+   "Linear attention",
+   "adv"
+  ],
+  [
+   "longctx",
+   "长上下文记忆",
+   "Long context (UniMem)",
+   "adv"
+  ],
+  [
+   "tokenfree",
+   "无分词模型",
+   "Token-free models",
+   "adv"
+  ],
+  [
+   "selfevolve",
+   "自我进化智能体",
+   "Self-evolving agents",
+   "adv"
+  ],
+  [
+   "selfverify",
+   "自我验证推理",
+   "Self-verification",
+   "adv"
+  ],
+  [
+   "openmodel",
+   "全开放模型",
+   "Fully open models",
+   "adv"
   ]
+ ],
+ "edges": [
+  [
+   "prob",
+   "bayes",
+   "基础"
+  ],
+  [
+   "prob",
+   "lm",
+   "基础"
+  ],
+  [
+   "prob",
+   "mle",
+   "基础"
+  ],
+  [
+   "vec",
+   "matrix",
+   "基础"
+  ],
+  [
+   "vec",
+   "onehot",
+   "基础"
+  ],
+  [
+   "deriv",
+   "gd",
+   "基础"
+  ],
+  [
+   "deriv",
+   "backprop",
+   "基础"
+  ],
+  [
+   "entropy",
+   "ppl",
+   "基础"
+  ],
+  [
+   "mle",
+   "ngram",
+   "估计"
+  ],
+  [
+   "entropy",
+   "logreg",
+   "损失"
+  ],
+  [
+   "token",
+   "lm",
+   "前置"
+  ],
+  [
+   "lm",
+   "chain",
+   "定义"
+  ],
+  [
+   "chain",
+   "markov",
+   "近似"
+  ],
+  [
+   "markov",
+   "ngram",
+   "得到"
+  ],
+  [
+   "ngram",
+   "smooth",
+   "需要"
+  ],
+  [
+   "lm",
+   "ppl",
+   "评测"
+  ],
+  [
+   "bayes",
+   "nb",
+   "基础"
+  ],
+  [
+   "nb",
+   "prf",
+   "评测"
+  ],
+  [
+   "nb",
+   "logreg",
+   "生成→判别"
+  ],
+  [
+   "logreg",
+   "softmax",
+   "多类"
+  ],
+  [
+   "logreg",
+   "reg",
+   "防过拟合"
+  ],
+  [
+   "gd",
+   "logreg",
+   "训练"
+  ],
+  [
+   "logreg",
+   "ffnn",
+   "堆叠成"
+  ],
+  [
+   "backprop",
+   "ffnn",
+   "训练"
+  ],
+  [
+   "onehot",
+   "distrib",
+   "缺陷→"
+  ],
+  [
+   "distrib",
+   "ppmi",
+   "计数法"
+  ],
+  [
+   "distrib",
+   "w2v",
+   "预测法"
+  ],
+  [
+   "w2v",
+   "glove",
+   "变体"
+  ],
+  [
+   "w2v",
+   "embbias",
+   "问题"
+  ],
+  [
+   "ffnn",
+   "w2v",
+   "浅层网络"
+  ],
+  [
+   "ngram",
+   "ffnn",
+   "神经 LM"
+  ],
+  [
+   "markov",
+   "hmm",
+   "用于"
+  ],
+  [
+   "hmm",
+   "viterbi",
+   "解码"
+  ],
+  [
+   "tagging",
+   "hmm",
+   "方法"
+  ],
+  [
+   "hmm",
+   "crf",
+   "判别式"
+  ],
+  [
+   "ffnn",
+   "rnn",
+   "加循环"
+  ],
+  [
+   "rnn",
+   "vanish",
+   "问题"
+  ],
+  [
+   "vanish",
+   "lstm",
+   "解决"
+  ],
+  [
+   "rnn",
+   "tagging",
+   "方法"
+  ],
+  [
+   "lstm",
+   "seq2seq",
+   "组成"
+  ],
+  [
+   "seq2seq",
+   "decode",
+   "生成"
+  ],
+  [
+   "seq2seq",
+   "bleu",
+   "评测"
+  ],
+  [
+   "seq2seq",
+   "attn",
+   "瓶颈→"
+  ],
+  [
+   "lstm",
+   "ctxemb",
+   "ELMo"
+  ],
+  [
+   "attn",
+   "selfattn",
+   "推广"
+  ],
+  [
+   "selfattn",
+   "mha",
+   "多头"
+  ],
+  [
+   "mha",
+   "transformer",
+   "组成"
+  ],
+  [
+   "posenc",
+   "transformer",
+   "组成"
+  ],
+  [
+   "bpe",
+   "transformer",
+   "输入"
+  ],
+  [
+   "token",
+   "bpe",
+   "改进"
+  ],
+  [
+   "transformer",
+   "pretrain",
+   "架构"
+  ],
+  [
+   "pretrain",
+   "bert",
+   "编码器"
+  ],
+  [
+   "pretrain",
+   "gpt",
+   "解码器"
+  ],
+  [
+   "pretrain",
+   "t5",
+   "编-解码"
+  ],
+  [
+   "bert",
+   "ctxemb",
+   "提供"
+  ],
+  [
+   "viterbi",
+   "decode",
+   "动态规划→搜索"
+  ],
+  [
+   "gpt",
+   "prompt",
+   "能力"
+  ],
+  [
+   "prompt",
+   "cot",
+   "技巧"
+  ],
+  [
+   "pretrain",
+   "peft",
+   "适配"
+  ],
+  [
+   "peft",
+   "lora",
+   "方法"
+  ],
+  [
+   "peft",
+   "adapter",
+   "方法"
+  ],
+  [
+   "transformer",
+   "modern",
+   "演化"
+  ],
+  [
+   "posenc",
+   "rope",
+   "演化"
+  ],
+  [
+   "modern",
+   "rope",
+   "组件"
+  ],
+  [
+   "modern",
+   "moe",
+   "组件"
+  ],
+  [
+   "modern",
+   "gqa",
+   "组件"
+  ],
+  [
+   "gpt",
+   "sft",
+   "后训练"
+  ],
+  [
+   "sft",
+   "rlhf",
+   "下一步"
+  ],
+  [
+   "rm",
+   "rlhf",
+   "提供奖励"
+  ],
+  [
+   "rlhf",
+   "dpo",
+   "简化"
+  ],
+  [
+   "rlhf",
+   "grpo",
+   "去掉评论家"
+  ],
+  [
+   "rlvr",
+   "grpo",
+   "算法"
+  ],
+  [
+   "grpo",
+   "reasoning",
+   "训练"
+  ],
+  [
+   "cot",
+   "reasoning",
+   "基础"
+  ],
+  [
+   "prm",
+   "reasoning",
+   "监督"
+  ],
+  [
+   "prm",
+   "tts",
+   "搜索"
+  ],
+  [
+   "pretrain",
+   "scaling",
+   "规律"
+  ],
+  [
+   "scaling",
+   "chinchilla",
+   "修正"
+  ],
+  [
+   "data",
+   "pretrain",
+   "燃料"
+  ],
+  [
+   "reasoning",
+   "distill",
+   "教小模型"
+  ],
+  [
+   "distill",
+   "quant",
+   "同为压缩"
+  ],
+  [
+   "reasoning",
+   "tts",
+   "用到"
+  ],
+  [
+   "cfg",
+   "cky",
+   "解析"
+  ],
+  [
+   "viterbi",
+   "cky",
+   "同为 DP"
+  ],
+  [
+   "dep",
+   "shiftreduce",
+   "方法"
+  ],
+  [
+   "ffnn",
+   "shiftreduce",
+   "分类器"
+  ],
+  [
+   "tagging",
+   "dep",
+   "前置"
+  ],
+  [
+   "bm25",
+   "rag",
+   "检索器"
+  ],
+  [
+   "dense",
+   "rag",
+   "检索器"
+  ],
+  [
+   "contrast",
+   "dense",
+   "训练"
+  ],
+  [
+   "dense",
+   "ann",
+   "加速"
+  ],
+  [
+   "ctxemb",
+   "dense",
+   "编码器"
+  ],
+  [
+   "prompt",
+   "rag",
+   "扩展"
+  ],
+  [
+   "rag",
+   "agent",
+   "推广"
+  ],
+  [
+   "prompt",
+   "agent",
+   "ReAct"
+  ],
+  [
+   "grounding",
+   "clip",
+   "实现"
+  ],
+  [
+   "contrast",
+   "clip",
+   "训练"
+  ],
+  [
+   "clip",
+   "vlm",
+   "视觉编码"
+  ],
+  [
+   "gpt",
+   "vlm",
+   "语言骨干"
+  ],
+  [
+   "clip",
+   "t2i",
+   "引导"
+  ],
+  [
+   "vlm",
+   "vla",
+   "加动作"
+  ],
+  [
+   "agent",
+   "vla",
+   "具身"
+  ],
+  [
+   "prf",
+   "bench",
+   "指标"
+  ],
+  [
+   "bench",
+   "analysis",
+   "配合"
+  ],
+  [
+   "rlhf",
+   "jailbreak",
+   "对齐被绕过"
+  ],
+  [
+   "rlvr",
+   "formal",
+   "可验证"
+  ],
+  [
+   "analysis",
+   "interp",
+   "深入"
+  ],
+  [
+   "transformer",
+   "linattn",
+   "降复杂度"
+  ],
+  [
+   "rnn",
+   "ssm",
+   "思想相近"
+  ],
+  [
+   "ssm",
+   "hyena",
+   "同类"
+  ],
+  [
+   "linattn",
+   "longctx",
+   "服务"
+  ],
+  [
+   "bpe",
+   "tokenfree",
+   "替代"
+  ],
+  [
+   "agent",
+   "selfevolve",
+   "进阶"
+  ],
+  [
+   "formal",
+   "selfverify",
+   "思路"
+  ],
+  [
+   "reasoning",
+   "selfverify",
+   "进阶"
+  ],
+  [
+   "modern",
+   "openmodel",
+   "实例"
+  ],
+  [
+   "lora",
+   "linattn",
+   "LoLCATs"
+  ],
+  [
+   "data",
+   "openmodel",
+   "公开"
+  ]
+ ],
+ "relations_en": {
+  "ELMo": "ELMo",
+  "LoLCATs": "LoLCATs",
+  "ReAct": "ReAct",
+  "下一步": "next step",
+  "估计": "estimates",
+  "修正": "corrected by",
+  "公开": "released",
+  "具身": "embodied",
+  "分类器": "classifier",
+  "判别式": "discriminative",
+  "前置": "prerequisite",
+  "加动作": "+ actions",
+  "加循环": "+ recurrence",
+  "加速": "speeds up",
+  "动态规划→搜索": "DP → search",
+  "去掉评论家": "drops critic",
+  "变体": "variant",
+  "可验证": "verifiable",
+  "同为 DP": "also DP",
+  "同为压缩": "also compression",
+  "同类": "same family",
+  "后训练": "post-training",
+  "基础": "foundation",
+  "堆叠成": "stacks into",
+  "多头": "multi-head",
+  "多类": "multi-class",
+  "定义": "defined by",
+  "实例": "instance",
+  "实现": "realized by",
+  "对齐被绕过": "alignment bypassed",
+  "引导": "guides",
+  "得到": "gives",
+  "思想相近": "similar idea",
+  "思路": "approach",
+  "扩展": "extends to",
+  "技巧": "technique",
+  "指标": "metric",
+  "损失": "loss",
+  "推广": "generalizes to",
+  "提供": "provides",
+  "提供奖励": "gives reward",
+  "搜索": "search",
+  "改进": "improves",
+  "教小模型": "teaches small models",
+  "方法": "method",
+  "替代": "replaces",
+  "服务": "serves",
+  "架构": "architecture",
+  "检索器": "retriever",
+  "浅层网络": "shallow net",
+  "深入": "deepens",
+  "演化": "evolves into",
+  "燃料": "fuel",
+  "瓶颈→": "bottleneck →",
+  "生成": "generation",
+  "生成→判别": "generative → discriminative",
+  "用于": "used for",
+  "用到": "uses",
+  "监督": "supervises",
+  "神经 LM": "neural LM",
+  "简化": "simplified by",
+  "算法": "algorithm",
+  "组件": "component",
+  "组成": "part of",
+  "编-解码": "enc-dec",
+  "编码器": "encoder",
+  "缺陷→": "limitation →",
+  "能力": "ability",
+  "规律": "law",
+  "视觉编码": "vision encoder",
+  "解决": "solved by",
+  "解析": "parsed by",
+  "解码": "decoding",
+  "解码器": "decoder",
+  "计数法": "count-based",
+  "训练": "trains",
+  "评测": "evaluates",
+  "语言骨干": "language backbone",
+  "输入": "input",
+  "近似": "approximated by",
+  "进阶": "advanced",
+  "适配": "adapts",
+  "配合": "works with",
+  "问题": "problem",
+  "防过拟合": "prevents overfitting",
+  "降复杂度": "cuts cost",
+  "需要": "needs",
+  "预测法": "prediction-based"
+ }
 }

@@ -1,0 +1,118 @@
+\chapter{Grounding and Multimodal Models}
+\label{ch:ground}
+
+\begin{intuition}
+When you look things up in a dictionary, ``big'' is explained as ``the opposite of small'', and ``small'' is explained as ``the opposite of big''. If all you could ever do was read the dictionary and you never got to see real things, would you really understand ``big'' and ``small''? This is called the \textbf{symbol grounding problem}: the meaning of words must ultimately be connected to perception, action and the real world. This chapter looks at how to connect language with images, 3D scenes and robots.
+\end{intuition}
+
+\section{What Is Grounding}
+
+Language points to the world: objects, actions, abstract concepts. \textbf{Grounding} means connecting words and sentences to the things they refer to.
+\begin{itemize}
+  \item \textbf{Perception}: ``green'' corresponds to the RGB colour $(0,1,0)$, ``very loud'' corresponds to being above some number of decibels; there is also taste, and high-level concepts such as ``cat'' and ``dog''.
+  \item \textbf{Time}: ``evening'' is roughly after 6 pm; ``fast'' and ``slow'' are rates of change.
+  \item \textbf{Action}: ``run'', ``eat''.
+\end{itemize}
+The target of grounding can be perceptual experience, actions, other symbols, or executable programs. Defining a symbol only in terms of other symbols (``one hundred is 100'') is circular.
+
+\textbf{Lessons from child language acquisition}: children do not learn language by reading huge amounts of text, nor by passively watching videos. They learn it in a social and physical environment, through multisensory experience and interaction with people.
+
+\section{Grounding Tasks}
+
+\begin{itemize}
+  \item \textbf{Vision}: image captioning, text-to-image generation and image editing, visual question answering (VQA), referring expression comprehension (which one is ``the red cup on the left''?), spatial reasoning.
+  \item \textbf{Interaction}: following instructions to act, text-based games.
+\end{itemize}
+\textbf{Image captioning} can be seen as ``multimodal translation'': replace the encoder from Chapter 9 with an image encoder, while the decoder still generates text. A good caption has to recognize objects, attributes and relations, and it also has to be fluent.
+
+\section{Multimodal Representation and Fusion}
+
+As in Chapter 2, a representation can be a table of attributes or a dense vector in a shared space. Kiros et al.\ (2015) put images and text into the same vector space.
+
+The general architecture: \textbf{one encoder per modality} $\to$ \textbf{a fusion module} $\to$ \textbf{a predictor or decoder}. Ways of fusing:
+\begin{itemize}
+  \item Concatenation, element-wise addition or multiplication, outer product.
+  \item \textbf{Bilinear pooling}: lets every element of one vector interact with every element of the other, but the number of parameters is enormous (the course's example: $3000\times2048\times2048$, about 12.5 billion parameters).
+  \item \textbf{Attention-based fusion}: use a Transformer so that the elements of the two modalities attend to each other.
+\end{itemize}
+
+Similarity is usually measured with cosine similarity $S(\bm u,\bm u')$. A common early choice was the \textbf{margin ranking loss}: it requires a matching image--text pair to score at least a margin $\alpha$ higher than a non-matching pair:
+\[
+\mathcal L=\sum_i\max\big(0,\ \alpha-S(\phi(I_i),\bm u_{y_i})+S(\phi(I_i),\bm u_{y_c})\big).
+\]
+The same idea is also used in robotics: embed point clouds, language instructions and action trajectories into the same space.
+
+\section{Contrastive Pretraining: CLIP}
+
+\textbf{CLIP} (OpenAI) uses 400 million image--text pairs collected from the web to train an image encoder and a text encoder. In each batch of $N$ image--text pairs there are $N$ correct pairings and $N^2-N$ wrong pairings, and the training goal is to recognize which ones are correct (this is the contrastive learning of Chapter 20, with batches as large as 32,000).
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8,every node/.style={font=\small}]
+\foreach \i in {1,...,4} {\node at (0,-\i*0.6) {Img$_{\i}$}; \node at (\i*0.9+0.5,0) {Txt$_{\i}$};}
+\foreach \i in {1,...,4} \foreach \j in {1,...,4} {
+  \ifnum\i=\j \fill[green!40] (\j*0.9+0.1,-\i*0.6-0.25) rectangle (\j*0.9+0.9,-\i*0.6+0.25);
+  \else \fill[gray!15] (\j*0.9+0.1,-\i*0.6-0.25) rectangle (\j*0.9+0.9,-\i*0.6+0.25); \fi}
+\node[right,align=left] at (4.7,-1.5) {Diagonal (green): correct pairs; the rest are negatives.\\Pull the green closer, push the grey apart};
+\end{tikzpicture}
+\end{center}
+
+Once trained, it can do \textbf{zero-shot classification}: write each class name as ``a photo of a \underline{\quad}'', and see which text vector the image vector is closest to. The same contrastive learning also exists within a single modality: SimCLR uses two data augmentations of the same image as a positive pair; SimCSE passes the same sentence through dropout twice to make a positive pair.
+
+The aligned vector space can be used to: search images with text, search text with images, locate a phrase in an image, and do semantic segmentation from a text description (LSeg uses CLIP's text encoder).
+
+\section{Text-to-Image and Text-to-3D}
+
+\begin{itemize}
+  \item \textbf{DALL·E} (2021): a 12-billion-parameter GPT-style model. It cuts an image into $32\times32$ discrete ``image words'' (with a vocabulary of 8192), generates images the way it would generate text, and then uses CLIP to rerank the candidates.
+  \item \textbf{DALL·E 2}: uses a diffusion model to first turn the text vector into a CLIP image vector, and then another diffusion model to generate the image. Imagen and Stable Diffusion are also diffusion models.
+  \item \textbf{DreamFusion}: with no 3D training data, it uses a 2D text-to-image diffusion model as a ``judge'' and keeps optimizing a 3D representation until, rendered from every angle, it looks like the description.
+\end{itemize}
+
+\section{Beyond Contrastive Learning}
+
+\begin{itemize}
+  \item \textbf{ViLBERT}: represents the image by region features extracted with an object detector, and together with the text does masked prediction (predicting masked words and region categories) as well as predicting whether the image and text match.
+  \item \textbf{VideoBERT}: masked modelling of video and language.
+  \item \textbf{ViLT}: no object detector; the image is cut into small patches and fed in directly.
+  \item \textbf{Florence, OFA}: large unified multimodal models; OFA uses one sequence-to-sequence framework to handle many tasks and modalities.
+  \item \textbf{Plugging into large language models}: vision encoder + projection layer + LLM. \textbf{LLaVA} uses ``visual instruction tuning''; \textbf{BLIP-2} freezes the image encoder and the LLM and trains only a lightweight Transformer that translates image features into ``words'' the LLM can read.
+\end{itemize}
+
+\section{Research Talks by the TAs}
+
+In the last lecture, four TAs shared research from the lab (plus a separate 3D grounding talk from 2025).
+
+\paragraph{Joint representations of text and 3D shapes (Qirui Wu)} Can we align text with 3D shapes the way CLIP aligns images with text? The difficulties are that paired text--3D data is scarce, and that there are many ways to represent 3D (meshes, point clouds, voxels, and implicit representations such as SDFs, NeRFs and 3D Gaussians). The line of work goes from Text2Shape (2018, 15,000 chairs and tables), to OpenShape which scaled up the data, to DuoduoCLIP which uses multi-view images instead of point clouds. Conclusion: data scale is the main bottleneck, and the choice of representation is crucial.
+
+\paragraph{Semantic representations for robots (Sonia Raychaudhuri)} When a robot hears ``go to the bicycle'', it needs to know what a bicycle is and where it is. This moves from NLP's ``text $\to$ vector $\to$ meaning'' to robotics' ``language $\to$ vector $\to$ semantic map $\to$ action''. A semantic map can be a topological map, a grid map, a geometric map, or a mix. Open-vocabulary 3D scene graphs (ConceptGraphs and others) let a robot search for goals like ``find the mug''. Challenges: ambiguity in language, scenes that change (objects get moved), and generalization.
+
+\paragraph{Generating 3D scenes from text (Xiaohao Sun)} Generate an indoor 3D layout from ``the apartment of a researcher who has a cat''. The family of methods: an autoregressive Transformer that places objects one by one (ATISS), diffusion over scene graphs (InstructScene), having an LLM output a JSON or CSS-style layout (LayoutGPT), several specialized LLM modules (Holodeck), having an LLM write a program (SceneCraft), hierarchical ``layout patterns'' (HSM), human-in-the-loop interactive editing, and generating an image first and then 3D. The choice of intermediate representation (graph, structured text, program, pattern) decides the trade-off between diversity, physical plausibility and controllability.
+
+\paragraph{DNA: a new language (Austin Wang)} Most species on Earth have not yet been described. Treat DNA as a language: A, T, C, G are the letters, short fragments (k-mers) are the words, and a whole sequence is a sentence. A \textbf{DNA barcode} is a standardized short sequence that acts like a species' ``ID card''. BarcodeBERT learns barcodes with masked prediction; BarcodeMamba+ uses a state space model (Chapter 24) for next-token prediction; CLIBD aligns insect images with DNA for biodiversity monitoring.
+
+\paragraph{3D visual grounding (2025 talk)} Given a description, find the object it refers to in a 3D scene (such as ScanNet). Existing datasets lack linguistic diversity. The ViGiL3D benchmark contains 350 descriptions covering many attributes, relations, negation (``the one that is not red'') and references, and existing models perform noticeably worse on it. Lesson: first understand the data distribution of a benchmark, then scale up data or models.
+
+\begin{mentors}
+\Manning Early on, our group worked on connecting language with images and 3D scenes (Professor Angel Chang was my PhD student at Stanford, working on generating 3D scenes from text). I believe grounding is an indispensable part of language understanding: if a model has never connected ``left'' to real space, its understanding of ``left'' is incomplete.
+
+\Hinton Multimodal learning excites me, because the brain is multimodal to begin with. I also believe that large multimodal models already, in some sense, ``understand'' the content they process, which differs from the view of some of my colleagues.
+
+\LeCun This chapter is the closest to where I think AI should go. Most of the knowledge of humans and animals comes from observing the world, not from language. The JEPA (Joint Embedding Predictive Architecture) I proposed is meant to make predictions in an \textbf{abstract representation space} of images and video, rather than generating every pixel. Robotics and 3D understanding are the touchstone for whether AI truly understands the world.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Grounding: connecting language to perception, action and programs; children learn language through multisensory interaction.
+  \item Multimodal architecture: per-modality encoders + fusion + decoding; contrastive learning (CLIP) aligns images and text in one space.
+  \item Text-to-image went from discrete image words (DALL·E) to diffusion models; DreamFusion uses a 2D model to guide 3D.
+  \item Vision encoder + projection + LLM (LLaVA, BLIP-2) is the mainstream approach for today's large multimodal models.
+  \item Frontiers: text--3D alignment, semantic maps for robots, text-to-scene generation, DNA language models, 3D visual grounding.
+\end{itemize}
+\end{summarybox}
+
+\source{L24 Grounding and multimodal models (3/30)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L24-grounding.pdf}
+\source{TA talk 1: Text and 3D}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-30_CMPT-413_01_tt3d.pdf}
+\source{TA talk 2: Semantic representations for robots}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-30_CMPT-413_02_semantic_repr.pdf}
+\source{TA talk 3: Text-to-scene}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-30_CMPT-413_03_text-to-scene.pdf}
+\source{TA talk 4: DNA as language}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-30_CMPT-413_04_DNA.pdf}
+\source{2025 talk: 3D grounding}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2025-03-26_CMPT-413_01_3DGrounding.pdf}

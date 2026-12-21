@@ -1,0 +1,127 @@
+\chapter{Sequence to Sequence: Translation, Decoding, and Attention}
+\label{ch:seq2seq}
+
+\begin{intuition}
+A simultaneous interpreter listens to a sentence in Chinese, forms a ``meaning'' in their head, and then says it in English. The \textbf{encoder--decoder} model works the same way: one network reads the input (encoding), and another network writes the output (decoding). But holding a whole long passage in a single ``meaning'' in your head is hard, and a good interpreter glances back at the relevant part of the script while speaking. That is the \textbf{attention mechanism}, and it eventually gave birth to the Transformer.
+\end{intuition}
+
+\section{Generation = understanding + expression}
+
+Many tasks have sequences as both input and output: machine translation, text summarization, dialogue, question answering, and even syntactic parsing (writing a parse tree as a string of brackets). There are also many cross-modal versions: speech recognition (sound $\to$ text), image captioning (picture $\to$ text), and vision-and-language navigation (text instructions $\to$ a sequence of actions).
+
+\section{The encoder--decoder}
+
+\begin{itemize}
+  \item \textbf{Encoder}: an RNN reads the whole source sentence, and its final hidden state $\bm h_{\text{enc}}$ is taken as the ``meaning'' of the whole sentence.
+  \item \textbf{Decoder}: another RNN starts from $\bm h_{\text{enc}}$ and generates the target sentence one word at a time.
+\end{itemize}
+Training minimizes the cross-entropy of the target sentence:
+\[
+\mathcal L=-\sum_{t=1}^{T}\log P(y_t\mid y_1,\dots,y_{t-1},\ x_1,\dots,x_n).
+\]
+During training, the input to the decoder at each step is the previous word of the \textbf{correct answer}; this is called \textbf{teacher forcing}. The gradient flows back into both the decoder and the encoder, so the whole system is trained \textbf{end to end}. Such models need a great deal of data (the example mentioned in the course used 36 million sentence pairs).
+
+\paragraph{A batching trick} Sentences in a batch have different lengths, so they are padded to the same length with a padding symbol, and a \textbf{mask} tells the model to ignore the padded positions. Sorting by length before forming batches is more efficient, but it reduces randomness.
+
+\section{Decoding: how to get the model to ``say'' a sentence}
+
+At each step the model gives a probability distribution over the next word. How do we pick a whole sentence from it?
+
+\paragraph{Greedy decoding} Take the most probable word at each step. It is fast, but the choice at the first step may lead into a dead end.
+
+\paragraph{Exhaustive search} Find the sequence with the highest overall probability; this means trying $|V|^T$ sequences, which is impossible.
+
+\paragraph{Beam search} Keep the $k$ highest-scoring partial sentences at each step ($k$ is called the beam width, usually 4 to 10). Sentences that reach the end-of-sentence symbol are set aside, and at the end we choose the best among all finished candidates. Because every extra word multiplies in one more probability less than 1, long sentences are naturally at a disadvantage, so we use \textbf{length normalization}:
+\[
+\text{score}(y)=\frac1T\sum_{t=1}^{T}\log P(y_t\mid y_{<t},x).
+\]
+The weaknesses of beam search: the output often repeats itself, and the beams tend to look alike. One remedy is to penalize repeated n-grams.
+
+\paragraph{Sampling} Draw words at random according to their probabilities. The output is more diverse, but more likely to be nonsense. Several ways to control it:
+\begin{itemize}
+  \item \textbf{Temperature} $\tau$: divide the scores by $\tau$ before applying softmax. $\tau<1$ makes the distribution sharper (more conservative), and $\tau>1$ makes it flatter (bolder).
+  \[ P(w)=\frac{\exp(z_w/\tau)}{\sum_{w'}\exp(z_{w'}/\tau)} . \]
+  \item \textbf{Top-$k$ sampling}: sample only among the $k$ most probable words.
+  \item \textbf{Top-$p$ (nucleus) sampling}: sample only from the smallest set of words whose cumulative probability reaches $p$. The size of the set adjusts automatically to the distribution: when the model is very sure, only one or two words remain; when it is unsure, there are more candidates.
+  \item \textbf{Sample and rerank}: draw $N$ candidates, then choose the best one by some other criterion.
+\end{itemize}
+
+\begin{example}
+Scores $(2,1,0)$. With $\tau=1$ the probabilities are about $(0.67,0.24,0.09)$. With $\tau=0.5$ it is as if the scores were $(4,2,0)$, and the probabilities are about $(0.87,0.12,0.02)$, more concentrated on the first word. With $\tau=2$ it is as if the scores were $(1,0.5,0)$, and the probabilities are about $(0.51,0.31,0.19)$, more even.
+\end{example}
+
+\section{How to evaluate translation: BLEU}
+
+A good translation should be \textbf{adequate} (adequacy: the meaning is right) and \textbf{fluent} (fluency: it reads naturally). Human evaluation is the most accurate, but it is expensive and slow. The most widely used automatic metric is \textbf{BLEU}: it compares how many n-grams the machine translation shares with a reference translation.
+
+\begin{itemize}
+  \item For $n=1,\dots,N$, compute the ``modified n-gram precision'' $p_n$: how many of the n-grams in the machine translation appear in the reference (an n-gram can be matched no more times than it appears in the reference, which stops ``the the the the'' from gaming the score).
+  \item Looking only at precision would encourage very short translations, so we multiply by a \textbf{brevity penalty}: when the machine translation length $h$ is shorter than the reference length $r$, $\text{BP}=e^{1-r/h}$.
+\end{itemize}
+\[
+\text{BLEU}=\text{BP}\cdot\exp\Big(\frac1N\sum_{n=1}^{N}\log p_n\Big).
+\]
+
+\begin{example}
+Reference: ``I like coding in Python'' (5 words). Machine: ``I like Python'' (3 words).
+Unigram precision $p_1=3/3$; the bigrams are ``I like'' and ``like Python'', and only the first is in the reference, so $p_2=1/2$.
+Without the penalty, $\text{BLEU-2}=\sqrt{1\times0.5}\approx0.71$. The brevity penalty is $\text{BP}=e^{1-5/3}\approx0.51$, so the final score is about $0.36$.
+\end{example}
+
+Limitations of BLEU: it does not recognize synonyms or different word forms; leaving out a key word does not necessarily cost many points. But it correlates reasonably well with human judgment and is fast to compute, so it is still used today. Other metrics include METEOR, TER, and so on.
+
+\section{The attention mechanism}
+
+\subsection{The bottleneck problem}
+
+The encoder squeezes the whole sentence into one fixed-length vector $\bm h_{\text{enc}}$. Once the sentence gets long, the information no longer fits.
+
+\subsection{The idea}
+
+At step $t$, the decoder looks back at \textbf{all} the hidden states of the encoder, $\bm h_1,\dots,\bm h_n$, and decides which positions it should ``pay attention to'' at this step:
+\begin{enumerate}
+  \item \textbf{Score}: compute how relevant each $\bm h_i$ is to the decoder's current state $\bm s_t$: $e_{t,i}=g(\bm h_i,\bm s_t)$.
+  \item \textbf{Normalize}: $\bm\alpha_t=\softmax(\bm e_t)$, giving a set of attention weights that add up to 1.
+  \item \textbf{Weighted sum}: the context vector is $\bm a_t=\sum_i\alpha_{t,i}\bm h_i$.
+  \item \textbf{Use}: concatenate $[\bm a_t;\bm s_t]$, then predict the next word.
+\end{enumerate}
+
+The scoring function can be the dot product $\bm s_t^\top\bm h_i$ (no parameters), bilinear $\bm s_t^\top W\bm h_i$, or a small neural network $\bm v^\top\tanh(W_1\bm h_i+W_2\bm s_t)$ (additive attention, more flexible but slower).
+
+If you draw the attention weights as a heat map, you can often see that the model has learned the \textbf{word alignment} between the two languages on its own; for example, French adjectives come after the noun, so the attention crosses over. In the past this required a dedicated alignment model.
+
+Variants of attention: soft vs.\ hard attention, global vs.\ local. It can also be used on images (looking at different regions of a picture while generating a caption). The most important generalization is \textbf{self-attention}: letting the words in one sequence attend to each other. The 2017 Transformer removed recurrence entirely and used only self-attention; the next chapter covers it in detail.
+
+\section{Problems and tricks in training}
+
+\begin{itemize}
+  \item \textbf{Exposure bias}: during training the decoder always sees the correct previous word, but at test time it has to use the words it generated itself, so once it makes a mistake it has never practiced how to recover. \textbf{Scheduled sampling} gradually increases, during training, the fraction of the model's own predicted words that it is fed.
+  \item \textbf{Regularization}:
+  \begin{itemize}
+    \item \textbf{Weight decay}: keeps the weights small. Under SGD it is equivalent to L2 regularization, but under adaptive optimizers such as Adam it is not, which is why AdamW separates the two.
+    \item \textbf{Label smoothing}: do not let the model give 100\% probability to the correct answer; spread a small part of the probability evenly over the other words to prevent overconfidence.
+    \item \textbf{Dropout}: during training, randomly set some neurons to 0 with probability $p$ and scale the rest up by $1/(1-p)$, forcing the network not to rely on any single neuron.
+    \item \textbf{Ensembling}: train several models and average their predictions.
+  \end{itemize}
+  \item \textbf{Out-of-vocabulary words}: use subwords (BPE, Chapter 10) or character-level models; or add a \textbf{copy mechanism} that lets the model copy names and numbers from the input straight into the output.
+\end{itemize}
+
+\begin{mentors}
+\Manning In 2015 our group (Luong, Pham, and I) proposed several variants of global and local attention, which later became a common setup for neural machine translation. Within just two or three years, neural machine translation overtook statistical machine translation systems that had been developed for more than twenty years, which is rare in the history of NLP. Attention taught translation models to align, which shows that a good structural bias can let a model learn things that are linguistically meaningful.
+
+\Hinton In 2014 my student Sutskever, together with Vinyals and Le, used two LSTMs for translation and showed that a purely neural network, trained end to end, can translate well. Attention was proposed the same year by Bahdanau, Cho, and Bengio. I like one interpretation of attention very much: it is a ``soft, differentiable lookup table'' that lets the network retrieve memories based on their content.
+
+\LeCun Exposure bias reveals a fundamental problem of autoregressive generation: if every step has a probability $\varepsilon$ of making a mistake, the probability that all $T$ generated words are correct is about $(1-\varepsilon)^T$, which drops exponentially with length. I have used this argument in many talks to explain why purely autoregressive LLMs have structural difficulties with long reasoning. Of course, the argument assumes that errors are independent of each other, and the research community debates this.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Encoder--decoder = an RNN that reads the input + an RNN that writes the output, trained end to end, with teacher forcing during training.
+  \item Decoding: greedy, beam search (needs length normalization), and temperature / top-$k$ / top-$p$ sampling.
+  \item BLEU = geometric mean of the modified n-gram precisions $\times$ the brevity penalty.
+  \item Attention: at each step, take a weighted sum over all input positions according to relevance, which removes the single-vector bottleneck.
+  \item Exposure bias, label smoothing, dropout, and the copy mechanism are common training problems and tricks.
+\end{itemize}
+\end{summarybox}
+
+\source{L11 Sequence generation, attention (2/2)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L11-sequence-generation.pdf}

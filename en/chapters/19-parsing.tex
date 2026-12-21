@@ -1,0 +1,189 @@
+\chapter{Parsing: Seeing the Skeleton of a Sentence}
+\label{ch:parsing}
+
+\begin{intuition}
+``I saw the man with the telescope'': whose hand is the telescope in? This sentence has two ``skeletons'' with completely different meanings. \textbf{Parsing} means drawing the structure of a sentence as a tree. There are two ways to draw the tree: one groups words into nested phrases (\textbf{constituency parsing}), and the other draws ``who modifies whom'' arrows between words (\textbf{dependency parsing}).
+\end{intuition}
+
+\section{Why analyze syntax}
+
+\begin{itemize}
+  \item \textbf{Syntactic parsing} gives the grammatical structure; \textbf{semantic parsing} gives a meaning a machine can execute, such as turning ``find tomorrow's flights from Vancouver to Toronto'' into a database query.
+  \item Where syntax helps: reordering words in translation (for example, in Chinese a modifier comes before the noun, while in English a relative clause comes after it), sentiment analysis with nested structure (``it's not that it isn't good''), relation extraction, and so on.
+\end{itemize}
+
+\section{Constituency parsing}
+
+\subsection{Context-free grammars}
+
+Words are first tagged with parts of speech (DT, NN, IN, \dots), then combined layer by layer into phrases: noun phrase NP, prepositional phrase PP, verb phrase VP, sentence S. The tool for describing these combination rules is a \textbf{context-free grammar} (CFG): $G=(N,\Sigma,R,S)$, where $N$ is the set of nonterminals (such as NP, VP), $\Sigma$ is the set of terminals (words), $R$ is the set of rules (such as $\text{S}\to\text{NP VP}$), and $S$ is the start symbol.
+
+Starting from S and repeatedly using rules to expand the leftmost nonterminal until everything has become words is called a \textbf{derivation}, and it corresponds to a parse tree.
+
+\begin{center}
+\begin{tikzpicture}[level distance=1cm,sibling distance=1.6cm,every node/.style={font=\small}]
+\node {S}
+  child {node {NP} child {node {DT} child {node {the}}} child {node {NN} child {node {man}}}}
+  child {node {VP} child {node {Vi} child {node {sleeps}}}};
+\end{tikzpicture}
+\end{center}
+
+\subsection{How bad is ambiguity}
+
+A sentence often has many legal trees. The number of ways to combine $n$ elements pairwise into a binary tree is the \textbf{Catalan number}:
+\[
+C_n=\frac{1}{n+1}\binom{2n}{n}:\quad 1,\ 1,\ 2,\ 5,\ 14,\ 42,\ 132,\ \dots
+\]
+It grows extremely fast. A grammar can only answer ``is this tree legal'', and the broader a grammar's coverage, the more legal trees there are. So we need to \textbf{score} trees.
+
+\subsection{Probabilistic context-free grammars}
+
+A \textbf{probabilistic CFG} (PCFG) gives each rule a probability, and the probabilities of all rules with the same left-hand symbol sum to 1. The probability of a tree is the product of the probabilities of all the rules it uses:
+\[
+P(t)=\prod_{i}q(\alpha_i\to\beta_i).
+\]
+Rule probabilities can be counted from a \textbf{treebank} (a corpus of sentences with hand-annotated parse trees, such as the Wall Street Journal portion of the Penn Treebank, about 40{,}000 training sentences):
+\[
+q(\alpha\to\beta)=\frac{\text{Count}(\alpha\to\beta)}{\text{Count}(\alpha)} .
+\]
+Without a treebank, they can be estimated with the ``inside--outside'' version of the EM algorithm.
+
+\subsection{The CKY algorithm}
+
+How do we find the most probable tree among exponentially many? Dynamic programming once again. First convert the grammar to \textbf{Chomsky normal form}: every rule is either $X\to YZ$ (two nonterminals) or $X\to$ word.
+
+Let $\pi(i,j,X)$ be the highest probability that words $i$ through $j$ form a subtree rooted at $X$.
+\begin{itemize}
+  \item Initialization: $\pi(i,i,X)=q(X\to w_i)$.
+  \item Recursion: fill in the table from short spans to long ones,
+  \[ \pi(i,j,X)=\max_{X\to YZ,\ i\le k<j}\ q(X\to YZ)\cdot\pi(i,k,Y)\cdot\pi(k+1,j,Z). \]
+  In words: try every ``split point'' $k$ and every possible rule, and take the best.
+  \item The answer is $\pi(1,n,S)$; follow the backpointers to recover the whole tree.
+\end{itemize}
+The time complexity is $O(n^3|R|)$. It belongs to the same family of ideas as the Viterbi algorithm in Chapter 7: Viterbi does dynamic programming along a chain, CKY does it over all spans.
+
+\begin{example}
+Grammar: $\text{S}\to\text{NP VP}$ (1.0), $\text{NP}\to\text{DT NN}$ (0.8), $\text{VP}\to\text{Vi}$ (0.3); $\text{DT}\to$ the (1.0), $\text{NN}\to$ man (0.1), $\text{Vi}\to$ sleeps (1.0).
+
+Sentence ``the man sleeps'': $\pi(1,2,\text{NP})=0.8\times1.0\times0.1=0.08$; $\pi(3,3,\text{VP})=0.3\times1.0=0.3$ (the unary rule $\text{VP}\to\text{Vi}$ is applied once more after Vi has been filled in); $\pi(1,3,\text{S})=1.0\times0.08\times0.3=0.024$.
+\end{example}
+
+\subsection{Evaluation}
+
+Break the tree into labeled constituents (such as ``words 1 to 2 are an NP'') and compare them with the gold answer: precision = correct constituents / number of predicted constituents, recall = correct constituents / number of gold constituents, then compute F1.
+
+\subsection{Weaknesses of PCFGs and improvements}
+
+\begin{itemize}
+  \item \textbf{Independence assumptions are too strong}: the choice of each rule ignores the rest of the tree.
+  \item \textbf{Words are ignored}: whether a prepositional phrase attaches to the verb or to the noun depends on the specific words (``eat rice with a spoon'' versus ``eat rice with meat'').
+\end{itemize}
+A \textbf{lexicalized PCFG} labels each node with its ``head word''. Collins (2003) raised precision and recall from about 70--75\% to about 88\%, at the cost of sparser data and slower computation. Adding discriminative reranking and self-training gets to about 92 F1.
+
+\subsection{Neural constituency parsing}
+
+\begin{center}
+\begin{tabular}{p{0.58\linewidth}p{0.3\linewidth}}
+\toprule
+Method & Reported F1\\
+\midrule
+Write the tree as a bracket string and generate it with a sequence-to-sequence model (LSTM / Transformer) & 88.3 / 91.3\\
+Recursive neural network (compositional vector grammar) & 90.4\\
+RNN grammar (based on transition actions) & 91.2\\
+Score every span + greedy top-down & 91.8\\
+Self-attention encoder + CKY (Kitaev \& Klein) & 93.6; with a BERT ensemble up to 95.8\\
+\bottomrule
+\end{tabular}
+\end{center}
+Sequence-to-sequence methods may output ``broken trees'' with unmatched brackets; transition-based methods guarantee a well-formed structure. In addition, large models can generate synthetic parse-tree data from grammar rules for self-training; and in specialized domains such as biomedicine, parsers trained on news perform noticeably worse.
+
+\section{Dependency parsing}
+
+\subsection{Dependency structure}
+
+Instead of phrases, draw directed arcs between words: from the \textbf{head} to the \textbf{dependent}, with the grammatical relation labeled on the arc. For example, in ``Satellites spot whales from space'': spot is the core, satellites is its subject (nsubj), whales is its object (obj), and space modifies spot through the preposition from. Add a dummy ROOT that points to the core word of the sentence, so that every word has exactly one head. The whole thing forms a tree: a single head for each word, connected, and with no cycles.
+
+The idea of dependency has a long history: it goes back to P\={a}\d{n}ini's grammar of Sanskrit in ancient India, to Arabic grammarians, and to Tesni\`ere in the 20th century. It is especially suitable for languages with free word order, and the predicate--argument structure of ``who did what to whom'' is very useful for downstream tasks.
+
+Clues for deciding dependencies: the affinity between a pair of words (``discussion $\to$ issues''), distance (most dependencies are short), what lies in between (dependencies rarely cross a verb or punctuation), and the valency of the head (how many arguments a verb usually takes).
+
+\subsection{Universal Dependencies}
+
+\textbf{Universal Dependencies} (UD) defines a unified annotation standard for over a hundred languages: 37 universal syntactic relations, universal parts of speech and morphological features. By 2022 there were more than 200 treebanks covering more than 130 languages. The English Stanford Dependencies were one of UD's predecessors.
+
+\subsection{Evaluation}
+
+\textbf{UAS}: the fraction of words whose head is correct. \textbf{LAS}: the fraction of words whose head and relation label are both correct.
+
+\subsection{Projectivity}
+
+Lay out the words in order and draw all the arcs above them. If no two arcs cross, the tree is called \textbf{projective}. Long-distance dependencies and free word order produce crossing arcs. The basic methods below only handle projective trees.
+
+\subsection{Transition-based parsing: shift--reduce}
+
+This imitates a person reading a sentence from left to right. The state has three parts: a \textbf{stack}, a \textbf{buffer} (the words not yet read), and the \textbf{set of arcs} drawn so far. At the start the stack holds only ROOT and the buffer is the whole sentence. There are three actions:
+\begin{itemize}
+  \item \textbf{SHIFT}: move the first word in the buffer onto the top of the stack.
+  \item \textbf{LEFT-ARC}: the word on top of the stack is the head of the word just below it; draw the arc and pop the second word.
+  \item \textbf{RIGHT-ARC}: the second word on the stack is the head of the top word; draw the arc and pop the top word.
+\end{itemize}
+It ends when the buffer is empty and only ROOT remains on the stack. A sentence of $n$ words needs exactly $2n$ steps ($n$ shifts and $n$ arcs), so this is \textbf{linear time}.
+
+\begin{example}
+``I ate fish'':
+\begin{center}
+\small
+\begin{tabular}{llll}
+\toprule
+Stack & Buffer & Action & New arc\\
+\midrule
+{[}ROOT{]} & I ate fish & SHIFT &\\
+{[}ROOT, I{]} & ate fish & SHIFT &\\
+{[}ROOT, I, ate{]} & fish & LEFT-ARC & ate $\to$ I (nsubj)\\
+{[}ROOT, ate{]} & fish & SHIFT &\\
+{[}ROOT, ate, fish{]} & & RIGHT-ARC & ate $\to$ fish (obj)\\
+{[}ROOT, ate{]} & & RIGHT-ARC & ROOT $\to$ ate (root)\\
+{[}ROOT{]} & & Done &\\
+\bottomrule
+\end{tabular}
+\end{center}
+3 words, 6 steps.
+\end{example}
+
+Which action to take at each step is decided by a \textbf{classifier}. Training needs an ``oracle'' that turns the gold tree into the gold sequence of actions, so a sentence of $n$ words provides about $2n$ training examples.
+
+\begin{itemize}
+  \item Traditional methods (MaltParser) used hand-written templates to generate millions of sparse features: the word on top of the stack, the part of speech of the first word in the buffer, the labels of existing children, \dots
+  \item \textbf{Chen \& Manning (2014)} replaced them with a small feedforward neural network whose inputs are dense vectors for words, parts of speech and relation labels. It was both fast and accurate, and is the landmark work that brought neural networks into parsing.
+  \item Later improvements: deeper networks, beam search, global normalization (Google's SyntaxNet).
+\end{itemize}
+Non-projective cases can be ignored, handled by post-processing, handled by adding a SWAP action, or handled by switching to graph-based methods.
+
+\subsection{Graph-based parsing}
+
+Instead of building the tree step by step, score \textbf{all possible arcs} at once and then find the tree with the highest total score:
+\[
+Y^*=\argmax_{Y}\sum_{e\in Y}\text{score}(e).
+\]
+This is exactly the \textbf{maximum spanning tree} problem from graph theory, solved with the Chu--Liu/Edmonds algorithm, and it can handle non-projective trees.
+
+\begin{mentors}
+\Manning Dependency parsing is one of the directions I have invested in most: Stanford Dependencies, the Universal Dependencies (UD) project, and the neural dependency parser I built with Danqi Chen. I have always believed that even in the era of large models, explicit syntactic structure still has value: it lets us test whether a model really understood a sentence, and it is very useful for low-resource languages and in settings that need interpretability.
+
+\Hinton I lean more toward letting the network discover structure for itself, rather than having people prescribe the shape of the tree. Transformers learn a good deal of syntactic relations without any syntactic supervision, which shows that structure can be the result of learning and need not be an input.
+
+\LeCun A parse tree is a \textbf{hierarchical representation}. I believe hierarchical representations are essential to intelligence, whether in vision (edges $\to$ textures $\to$ parts $\to$ objects) or in planning (big goal $\to$ subgoals $\to$ actions). The hierarchical structure linguists have found in language is a good reminder: a good model should be able to represent the world at multiple levels of abstraction.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Constituency parsing: CFG $\to$ PCFG; CKY dynamic programming finds the best tree in $O(n^3|R|)$ time; evaluated with constituent F1.
+  \item Lexicalization, reranking and neural encoders gradually raised F1 from about 75 to over 95.
+  \item Dependency parsing: head--dependent arcs between words; UD provides unified annotation across many languages; evaluated with UAS / LAS.
+  \item Shift--reduce: linear time, with a classifier choosing the actions (Chen \& Manning 2014 used a neural network).
+  \item Graph-based: score all arcs and find the maximum spanning tree; can handle non-projective structures.
+\end{itemize}
+\end{summarybox}
+
+\source{L22 Constituency parsing (3/16)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L22-constituency-parsing.pdf}
+\source{L22 Dependency parsing (3/16)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L22-dependency-parsing.pdf}

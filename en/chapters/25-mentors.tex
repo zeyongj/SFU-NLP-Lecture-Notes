@@ -1,0 +1,50 @@
+\chapter{Closing Assessment from the Three ``Mentors''}
+\label{ch:mentors}
+
+A reminder once more: this chapter is a synthesized commentary written from the published research and publicly expressed views of Manning, Hinton and LeCun. It is not their own assessment of these two courses.
+
+\section{Three Threads, Three Perspectives}
+
+Looking back over the two courses, we can see three threads that run all the way through. The three researchers happen to each represent one way of looking at them.
+
+\subsection{Thread One: Representation}
+
+From one-hot vectors to word2vec, to the contextual vectors of ELMo and BERT, to the high-dimensional representations inside large models, the whole course has been answering the question ``how do we represent language with vectors?''
+
+\begin{itemize}
+  \item \Hinton This is the ``distributed representation'' I have been talking about for forty years. Concepts are not stored in symbols but in the activation patterns of a large number of features. Today's large models prove how powerful this idea is when the scale is large enough.
+  \item \Manning I agree about the power of representation learning, but I would push further: which linguistic structures are encoded in these vectors? Our probing studies and attention analyses show that models learn quite a lot of syntax and semantics, but not always in the way we expect.
+  \item \LeCun A good representation should throw away unpredictable details and keep predictable structure. This is the starting point of my JEPA proposal: make predictions in representation space, not in the raw data space.
+\end{itemize}
+
+\subsection{Thread Two: Objectives}
+
+Predicting the next word, filling in blanks, ranking by preference, verifiable rewards: the training objective decides what a model learns.
+
+\begin{itemize}
+  \item \LeCun Self-supervision is the right foundation. But the objective ``predict the next word'' has limits of its own: it only works on discrete symbols, and autoregressive generation accumulates errors. I believe new architectures will appear in the next few years that make this generation of LLMs look outdated.
+  \item \Hinton I disagree with the claim that it is ``just predicting the next word''. To predict the next word really well, you have to understand what was said before. What a model learns in order to predict well is far more than the name of the task suggests.
+  \item \Manning From a linguistic point of view, predicting the next word does force a model to learn syntax, semantics and even pragmatics. But I also believe that pure text prediction lacks grounding and communicative intent, and that is the gap that post-training, multimodal and agent research has to fill.
+\end{itemize}
+
+\subsection{Thread Three: Scale and Verification}
+
+Scaling laws, test-time compute, formal proofs, jailbreaks and evaluation.
+
+\begin{itemize}
+  \item \Hinton Capabilities have grown with scale faster than I expected, which is both exciting and worrying to me. We need to put more resources into understanding and controlling these systems.
+  \item \LeCun I am more optimistic in my assessment of the risks, because I believe current LLMs are still far from human-level intelligence: they lack an understanding of the physical world, persistent memory, and the ability to reason and plan. As long as we design systems to be objective-driven and equipped with guardrails, we can keep them controllable.
+  \item \Manning As an educator, what I care about most is whether students can \textbf{verify} a model's output. Whether through formal proofs, careful error analysis, or retrieving and citing sources, verifiability is the key to making language technology reliable.
+\end{itemize}
+
+\section{Advice for the Reader}
+
+Putting the three views together gives a suggested learning path:
+
+\begin{enumerate}
+  \item \textbf{Build solid foundations}: probability, linear algebra, gradient descent (Chapter 1), and the ``classic'' methods of language models, classification and word vectors (Chapters 3--6). New models keep appearing, but these foundations will still be useful ten years from now.
+  \item \textbf{Implement a small model yourself}: from an n-gram model to a small Transformer, write the training loop on your own. Watching the loss curve go down builds more intuition than reading ten papers.
+  \item \textbf{Learn to do analysis}: the methodology of Chapter 18 is what separates ``getting a number'' from ``doing research''.
+  \item \textbf{Look beyond language}: grounding, multimodality, action (Chapters 22 and 24). Language is a window for understanding the world, but it is not the world itself.
+  \item \textbf{Stay critical}: about a model's output, about a paper's conclusions, and about the views of these three mentors, keep asking ``under what conditions does this hold?''
+\end{enumerate}

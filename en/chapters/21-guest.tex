@@ -1,0 +1,94 @@
+\chapter{Guest Lectures: AI for Mathematics and Jailbreaking Models}
+\label{ch:guest}
+
+The class on March 25 had two researchers each present one topic. They look unrelated, but both are really answering the same question: \textbf{how can we confirm that a language model's output is reliable?} AI for mathematics ``verifies'' with formal proofs; safety research ``tests'' with attacks and evaluations.
+
+\section{Doing mathematics with AI (Mike Lu)}
+
+\begin{intuition}
+Why do AI researchers like so much to have models do math and write code? Because these are good representatives of complex reasoning, and they are \textbf{easy to grade}: a math answer can be checked directly, and code can be run against tests. By contrast, writing a good mystery novel or composing a good piece of music is very hard to score automatically.
+\end{intuition}
+
+\subsection{How to train a math model}
+
+The recipe is ``a base model + two ingredients + a lot of engineering'':
+\begin{itemize}
+  \item \textbf{Supervised fine-tuning} (slogan: ``good data is everything''): math web pages, problems with detailed worked solutions, solutions with tool calls. The problem is that detailed steps are expensive; can we learn from final answers alone?
+  \item \textbf{Reinforcement learning} (slogan: ``verifiability is everything''): use only the problems and the reference answers. The model writes its answer in a prescribed format (for example \verb|\boxed{-5, 1, 4}|), which is compared with the reference answer to give a reward, and it is optimized with GRPO (Chapter 16).
+\end{itemize}
+
+\subsection{Why proofs are hard}
+
+The core of advanced mathematics is \textbf{proof}, not computing a number. LLMs do very well at the high-school level but struggle at the research level. There are three reasons: proofs are the core of research mathematics; training data for advanced mathematics is scarce; and proofs cannot be reliably checked by ``comparing answers'', so reinforcement learning breaks down.
+
+\subsection{Formalization: letting computers check proofs}
+
+A \textbf{proof assistant} (such as Lean) is a programming language: mathematical statements and proofs are written as code, and if it compiles, the proof is completely correct logically. Combining an LLM with a formal system gives a \textbf{reliable feedback signal}. Two main tasks:
+\begin{itemize}
+  \item \textbf{Autoformalization}: translating statements in natural language into a formal language.
+  \item \textbf{Theorem proving}: generating formal proofs that pass the check. Example: ``there are infinitely many primes''.
+\end{itemize}
+
+\subsection{Retrieval matters too: Lean Finder}
+
+Formal proofs need to cite an existing library of theorems (Lean's Mathlib has more than 300{,}000 statements). Earlier work assumed the model had ``memorized'' the whole library, which is unrealistic. The speaker's work Lean Finder encodes both the statements in the library and the user's question (for example ``which theorem says $x \bmod x=0$?'') as vectors and retrieves with cosine similarity (the dense retrieval of Chapter 20). It improves the prover's performance and is actually used by mathematicians.
+
+\subsection{Key points}
+
+The bottlenecks for LLMs doing advanced mathematics are scarce data and proofs that are hard to verify; formal systems provide a precise verification signal; expert iteration and reinforcement learning both benefit from verifiability. The long-term goal is to connect natural-language reasoning with formal verification. (DeepSeekMath-V2 in Chapter 24 takes a different route: training an LLM verifier.)
+
+\section{Jailbreaking large models (Jialin Song)}
+
+\begin{intuition}
+Chapter 15 explained that post-training teaches a model to refuse harmful requests. But this layer of ``safety alignment'' is not solid. A \textbf{jailbreak} means using a specially designed input to make a model output content it should have refused. Jailbreaks are studied not to do harm, but to find the holes and patch them, just like ``red teaming'' in cybersecurity.
+\end{intuition}
+
+\subsection{Three research directions}
+
+Attack (finding ways around the safety mechanisms), defense (strengthening alignment or detecting harmful inputs and outputs), and evaluation (reliably measuring attack success rates and model safety).
+
+\subsection{How attack methods evolved}
+
+\begin{itemize}
+  \item \textbf{Hand-written prompts}: role-play, ``ignore the previous instructions'' and so on; these rely on human creativity.
+  \item \textbf{GCG}: use gradient-based optimization to append a string of ``adversarial suffix'' after the question, with the goal of maximizing the probability that the model says the target response. These suffixes look like gibberish, but they often transfer to other models.
+  \item \textbf{AutoDAN}: without looking inside the model, use a genetic algorithm to let a population of prompts ``mutate'' and ``cross over'', keeping those with high success rates; it produces prompts that look human-written and are stealthier.
+  \item \textbf{Crescendo}: a multi-turn attack that starts from a harmless topic and steers the conversation step by step; single-turn detection has a hard time catching it.
+\end{itemize}
+
+\subsection{Defense methods}
+
+\begin{itemize}
+  \item \textbf{Inference-time defenses}: filter at the input or output side, for example by checking with an external classifier.
+  \item \textbf{Training-time defenses}: use preference data to strengthen the ability to refuse.
+  \item \textbf{The finding of ``shallow alignment''}: research shows that alignment often relies only on surface word patterns; rephrase the request or spread the intent across several turns of conversation, and the model may stop refusing. Alignment needs to go ``deeper''.
+  \item \textbf{SmoothLLM}: apply several random perturbations to the input (changing characters, paraphrasing) and query the model with each; if the answers differ a lot, the input is considered suspicious. It does not rely on a keyword list and can be wrapped around any model.
+\end{itemize}
+
+\subsection{Why evaluation is hard}
+
+Most benchmarks are single-turn and static, and may underestimate the risk; the judges that decide ``did the jailbreak succeed'' (classifiers or LLMs) are themselves inconsistent. Common tools: \textbf{HarmBench} (a standardized red-teaming framework), \textbf{Llama Guard} (a safety classifier built specifically to check inputs and outputs), \textbf{StrongREJECT} (fine-grained scoring that can detect ``partial leakage''). The speaker's \textbf{MultiBreak} is a large-scale multi-turn jailbreak benchmark with about 10{,}000 adversarial prompts, more than 2{,}600 harmful intents and 26 safety categories, using an active-learning loop to generate and improve the prompts.
+
+\subsection{Future directions}
+
+Multimodal jailbreaks (harmful intent spread across images and text), agent safety (tool-using agents may cause delayed, indirect harm over long tasks); attacks are becoming adaptive and automated, defenses need semantic alignment at the level of the whole conversation, and evaluation needs more realistic multi-turn, multimodal benchmarks.
+
+\begin{mentors}
+\Manning Both lectures point to the central question of ``verifiability''. In mathematics we are lucky to have perfect verifiers; in safety we do not, and can only approach it through continual attack, defense and evaluation. As researchers, we should stay skeptical of ``the model says it did it'' and keep striving for ``we can prove it did it''.
+
+\Hinton Jailbreak research makes me more worried: if we cannot reliably make even today's relatively simple systems follow the rules, the problem will only get harder when systems become smarter than us. That does not mean we should stop the research; it means safety research needs more resources and more attention.
+
+\LeCun My view of AI risk is much more optimistic than Hinton's. Jailbreaks show that current LLMs are ``uncontrollable'', and that is precisely because their behavior comes from statistical imitation, not from optimizing objectives under constraints. The ``objective-driven'' systems I advocate have guardrails that cannot be bypassed built into their design. As for mathematics, formal proof is an excellent example of making machine reasoning reliable.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Math and code are good testbeds for reasoning because their results are verifiable; reinforcement learning depends on verifiability.
+  \item Proofs are hard to check automatically; formal proof assistants (Lean) provide precise feedback; retrieving from the theorem library is just as crucial.
+  \item Jailbreaks: hand-written prompts $\to$ gradient-based suffixes (GCG) $\to$ genetic algorithms (AutoDAN) $\to$ multi-turn (Crescendo).
+  \item Defenses: filtering, alignment training, perturbation-consistency checks (SmoothLLM); evaluation needs multi-turn, multimodal benchmarks and reliable judges.
+\end{itemize}
+\end{summarybox}
+
+\source{Mike Lu: Intro to AI for Mathematics (3/25)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-25-MikeLu-AIMath.pdf}
+\source{Jialin Song: LLM Jailbreak (3/25)}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-25-JialinSong-LLMJailbreak.pdf}

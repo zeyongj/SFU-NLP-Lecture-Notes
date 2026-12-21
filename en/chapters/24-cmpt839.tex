@@ -1,0 +1,231 @@
+\chapter{CMPT 839: A Reader's Guide to Advanced Natural Language Processing}
+\label{ch:839}
+
+\section*{First, a note on where the material comes from}
+
+The CMPT 839 course web page (Spring 2026) only lists the topic and the readings for each class. It \textbf{does not post lecture notes or slides}. So this chapter is not a set of class notes. It is a reader's guide that ``reads the papers along the course schedule'':
+
+\begin{itemize}
+  \item For classes that have readings, the content comes from the abstracts and public content of those papers (the paper names are given, and the links are in Appendix B).
+  \item For classes with no readings, if Part II has already covered the topic, I point you back to the matching chapter.
+  \item For the few classes that have no readings and are not covered in Part II either (interpretability, token-free models, vision--language--action models), I wrote short gray ``Background'' boxes. \textbf{The content of these boxes is not course material}. It is only a general introduction to help you understand the topic.
+\end{itemize}
+The project proposals, the midterm presentations, the final presentations and the two guest lectures have no public material, so I do not take notes on them.
+
+The course schedule at a glance:
+
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+Date & Topic & Where in these notes\\
+\midrule
+1/5 & Introduction and NLP review & \S\ref{sec:839-intro}\\
+1/7 & Modern LLMs & \S\ref{sec:839-modern}\\
+1/12 & Training LLMs (fine-tuning) & \S\ref{sec:839-ft}\\
+1/14 & Training LLMs (post-training) & \S\ref{sec:839-post}\\
+1/19 & Prompting, decoding and inference & \S\ref{sec:839-noread}\\
+1/21 & Efficient LLMs: pruning, quantization, distillation & \S\ref{sec:839-eff}\\
+1/26 & Retrieval & \S\ref{sec:839-noread}\\
+1/28 & Reasoning & \S\ref{sec:839-reason}\\
+2/2 & Evaluation and benchmarks & \S\ref{sec:839-noread}\\
+2/4 & Model analysis and interpretability & \S\ref{sec:839-interp}\\
+2/23 & State space models & \S\ref{sec:839-ssm}\\
+2/25 & Token-free models & \S\ref{sec:839-tokenfree}\\
+3/2, 3/4 & Multimodal models I, II & \S\ref{sec:839-noread}\\
+3/16 & LLM agents & \S\ref{sec:839-noread}\\
+3/18 & Vision--language--action models & \S\ref{sec:839-vla}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{Introduction and NLP review (1/5)}
+\label{sec:839-intro}
+
+The readings are the introduction to large models from Stanford's CS324 and the original Transformer paper (Chapter 10). The key points of the CS324 introduction:
+\begin{itemize}
+  \item A \textbf{language model} is a probability distribution over sequences of tokens. A good model needs both grammatical ability and world knowledge.
+  \item \textbf{Autoregressive}: it generates one word at a time using the chain rule. \textbf{Temperature} controls the randomness: at 0 it always picks the most likely word, at 1 it samples from the model's distribution, and higher values push it toward uniformly random choices.
+  \item \textbf{Information theory}: Shannon's entropy is the average number of bits needed to encode a distribution. Cross-entropy is the cost of encoding the true distribution $p$ using a model $q$, and it is never smaller than the entropy. So a better language model can estimate ``the entropy of English'' more precisely. Shannon himself played a ``guessing game'' in which people guessed the next letter.
+  \item \textbf{History}: language models first appeared as part of the ``noisy channel model'' in speech recognition and machine translation. N-grams are cheap but cannot look far back. Neural language models solved the sparsity problem. Transformers are easy to parallelize and became the mainstream.
+  \item \textbf{Capabilities and risks}: scale brings abilities such as in-context learning. The risks include confidently giving wrong answers, social bias, harmful content, misinformation, data poisoning (placing specific documents on the web to manipulate a model), copyright, training cost and environmental impact, and a monopoly by a few companies.
+\end{itemize}
+
+\section{Modern LLMs (1/7)}
+\label{sec:839-modern}
+
+The three required papers happen to represent three ``levels of openness'':
+
+\paragraph{LLaMA (Meta, 2023)} 7 billion to 65 billion parameters, trained only on public data (about 1.4 trillion tokens). The paper's central argument is that, for a given inference budget, \textbf{training a smaller model on more data} is the better deal. The 13-billion-parameter LLaMA beats the 175-billion-parameter GPT-3 on most benchmarks. Its architecture is the ``modern recipe'' from Chapter 14: pre-normalization with RMSNorm, SwiGLU, and RoPE. Its open weights gave rise to a large amount of academic research and many open-source models.
+
+\paragraph{DeepSeek-V3 (2024)} A mixture-of-experts model with 671 billion total parameters, of which only about 37 billion are activated for each token. Key techniques: multi-head latent attention (MLA), expert load balancing without an auxiliary loss, multi-token prediction, and low-precision FP8 training. It was trained on about 14.8 trillion tokens, and the paper reports a total training cost of about 2.8 million H800 GPU hours, far below common estimates for models of the same class. It is also the base model for DeepSeek-R1 in Chapter 16.
+
+\paragraph{Olmo 3 (Ai2, 2025)} A ``fully open'' model at two sizes, 7 billion and 32 billion parameters. It releases not only the weights but the entire ``model flow'': every training stage, every checkpoint, every dataset and all dependencies. The authors call the flagship, Olmo 3 Think 32B, the strongest fully open ``thinking model'' at the time. Chapter 16 described its training stages.
+
+\paragraph{One common thread} From LLaMA's ``open weights'' to Olmo's ``open everything'', open models let the academic community study the training process of large models itself, not just use the results.
+
+\section{Training LLMs: fine-tuning (1/12)}
+\label{sec:839-ft}
+
+\paragraph{A survey of PEFT (Han et al., 2024)} It sorts parameter-efficient fine-tuning into four kinds: \textbf{additive} (adding new parameters, such as Adapters and soft prompts), \textbf{selective} (tuning only a subset of the existing parameters), \textbf{reparameterized} (such as LoRA, which writes the update in a low-rank form) and \textbf{hybrid}. It also discusses the cost of deploying PEFT in real systems. Chapter 13 already introduced most of these methods.
+
+\paragraph{A unified view of parameter-efficient transfer learning (He et al., 2022)} This paper has a beautiful insight: Adapters, prefix tuning and LoRA look very different, but they can all be written as \textbf{adding a modification to the hidden state}:
+\[ \bm h\leftarrow\bm h+\Delta\bm h . \]
+They differ only along four design dimensions: the functional form of the modification, how it is inserted (sequential or parallel), which position it modifies (attention or the feed-forward network), and how the modification is combined back in (added directly or weighted). Within this framework, the authors combined the pieces into new variants that work better (such as a parallel Adapter on the feed-forward layer).
+
+\begin{mentors}[title={Something to think about while reading this section}]
+Why can ``adding a small modification to the hidden state'' teach a model a new task? How does this connect to the ``low-rank'' assumption behind LoRA in Chapter 13?
+\end{mentors}
+
+\section{Training LLMs: post-training (1/14)}
+\label{sec:839-post}
+
+\paragraph{A survey of post-training (2025)} There are three kinds of post-training strategy: \textbf{fine-tuning}, \textbf{reinforcement learning} and \textbf{test-time scaling}. Their job is to improve knowledge, reasoning and factual accuracy, and to make the model follow user intent and ethical requirements. The main challenges: \textbf{catastrophic forgetting} (learning a new skill and forgetting an old one), \textbf{reward hacking} (the model exploits loopholes in the reward signal), and the cost trade-offs of inference-time compute.
+
+\paragraph{InstructGPT and DeepSeek-R1} These are the landmark works for RLHF and RLVR respectively. See Chapters 15 and 16.
+
+\section{Classes with only a topic}
+\label{sec:839-noread}
+
+The following classes have no readings on the web page, but Part II already has matching content that you can review alongside:
+\begin{itemize}
+  \item \textbf{Prompting, decoding and inference (1/19)}: for decoding strategies see Chapter 9; for prompting, chain of thought and self-consistency see Chapter 13; for the KV cache see Chapter 14; for test-time compute see Chapter 17.
+  \item \textbf{Retrieval (1/26)}: see Chapter 20.
+  \item \textbf{Evaluation and benchmarks (2/2)}: see Chapters 12 and 18.
+  \item \textbf{Multimodal models I, II (3/2, 3/4)}: see Chapter 22.
+  \item \textbf{LLM agents (3/16)}: see the end of Chapter 20, and Agent0 in \S\ref{sec:839-reason} of this chapter.
+\end{itemize}
+
+\section{Efficient LLMs (1/21)}
+\label{sec:839-eff}
+
+\subsection{Why inference is expensive}
+
+Lilian Weng's blog sums up two reasons: \textbf{large memory} (the parameters and the intermediate states all have to sit in GPU memory, and with long contexts and large batches the KV cache can even be larger than the model itself), and \textbf{autoregressive decoding is hard to parallelize} (only one word can be generated at a time).
+
+\subsection{Five kinds of speed-up methods}
+
+\begin{enumerate}
+  \item \textbf{Distillation}: the student model imitates the teacher's output distribution, ``softened'' at a high temperature $T$, usually plus the ordinary cross-entropy:
+  \[ \mathcal L=\mathcal L_{\text{distill}}\big(\softmax(\bm z_t/T),\softmax(\bm z_s/T)\big)+\lambda\,\mathcal L_{\text{CE}}(\bm y,\bm z_s). \]
+  DistilBERT has about 40\% fewer parameters, keeps about 97\% of the performance, and is about 60\% faster.
+  \item \textbf{Quantization}: store numbers as low-precision integers. \textbf{Post-training quantization} (PTQ) is cheap; \textbf{quantization-aware training} (QAT) is better but more expensive. The hard part is that the activations of large models contain ``outliers'' about 100 times larger than usual. Remedies: LLM.int8() keeps the outlier dimensions in 16 bits and uses 8 bits for the rest; GPTQ uses second-order information so that each layer's output error after quantization is as small as possible; SmoothQuant moves the ``difficulty'' of the activations onto the weights, channel by channel.
+  \item \textbf{Pruning}: train $\to$ prune $\to$ retrain. Pruning by weight magnitude is a strong baseline. Unstructured pruning rarely speeds things up on real hardware; structured pruning is more practical.
+  \item \textbf{Sparsity}: for example 2:4 sparsity (2 of every 4 consecutive numbers are 0), which NVIDIA's A100 supports with dedicated hardware; mixture of experts (MoE) activates only some of the experts.
+  \item \textbf{Architecture optimization}: sparse attention (looking only at a local or fixed pattern), recurrence (Transformer-XL), low-rank projection (Linformer), multi-query attention (sharing keys and values to shrink the KV cache), kernel-method approximations (Performer), and adaptive computation (early exit for each token).
+\end{enumerate}
+
+\subsection{A survey of efficient Transformers (Tay et al., 2020)}
+
+It systematically organizes the methods for reducing the quadratic complexity of self-attention: fixed patterns (blocks, strides), learnable patterns (clustering, hashing), external memory, low rank, kernel methods, recurrence, and downsampling.
+
+\subsection{UniMem: a unified view of long context}
+
+The many methods for handling long text used to be developed separately. UniMem views them all as ``adding memory to an LLM'' and describes them along four dimensions: \textbf{memory management, writing, reading, and injection}. Within this framework it restates 16 existing methods, analyzes four representative ones (Transformer-XL, Memorizing Transformer, RMT, Longformer), and combines them into a new method, UniMix, which gets clearly lower perplexity on long text.
+
+\subsection{LoLCATs: ``linearizing'' attention}
+
+\textbf{Linear attention} replaces softmax attention with a form that can be accumulated step by step in order, so the computation grows linearly with length. But training a linear-attention model from scratch is very expensive, and simply swapping it in hurts quality. LoLCATs ``converts'' a trained Transformer into a linear-attention model in two steps:
+\begin{enumerate}
+  \item \textbf{Attention transfer}: train the linear attention to imitate the outputs of the original softmax attention (minimizing the mean squared error).
+  \item \textbf{LoRA patching}: use low-rank adaptation to correct the remaining error.
+\end{enumerate}
+Using only 0.2\% of the parameters and 0.4\% of the training tokens of earlier methods, it raised 5-shot MMLU on Llama 3 8B by more than 20 points, and it was the first to linearize models with 70 billion and 405 billion parameters.
+
+\section{Reasoning (1/28)}
+\label{sec:839-reason}
+
+\paragraph{DeepSeekMath-V2: self-verifying mathematical reasoning} Rewarding only a correct final answer has two problems: a correct answer may be a lucky guess with wrong logic, and theorem proving has no ``numerical answer'' at all. Their approach:
+\begin{enumerate}
+  \item Train an \textbf{LLM verifier} that checks whether a proof is accurate and whether the reasoning is faithful.
+  \item Use the verifier as the reward model to train a \textbf{proof generator}, encouraging it to find and fix as many problems in its own proof as it can before finalizing it.
+  \item As the generator gets stronger, scale up the verification compute to automatically label new, hard-to-verify proofs, and use them as training data for the verifier, so the verifier always stays ``one step ahead''.
+\end{enumerate}
+With test-time scaling added, the model reached gold-medal level at IMO 2025 and CMO 2024, and scored 118/120 on Putnam 2024. Compared with the formal route in Chapter 21, this is a route that ``uses the LLM itself as the verifier''.
+
+\paragraph{Agent0: a self-evolving agent with zero data} Training agents with reinforcement learning usually needs human-curated data. Agent0 initializes two agents from the same base model: a \textbf{curriculum agent} keeps posing harder ``frontier'' problems, and an \textbf{executor agent} solves them with the help of external tools. The stronger the executor gets, the more complex and tool-dependent the problems the curriculum agent has to pose, forming a self-reinforcing loop. Without any human data, Qwen3-8B-Base improved by 18\% on mathematical reasoning and 24\% on general reasoning.
+
+\begin{mentors}[title={Something to think about while reading this section}]
+Both papers tackle the question ``where does the training signal come from'': one has the model act as its own judge, the other has the model set its own problems. What are the risks of each? (Hint: what if the judge itself makes mistakes? Might the problem-setter pose problems that are ``easy to score points on''?)
+\end{mentors}
+
+\section{Model analysis and interpretability (2/4)}
+\label{sec:839-interp}
+
+\begin{background}
+Interpretability research tries to answer: what has the model actually learned inside, and how does it arrive at its answers? Common methods include:
+\begin{itemize}
+  \item \textbf{Probing}: train a very small classifier on the model's hidden vectors and see whether it can read out information such as part of speech or syntactic depth. If it can, that information is encoded inside.
+  \item \textbf{Attention analysis}: look at what the attention heads attend to (Chapter 10 mentioned that some heads specialize in tracking syntactic relations), but attention weights are not necessarily an ``explanation''.
+  \item \textbf{Attribution methods}: compute how much each input word contributes to the output, for example with gradient-based methods.
+  \item \textbf{Behavioral testing}: like CheckList in Chapter 18, design targeted inputs to test specific abilities.
+  \item \textbf{Mechanistic interpretability}: try to find the neurons or ``circuits'' that carry out a specific function, or use sparse autoencoders to pull apart features that are tangled together.
+\end{itemize}
+\end{background}
+
+\section{State space models (2/23)}
+\label{sec:839-ssm}
+
+\subsection{Motivation}
+
+Transformer attention grows with the square of the length. RNNs are linear but cannot be trained in parallel (Chapter 8). Can we get the best of both?
+
+\subsection{Starting from a simple linear recurrence}
+
+The \textbf{state space model} (SSM) comes from control theory. After discretization, its form looks a lot like an RNN with no nonlinearity:
+\[
+\bm h_t=\bar A\bm h_{t-1}+\bar B x_t,\qquad y_t=C\bm h_t .
+\]
+Because it is \textbf{linear}, we can unroll the recurrence:
+\[
+y_t=C\bar B x_t+C\bar A\bar B x_{t-1}+C\bar A^2\bar B x_{t-2}+\cdots
+\]
+This is exactly a \textbf{convolution} of the input sequence with a fixed ``kernel'' $(C\bar B,\ C\bar A\bar B,\ C\bar A^2\bar B,\dots)$. So: \textbf{during training} the whole sequence can be computed in parallel in one go as a convolution; \textbf{during inference} it can be updated step by step like an RNN, with a fixed amount of computation per step and no KV cache.
+
+\begin{example}
+The scalar case: $\bar A=0.5$, $\bar B=1$, $C=1$, input $x=(1,0,0,2)$. The recurrence: $h_1=1$, $h_2=0.5$, $h_3=0.25$, $h_4=0.125+2=2.125$. Using the kernel $(1,0.5,0.25,0.125)$ we compute $y_4=1\times2+0.5\times0+0.25\times0+0.125\times1=2.125$, the same result. $\bar A<1$ means the earlier an input is, the smaller its influence. This is the model's ``memory decay''.
+\end{example}
+
+\subsection{Mamba: selective memory}
+
+The problem with an ordinary SSM is that the parameters $\bar A,\bar B,C$ are the same for every input, so it cannot decide based on content that ``this word should be remembered and that word can be forgotten''. \textbf{Mamba} (Gu \& Dao, 2023) makes these parameters (and the discretization step size $\Delta$) \textbf{depend on the current input}. This is called a \textbf{selective} SSM, and it amounts to giving the SSM a gating ability similar to an LSTM's. The cost is that it can no longer be written as a fixed convolution, so the authors designed a parallel scan algorithm tailored to GPUs. The result: computation grows linearly with length, inference throughput is about 5 times that of a Transformer, and Mamba-3B matches Transformers twice its size. BarcodeMamba+ in Chapter 22 uses this kind of model.
+
+\subsection{Hyena: replacing attention with long convolutions}
+
+\textbf{Hyena} (Poli et al., 2023) replaces attention with two parts: \textbf{implicitly parameterized long convolutions} (the kernel is generated by a small network and can be as long as the sequence) and \textbf{data-controlled gating} (element-wise multiplication). On language modeling at length 2K, it was the first attention-free model to reach Transformer quality, with about 20\% less training compute; at length 64K it is about 100 times faster than optimized attention.
+
+\section{Token-free models (2/25)}
+\label{sec:839-tokenfree}
+
+\begin{background}
+The subword tokenizer of Chapter 10 is fixed separately \textbf{before} the model is trained, and it has quite a few side effects: it handles spelling mistakes, rare languages, numbers and code poorly; the same meaning gets cut into pieces of very different lengths in different languages, which makes costs unfair; and the model ``cannot see'' the letters inside a word (which is why early large models could not count how many letter r's a word has).
+
+\textbf{Token-free models} work directly on characters or bytes (in UTF-8 each character is 1 to 4 bytes, and the vocabulary has only 256 entries). The difficulty is that sequences become several times longer, so computation goes up sharply. Representative ideas include ByT5, trained directly on bytes; CANINE, which first downsamples the character sequence; MegaByte, which splits bytes into patches and processes them with a large and a small model at two levels; and the Byte Latent Transformer, which groups bytes dynamically according to how ``hard to predict'' the next byte is. They are closely related to the research on efficient architectures in this chapter.
+\end{background}
+
+\section{Vision--language--action models (3/18)}
+\label{sec:839-vla}
+
+\begin{background}
+\textbf{Vision--language--action models} (VLA) take the vision-language models of Chapter 22 one step further: the input is camera images plus a natural-language instruction (``put the red cup in the drawer''), and the output is the robot's \textbf{actions} (arm movements, opening and closing the gripper). A common approach is to discretize actions into ``tokens'' too, and have a pretrained vision-language model generate actions the way it generates text, so that common sense learned from the web transfers to robot control (as in work such as RT-2 and OpenVLA). The challenges include: real robot data is expensive and scarce, actions need high frequency and high precision, safety, and how to generalize to environments never seen before. It follows on directly from the research on agents in Chapter 20 and on semantic maps for robots in Chapter 22.
+\end{background}
+
+\begin{mentors}
+\Manning The CMPT 839 syllabus reflects the landscape of NLP research in 2026 very well: half of it is about ``how to train LLMs better and more cheaply'', and half is about ``how to connect language to reasoning, action and the physical world''. For graduate students, the most important thing is to learn to keep asking while reading a paper: is this improvement a genuinely new capability, or better engineering? Under what conditions does it hold?
+
+\Hinton The revival of state space models and linear attention is very interesting: a research field often goes around in a circle and comes back to old ideas, only this time with better hardware and better training tricks. One more point: DeepSeekMath-V2 and Agent0 both have the model produce its own training signal, which means that a model's progress may be less and less limited by human data. That is exactly what I think needs to be taken seriously.
+
+\LeCun I am very glad to see VLA and robots appear in the syllabus of an NLP course. But I will repeat my view: treating actions as tokens and generating them autoregressively is only a first step. A system that can really act in the physical world needs to predict the consequences of its actions in an abstract representation space, and then plan. A language model is a powerful component, but it is not the whole thing.
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item Modern LLMs: LLaMA (open weights, a small model on lots of data), DeepSeek-V3 (large-scale MoE, low-cost training), Olmo 3 (fully open).
+  \item The unified view of PEFT: they all add a modification $\Delta\bm h$ to the hidden state.
+  \item Efficient LLMs: distillation, quantization (handling outliers), pruning, sparsity / MoE, efficient attention; UniMem unifies long-context methods; LoLCATs linearizes cheaply.
+  \item Reasoning: self-verification (DeepSeekMath-V2), zero-data self-evolution (Agent0).
+  \item State space models: linear recurrence = convolution, so they can be trained in parallel and run recurrently at inference; Mamba makes the parameters depend on the input; Hyena uses long convolutions + gating.
+\end{itemize}
+\end{summarybox}
+
+\source{CMPT 839 course web page (Spring 2026)}{https://angelxuanchang.github.io/cmpt839/sp2026}

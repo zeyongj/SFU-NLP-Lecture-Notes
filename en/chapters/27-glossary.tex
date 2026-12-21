@@ -1,0 +1,82 @@
+\chapter{Glossary (English--Chinese)}
+\label{app:glossary}
+
+\small
+\begin{longtable}{p{4.2cm}p{3.2cm}p{6.6cm}}
+\toprule
+English term & 中文 & One-line explanation\\
+\midrule
+\endhead
+Natural Language Processing (NLP) & 自然语言处理 & Technology that lets computers process human language\\
+Language model (LM) & 语言模型 & Assigns a probability score to a sequence of words; equivalent to predicting the next word\\
+Token & 词元 & The basic unit a model processes; can be a word, a subword or a byte\\
+Tokenization & 分词 & Cutting text into tokens\\
+Markov assumption & 马尔可夫假设 & The next state depends only on a limited number of the most recent states\\
+Smoothing & 平滑 & Giving a little probability to events never seen before\\
+Perplexity & 困惑度 & An evaluation metric for language models; lower is better\\
+Naive Bayes & 朴素贝叶斯 & A generative classifier that assumes features are conditionally independent\\
+Logistic regression & 逻辑回归 & A discriminative classifier: linear score + sigmoid\\
+Precision / Recall & 精确率 / 召回率 & How accurate the reported items are / how many of the items that should be found are found\\
+Cross-entropy & 交叉熵 & The average cost of encoding the true distribution with the model's distribution; a common loss function\\
+Gradient descent & 梯度下降 & Update the parameters in the direction in which the loss decreases fastest\\
+Backpropagation & 反向传播 & Compute gradients layer by layer using the chain rule\\
+Overfitting & 过拟合 & Very good on the training set, very poor on new data\\
+Regularization & 正则化 & Penalize complex models to prevent overfitting\\
+Word embedding & 词嵌入 / 词向量 & A dense vector of real numbers that represents a word\\
+Distributional hypothesis & 分布假说 & Words that appear in similar contexts have similar meanings\\
+Negative sampling & 负采样 & Use a few random negative examples instead of a softmax over the whole vocabulary\\
+Hidden Markov model (HMM) & 隐马尔可夫模型 & Hidden states jump according to transition probabilities and produce observations according to emission probabilities\\
+Viterbi algorithm & 维特比算法 & Uses dynamic programming to find the most likely sequence of hidden states\\
+Beam search & 束搜索 & At each step, keep only the few highest-scoring candidates\\
+Recurrent neural network (RNN) & 循环神经网络 & A sequence model that updates a hidden state step by step\\
+Vanishing / exploding gradient & 梯度消失 / 爆炸 & Gradients shrink or grow exponentially over long sequences\\
+LSTM & 长短期记忆网络 & An RNN that uses gates and a cell state to keep long-term information\\
+Encoder--decoder (seq2seq) & 编码器--解码器 & One network reads the input, another network writes the output\\
+Teacher forcing & 教师强制 & During training, feed the correct previous word to the decoder\\
+Attention & 注意力 & A weighted sum over a set of vectors, weighted by relevance\\
+Self-attention & 自注意力 & The words within a sequence attend to one another\\
+Multi-head attention & 多头注意力 & Several sets of attention in parallel, capturing several kinds of relations\\
+Positional encoding & 位置编码 & Tells the model where each word is\\
+Residual connection & 残差连接 & Adds the input directly to the output, helping gradients flow\\
+Layer normalization & 层归一化 & Rescales a vector to mean 0 and variance 1\\
+Byte Pair Encoding (BPE) & 字节对编码 & A subword tokenization method that repeatedly merges the most frequent pair of symbols\\
+Pretraining & 预训练 & Self-supervised learning on massive unlabelled data\\
+Fine-tuning & 微调 & Continuing to train a pretrained model on task data\\
+Masked language model (MLM) & 掩码语言模型 & Mask some words and have the model fill in the blanks (BERT)\\
+Autoregressive & 自回归 & Generate one item after another, each step depending on the previous outputs\\
+In-context learning (ICL) & 上下文学习 & Give examples in the prompt, and the model does a new task without updating its parameters\\
+Chain-of-thought (CoT) & 思维链 & Have the model write out its intermediate reasoning steps\\
+PEFT & 参数高效微调 & Train only a small number of added or selected parameters\\
+LoRA & 低秩适配 & Represent the weight update as the product of two thin matrices\\
+RoPE & 旋转位置编码 & Rotate vectors according to position, so dot products depend only on relative position\\
+Grouped-query attention (GQA) & 分组查询注意力 & Several query heads share one set of keys and values, shrinking the KV cache\\
+Mixture of Experts (MoE) & 混合专家 & Each token activates only some of the ``expert'' subnetworks\\
+KV cache & KV 缓存 & Cache the keys and values already computed during generation\\
+Instruction tuning / SFT & 指令微调 & Supervised training on ``instruction--response'' data\\
+Reward model & 奖励模型 & A scoring model that predicts human preferences\\
+RLHF & 人类反馈强化学习 & Align with human preferences using a reward model and reinforcement learning\\
+DPO & 直接偏好优化 & Learn directly from preference pairs, without reinforcement learning\\
+RLVR & 可验证奖励强化学习 & Reinforcement learning with rewards that can automatically judge right or wrong\\
+Advantage & 优势函数 & How much better an action is than average\\
+Scaling laws & 规模定律 & Loss falls as a power law in parameters, data and compute\\
+Knowledge distillation & 知识蒸馏 & A small model imitates the outputs of a large model\\
+Quantization & 量化 & Store and compute with low-precision numbers\\
+Pruning & 剪枝 & Remove unimportant weights or structures\\
+Test-time compute & 测试时计算 & Spend more compute at inference time (search, verification) to improve results\\
+Process reward model (PRM) & 过程奖励模型 & Scores each step of the reasoning\\
+Context-free grammar (CFG) & 上下文无关文法 & Describes phrase structure with rewrite rules\\
+CKY algorithm & CKY 算法 & A parsing algorithm that does dynamic programming over spans\\
+Dependency parsing & 依存句法 & Builds head--modifier relations between words\\
+Retrieval-augmented generation (RAG) & 检索增强生成 & Retrieve material first, then generate the answer\\
+Inverted index & 倒排索引 & An index from each word to the list of documents that contain it\\
+Contrastive learning & 对比学习 & Representation learning that pulls positives together and pushes negatives apart\\
+Approximate nearest neighbor (ANN) & 近似最近邻 & Quickly and approximately find the most similar vectors\\
+Agent & 智能体 & A system that can perceive, plan, use tools and act\\
+Symbol grounding & 符号接地 & Connecting symbols to perception and action\\
+Vision-language model (VLM) & 视觉语言模型 & A model that handles both images and text\\
+Jailbreak & 越狱 & An input that tricks a model into bypassing its safety restrictions\\
+State space model (SSM) & 状态空间模型 & A sequence model with a linear recurrence that can be trained in parallel\\
+Linear attention & 线性注意力 & An approximation of attention whose cost grows linearly with length\\
+\bottomrule
+\end{longtable}
+\normalsize
