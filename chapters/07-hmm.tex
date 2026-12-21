@@ -1,0 +1,127 @@
+\chapter{序列标注与隐马尔可夫模型}
+\label{ch:hmm}
+
+\begin{intuition}
+“I can can a can.”（我会把一个罐头装罐。）同一个 can 出现三次，分别是情态动词、动词和名词。要判断每个词的词性，不能只看这个词本身，还要看它的邻居。给句子里的\textbf{每个词}都贴一个标签，叫\textbf{序列标注}。这一章的隐马尔可夫模型是解决它的经典方法，而其中的维特比算法会在之后的解码、句法分析里一再出现。
+\end{intuition}
+
+\section{序列标注任务}
+
+\begin{itemize}
+  \item \textbf{词性标注}（part-of-speech tagging, POS）：名词、动词、形容词…… 英文常用的宾州树库（Penn Treebank）标签集有 45 个标签，如 DT（限定词）、NN（名词）、VBD（动词过去式）、IN（介词）。
+  \item \textbf{命名实体识别}（named entity recognition, NER）：找出人名、地名、机构名。
+  \item \textbf{浅层组块}（chunking）：找出名词短语、动词短语的边界。
+\end{itemize}
+
+词可以分为\textbf{封闭类}（介词、限定词等功能词，很少有新成员）和\textbf{开放类}（名词、动词、形容词、副词，新词不断出现）。
+
+后两个任务要标注的是\textbf{片段}，常用 \textbf{BIO 编码}变成逐词标注：B 表示片段开头，I 表示片段内部，O 表示不在任何片段里。比如 “Michael/B-PER Jordan/I-PER played/O”。
+
+\subsection{一个强基线}
+
+最简单的方法：每个词都打上它在训练集里最常见的标签。在英文新闻上，这已经能达到约 92\% 的逐词准确率。听起来不错，但要注意\textbf{错误会累积}：一个 14 个词的句子，每个词 92\% 正确，整句全对的概率只有 $0.92^{14}\approx31\%$；即使提高到 98\%，整句全对也只有约 75\%。
+
+\section{隐马尔可夫模型}
+
+\subsection{设定}
+
+想象一个“看不见的机器”：它在若干个\textbf{隐藏状态}（这里就是词性标签）之间跳来跳去，每到一个状态就“吐出”一个看得见的\textbf{观测}（这里就是词）。我们只看到词，要猜出背后的标签序列。
+
+\term{隐马尔可夫模型}{hidden Markov model, HMM}由三组参数组成：
+\begin{enumerate}
+  \item \textbf{初始概率} $\pi(s)$：句子以标签 $s$ 开头的概率。
+  \item \textbf{转移概率} $P(s_t\mid s_{t-1})$：上一个标签是 $s_{t-1}$，下一个是 $s_t$ 的概率。比如限定词后面很可能跟名词。
+  \item \textbf{发射概率} $P(o_t\mid s_t)$：标签是 $s_t$ 时，写出词 $o_t$ 的概率。比如名词标签发射出“cat”的概率。
+\end{enumerate}
+
+它有两个假设：
+\begin{itemize}
+  \item \textbf{马尔可夫假设}：下一个标签只取决于上一个标签。
+  \item \textbf{输出独立假设}：每个词只取决于它自己的标签。
+\end{itemize}
+
+于是标签序列 $S$ 和词序列 $O$ 的联合概率是
+\[
+P(S,O)=\pi(s_1)P(o_1\mid s_1)\prod_{t=2}^{n}P(s_t\mid s_{t-1})P(o_t\mid s_t).
+\]
+
+\subsection{学习参数}
+
+\paragraph{有标注数据时} 直接数数（最大似然）：
+\[
+P(s_j\mid s_i)=\frac{C(s_i,s_j)}{C(s_i)},\qquad P(o\mid s)=\frac{C(s,o)}{C(s)}.
+\]
+
+\paragraph{没有标注时} 用 \term{EM 算法}{expectation--maximization}（在 HMM 上叫 Baum--Welch 算法）：先随便初始化参数；E 步用当前参数算出各种转移和发射的“期望次数”；M 步用这些期望次数重新估计参数；反复迭代。可以证明每一轮数据的似然都不会下降。
+
+\section{解码：找最可能的标签序列}
+
+目标是
+\[
+\hat S=\argmax_{S}P(S)P(O\mid S).
+\]
+如果有 $K$ 个标签、$n$ 个词，可能的序列有 $K^n$ 种。45 个标签、20 个词的句子，就有 $45^{20}\approx10^{33}$ 种，不可能一个个试。
+
+\subsection{贪心解码}
+
+每一步只选当前最好的标签：$\hat s_t=\argmax_s P(o_t\mid s)P(s\mid\hat s_{t-1})$。很快，但前面一步选错了，后面就回不了头。
+
+\subsection{维特比算法}
+
+\term{维特比算法}{Viterbi algorithm}是\term{动态规划}{dynamic programming}的经典例子。核心观察：\textbf{到达“第 $i$ 个词标为 $j$”这个状态的最佳路径，一定是由“到达第 $i-1$ 个词某个状态的最佳路径”再走一步得来的。}所以不需要记住所有路径，只要记住到达每个状态的最佳分数：
+\[
+M[i,j]=\max_{k}\ M[i-1,k]\cdot P(s_j\mid s_k)\cdot P(o_i\mid s_j),
+\]
+初始化 $M[1,j]=\pi(s_j)P(o_1\mid s_j)$。同时记下每一步“是从哪个 $k$ 走过来的”（回溯指针）。填完表后，从最后一列分数最高的状态沿指针倒推，就得到最佳序列。时间复杂度只有 $O(K^2n)$。
+
+\begin{example}
+只有两个标签 DT（限定词）和 NN（名词），句子是 “the cat”。设
+\begin{center}
+$\pi(\text{DT})=0.8,\ \pi(\text{NN})=0.2$；\quad
+$P(\text{NN}\mid\text{DT})=0.9,\ P(\text{DT}\mid\text{DT})=0.1$；\quad
+$P(\text{NN}\mid\text{NN})=0.3,\ P(\text{DT}\mid\text{NN})=0.7$；\\
+$P(\text{the}\mid\text{DT})=0.5,\ P(\text{the}\mid\text{NN})=0.01$；\quad
+$P(\text{cat}\mid\text{NN})=0.2,\ P(\text{cat}\mid\text{DT})=0$。
+\end{center}
+第 1 列：$M[1,\text{DT}]=0.8\times0.5=0.4$，$M[1,\text{NN}]=0.2\times0.01=0.002$。
+
+第 2 列（cat）：
+\[
+M[2,\text{NN}]=\max(0.4\times0.9,\ 0.002\times0.3)\times0.2=0.36\times0.2=0.072,\quad\text{来自 DT};
+\]
+$M[2,\text{DT}]=0$（DT 不发射 cat）。最佳序列为 DT NN，概率 0.072。
+\end{example}
+
+\subsection{束搜索}
+
+标签很多时，即使 $O(K^2n)$ 也嫌慢。\term{束搜索}{beam search}每一步只保留得分最高的 $\beta$ 条部分路径，其余丢掉。速度快，但不保证找到最优解。束搜索后来成为机器翻译和文本生成的标准解码方法（第 9 章）。
+
+\section{扩展}
+
+\begin{itemize}
+  \item \textbf{三元 HMM}：下一个标签看前两个标签，信息更多，但参数更多、更稀疏。
+  \item \textbf{前向算法}：把维特比里的 $\max$ 换成求和，就得到所有标签序列的总概率 $P(O)$。这让 HMM 本身也成了一个语言模型。
+  \item \textbf{MEMM}（最大熵马尔可夫模型）：判别式版本，直接建模 $P(s_i\mid o_i,s_{i-1})$，可以用丰富的特征（前后缀、大小写等）。
+  \item \textbf{CRF}（条件随机场）：对整个序列做全局归一化，独立假设更少，曾是序列标注的最强方法。解码仍用维特比。
+\end{itemize}
+生成式（朴素贝叶斯、HMM）与判别式（逻辑回归、MEMM、CRF）的对应关系，和第 4、5 章一模一样。
+
+\begin{mentors}
+\Manning 词性标注是我职业生涯早期花了很多时间的问题。我在 2011 年写过一篇文章，标题大意是“词性标注从 97\% 到 100\%：是时候学点语言学了吗？”。逐词 97\% 听起来已经很高，但剩下的错误很多来自标注规范本身的不一致，或者需要真正理解句子。好的工程需要对语言现象有敏感度。
+
+\Hinton HMM 的隐藏状态是离散的，一次只能处于 $K$ 个状态之一。要记住“前面提到的主语是单数、而且是一个人名、而且还没出现动词”这种信息，离散状态的数量会爆炸。循环神经网络的隐藏状态是一个实数向量，可以同时编码许多独立的事实，这是分布式表示相对于离散状态的根本优势。
+
+\LeCun 维特比、束搜索都是推理时的搜索。我一直认为，智能系统需要在推理时做优化和规划，而不是只做一次前向计算。今天大模型的“测试时计算”、树搜索，其实是把这个古老的想法重新带回来。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 序列标注给每个词一个标签；片段任务用 BIO 编码。
+  \item HMM：隐藏标签按转移概率跳，每个标签按发射概率产生词。
+  \item 有标注就数数，没标注用 EM（Baum--Welch）。
+  \item 维特比算法用动态规划在 $O(K^2n)$ 时间内找到最佳标签序列；束搜索是近似加速。
+  \item MEMM / CRF 是判别式的替代方案，可以用更丰富的特征。
+\end{itemize}
+\end{summarybox}
+
+\source{L8 Sequence modeling (HMMs)（1/26）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L8-sequence-modeling.pdf}

@@ -1,0 +1,189 @@
+\chapter{句法分析：看见句子的骨架}
+\label{ch:parsing}
+
+\begin{intuition}
+“我看见了拿着望远镜的人”：望远镜在谁手里？这句话有两种“骨架”，意思完全不同。\textbf{句法分析}（parsing）就是把一句话的结构画成一棵树。树有两种画法：一种是把词组成嵌套的短语（\textbf{成分句法}），一种是在词与词之间连“谁修饰谁”的箭头（\textbf{依存句法}）。
+\end{intuition}
+
+\section{为什么要分析句法}
+
+\begin{itemize}
+  \item \textbf{句法分析}得到语法结构；\textbf{语义分析}得到机器能执行的意思，比如把“查明天温哥华到多伦多的航班”变成数据库查询。
+  \item 句法有用的地方：翻译时调整语序（如中文的定语在前、英语的定语从句在后）、带嵌套结构的情感分析（“不是不好看”）、关系抽取等。
+\end{itemize}
+
+\section{成分句法}
+
+\subsection{上下文无关文法}
+
+词先被标上词性（DT、NN、IN……），再一层层组成短语：名词短语 NP、介词短语 PP、动词短语 VP、句子 S。描述这种组合规则的工具是\term{上下文无关文法}{context-free grammar, CFG}：$G=(N,\Sigma,R,S)$，其中 $N$ 是非终结符（如 NP、VP），$\Sigma$ 是终结符（词），$R$ 是规则（如 $\text{S}\to\text{NP VP}$），$S$ 是开始符号。
+
+从 S 出发，反复用规则展开最左边的非终结符，直到全部变成词，这个过程叫\textbf{推导}，对应一棵句法树。
+
+\begin{center}
+\begin{tikzpicture}[level distance=1cm,sibling distance=1.6cm,every node/.style={font=\small}]
+\node {S}
+  child {node {NP} child {node {DT} child {node {the}}} child {node {NN} child {node {man}}}}
+  child {node {VP} child {node {Vi} child {node {sleeps}}}};
+\end{tikzpicture}
+\end{center}
+
+\subsection{歧义有多严重}
+
+一句话往往有很多棵合法的树。$n$ 个元素两两组合成二叉树的方式数是\textbf{卡特兰数}：
+\[
+C_n=\frac{1}{n+1}\binom{2n}{n}:\quad 1,\ 1,\ 2,\ 5,\ 14,\ 42,\ 132,\ \dots
+\]
+增长得极快。文法只能回答“这棵树合不合法”，覆盖面越广的文法，合法的树越多。所以需要给树\textbf{打分}。
+
+\subsection{概率上下文无关文法}
+
+\term{PCFG}{probabilistic CFG}给每条规则一个概率，同一个左边符号的所有规则概率之和为 1。一棵树的概率是它用到的所有规则概率的乘积：
+\[
+P(t)=\prod_{i}q(\alpha_i\to\beta_i).
+\]
+规则概率可以从\textbf{树库}（人工标好句法树的语料，如宾州树库华尔街日报部分，约 4 万句训练）里数出来：
+\[
+q(\alpha\to\beta)=\frac{\text{Count}(\alpha\to\beta)}{\text{Count}(\alpha)} .
+\]
+没有树库时，可以用 EM 算法的“内向--外向”版本来估计。
+
+\subsection{CKY 算法}
+
+怎样在指数多的树里找到概率最大的？又是动态规划。先把文法转成\textbf{乔姆斯基范式}：每条规则要么是 $X\to YZ$（两个非终结符），要么是 $X\to$ 词。
+
+设 $\pi(i,j,X)$ 是“第 $i$ 到第 $j$ 个词组成以 $X$ 为根的子树”的最高概率。
+\begin{itemize}
+  \item 初始化：$\pi(i,i,X)=q(X\to w_i)$。
+  \item 递推：从短到长填表，
+  \[ \pi(i,j,X)=\max_{X\to YZ,\ i\le k<j}\ q(X\to YZ)\cdot\pi(i,k,Y)\cdot\pi(k+1,j,Z). \]
+  意思是：尝试所有的“切分点” $k$ 和所有可能的规则，取最好的。
+  \item 答案是 $\pi(1,n,S)$，沿回溯指针取出整棵树。
+\end{itemize}
+时间复杂度 $O(n^3|R|)$。它和第 7 章的维特比算法是同一类思想：维特比在一条链上做动态规划，CKY 在所有区间上做。
+
+\begin{example}
+文法：$\text{S}\to\text{NP VP}$ (1.0)，$\text{NP}\to\text{DT NN}$ (0.8)，$\text{VP}\to\text{Vi}$ (0.3)；$\text{DT}\to$ the (1.0)，$\text{NN}\to$ man (0.1)，$\text{Vi}\to$ sleeps (1.0)。
+
+句子 “the man sleeps”：$\pi(1,2,\text{NP})=0.8\times1.0\times0.1=0.08$；$\pi(3,3,\text{VP})=0.3\times1.0=0.3$（一元规则 $\text{VP}\to\text{Vi}$ 在填完 Vi 后再应用一次）；$\pi(1,3,\text{S})=1.0\times0.08\times0.3=0.024$。
+\end{example}
+
+\subsection{评测}
+
+把树拆成带标签的成分（如“第 1 到 2 个词是 NP”），和标准答案比较：精确率 = 对的成分 / 预测的成分数，召回率 = 对的成分 / 标准答案的成分数，再算 F1。
+
+\subsection{PCFG 的弱点与改进}
+
+\begin{itemize}
+  \item \textbf{独立性太强}：每条规则的选择不看树的其他部分。
+  \item \textbf{不看词}：介词短语应该挂在动词还是名词上，取决于具体的词（“用勺子吃饭”和“吃有肉的饭”）。
+\end{itemize}
+\textbf{词汇化 PCFG}给每个节点标上“中心词”，Collins（2003）把精确率和召回率从约 70--75\% 提高到约 88\%，代价是数据更稀疏、计算更慢。再加上判别式重排序和自训练，可达约 92 F1。
+
+\subsection{神经成分句法分析}
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+方法 & 报告的 F1\\
+\midrule
+把树写成括号串，用序列到序列模型生成（LSTM / Transformer） & 88.3 / 91.3\\
+递归神经网络（组合向量文法） & 90.4\\
+RNN 文法（基于转移动作） & 91.2\\
+对每个区间打分 + 贪心自顶向下 & 91.8\\
+自注意力编码器 + CKY（Kitaev \& Klein） & 93.6；加 BERT 集成可达 95.8\\
+\bottomrule
+\end{tabular}
+\end{center}
+序列到序列的方法可能输出括号不配对的“坏树”；基于转移的方法保证结构合法。另外，大模型可以根据文法规则生成合成的句法树数据用于自训练；在生物医学等专业领域，用新闻训练的分析器效果会明显下降。
+
+\section{依存句法}
+
+\subsection{依存结构}
+
+不用短语，而是在词与词之间画有向弧：从\textbf{中心词}（head）指向\textbf{修饰词}（dependent），弧上标注语法关系。例如 “Satellites spot whales from space”：spot 是核心，satellites 是它的主语（nsubj），whales 是宾语（obj），space 通过介词 from 修饰 spot。加一个虚拟的 ROOT 指向句子的核心词，使每个词都恰好有一个中心词。整体构成一棵树：单一中心、连通、无环。
+
+依存思想历史悠久：可以追溯到古印度帕尼尼的梵语语法、阿拉伯语法学家，以及 20 世纪的 Tesnière。它特别适合语序自由的语言，而且“谁对谁做了什么”的谓词--论元结构对下游任务很有用。
+
+判断依存关系的线索：词对之间的亲和度（“讨论 → 问题”）、距离（多数依存很短）、中间的成分（依存很少跨过动词或标点）、中心词的配价（一个动词通常带几个论元）。
+
+\subsection{通用依存}
+
+\textbf{Universal Dependencies}（UD）为上百种语言制定了统一的标注规范：37 种通用句法关系、通用词性和形态特征。到 2022 年已有 200 多个树库、覆盖 130 多种语言。英文的斯坦福依存是 UD 的前身之一。
+
+\subsection{评测}
+
+\textbf{UAS}：中心词选对的词的比例。\textbf{LAS}：中心词和关系标签都对的比例。
+
+\subsection{投射性}
+
+把词按顺序排好，弧都画在上方，如果没有任何两条弧交叉，就叫\textbf{投射的}（projective）。长距离依存和自由语序会产生交叉弧。下面讲的基本方法只处理投射的树。
+
+\subsection{基于转移的分析：移进--归约}
+
+模仿人从左到右读句子。状态由三部分组成：一个\textbf{栈}、一个\textbf{缓冲区}（还没读的词）、已经画好的\textbf{弧集合}。开始时栈里只有 ROOT，缓冲区是整句话。三种动作：
+\begin{itemize}
+  \item \textbf{SHIFT}：把缓冲区第一个词移到栈顶。
+  \item \textbf{LEFT-ARC}：栈顶词是次栈顶词的中心词，画弧，弹出次栈顶词。
+  \item \textbf{RIGHT-ARC}：次栈顶词是栈顶词的中心词，画弧，弹出栈顶词。
+\end{itemize}
+当缓冲区空、栈里只剩 ROOT 时结束。$n$ 个词的句子恰好需要 $2n$ 步（$n$ 次移进、$n$ 次画弧），所以是\textbf{线性时间}。
+
+\begin{example}
+“I ate fish”：
+\begin{center}
+\small
+\begin{tabular}{llll}
+\toprule
+栈 & 缓冲区 & 动作 & 新弧\\
+\midrule
+{[}ROOT{]} & I ate fish & SHIFT &\\
+{[}ROOT, I{]} & ate fish & SHIFT &\\
+{[}ROOT, I, ate{]} & fish & LEFT-ARC & ate $\to$ I (nsubj)\\
+{[}ROOT, ate{]} & fish & SHIFT &\\
+{[}ROOT, ate, fish{]} & & RIGHT-ARC & ate $\to$ fish (obj)\\
+{[}ROOT, ate{]} & & RIGHT-ARC & ROOT $\to$ ate (root)\\
+{[}ROOT{]} & & 结束 &\\
+\bottomrule
+\end{tabular}
+\end{center}
+3 个词，6 步。
+\end{example}
+
+每一步选哪个动作，由一个\textbf{分类器}决定。训练时需要一个“神谕”（oracle），把标准树转成标准动作序列，于是 $n$ 个词的句子提供约 $2n$ 个训练样本。
+
+\begin{itemize}
+  \item 传统方法（MaltParser）用人工模板生成几百万个稀疏特征：栈顶的词、缓冲区第一个词的词性、已有孩子的标签……
+  \item \textbf{Chen \& Manning（2014）}用一个小型前馈神经网络代替，输入是词、词性、关系标签的稠密向量。又快又准，是神经网络进入句法分析的标志性工作。
+  \item 后续改进：更深的网络、束搜索、全局归一化（谷歌的 SyntaxNet）。
+\end{itemize}
+非投射的情况可以忽略、做后处理、加一个 SWAP 动作，或者改用基于图的方法。
+
+\subsection{基于图的分析}
+
+不一步步构建，而是一次性给\textbf{所有可能的弧}打分，再找总分最高的树：
+\[
+Y^*=\argmax_{Y}\sum_{e\in Y}\text{score}(e).
+\]
+这正是图论里的\textbf{最大生成树}问题，用 Chu--Liu/Edmonds 算法求解，可以处理非投射树。
+
+\begin{mentors}
+\Manning 依存句法是我投入最多的方向之一：斯坦福依存、通用依存（UD）项目、和陈丹琦合作的神经依存分析器。我始终相信，即使在大模型时代，显式的句法结构仍有价值：它让我们能够检验模型是否真的理解了句子，也在低资源语言和需要可解释性的场景中很有用。
+
+\Hinton 我更倾向于让网络自己发现结构，而不是由人规定树的形状。Transformer 在没有任何句法监督的情况下学出了相当多的句法关系，这说明结构可以是学习的结果，而不必是输入。
+
+\LeCun 句法树是一种\textbf{层次化表示}。我认为层次化表示对智能至关重要，无论是视觉（边 → 纹理 → 部件 → 物体）还是规划（大目标 → 子目标 → 动作）。语言学家在语言上发现的层次结构，是一个很好的提醒：好的模型应该能在多个抽象层次上表示世界。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 成分句法：CFG → PCFG；CKY 动态规划在 $O(n^3|R|)$ 时间内找最佳树；用成分 F1 评测。
+  \item 词汇化、重排序、神经编码器逐步把 F1 从约 75 提高到 95 以上。
+  \item 依存句法：词与词之间的中心--修饰弧；UD 提供多语言统一标注；用 UAS / LAS 评测。
+  \item 移进--归约：线性时间，分类器决定动作（Chen \& Manning 2014 用神经网络）。
+  \item 基于图：给所有弧打分，求最大生成树，能处理非投射结构。
+\end{itemize}
+\end{summarybox}
+
+\source{L22 Constituency parsing（3/16）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L22-constituency-parsing.pdf}
+\source{L22 Dependency parsing（3/16）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L22-dependency-parsing.pdf}

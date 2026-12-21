@@ -1,0 +1,149 @@
+\chapter{检索、RAG 与智能体}
+\label{ch:rag}
+
+\begin{intuition}
+闭卷考试和开卷考试，哪个更容易答对？语言模型默认是在“闭卷”答题：只能靠训练时记住的东西，记错了就会一本正经地胡说（幻觉），而且不知道训练截止之后发生的事。\textbf{检索增强生成}（RAG）就是让模型“开卷”：先去资料库里找到相关的几段，放进提示里，再回答。整个系统的好坏，很大程度上取决于“找资料”找得准不准。
+\end{intuition}
+
+\section{RAG 的基本流程}
+
+\begin{enumerate}
+  \item 把文档切成小块（chunk），建立索引。
+  \item 用户提问时，检索器找出最相关的几块。
+  \item 把这几块和问题一起放进提示，让语言模型生成答案。
+\end{enumerate}
+
+\section{稀疏检索}
+
+把查询和文档都表示成“词表那么长、大部分是 0”的向量，每一维对应一个词。
+
+\paragraph{TF-IDF} 词在文档中出现越多（TF）越相关；在所有文档里都出现的词（IDF 低）不重要。
+
+\paragraph{BM25} 搜索引擎几十年来的主力，对 TF-IDF 做了两个改进：
+\begin{itemize}
+  \item \textbf{词频饱和}：一个词出现 10 次不应该比出现 5 次“重要一倍”，增益越来越小；
+  \item \textbf{文档长度归一化}：长文档自然包含更多词，要适当打折。
+\end{itemize}
+\[
+\text{score}(q,d)=\sum_{t\in q}\text{IDF}(t)\cdot\frac{f(t,d)\,(k_1+1)}{f(t,d)+k_1\big(1-b+b\frac{|d|}{\text{avgdl}}\big)},
+\]
+常用 $k_1\in[1.2,2]$，$b=0.75$。实现上用\textbf{倒排索引}：对每个词记下包含它的文档列表（如 Apache Lucene）。
+
+稀疏检索的优点是精确匹配关键词、无需训练、可解释；缺点是不懂同义词（搜“汽车”找不到只写“轿车”的文档）。
+
+\section{稠密检索}
+
+用神经网络把查询和文档都编码成几百维的稠密向量，用点积或余弦相似度衡量相关性。这样“汽车”和“轿车”的向量会很接近。
+
+\subsection{编码器的选择}
+
+\begin{itemize}
+  \item 双向编码器（BERT、RoBERTa）是经典选择，取 \texttt{[CLS]} 向量或对所有词向量取平均。
+  \item 只看左边的因果语言模型做向量效果较弱，因为前面的词看不到后面的内容。改进办法：\textbf{Echo} 把输入重复一遍，让第二遍的词能“看到”完整文本；\textbf{LLM2Vec} 去掉因果掩码再训练。
+  \item MTEB 基准（第 12 章）显示，更大、更强的语言模型做出的向量通常更好。
+\end{itemize}
+
+\subsection{训练：对比学习}
+
+\term{对比学习}{contrastive learning}的目标是：查询和相关文档的向量拉近，和不相关文档的向量推远。常用的 InfoNCE 损失：
+\[
+\mathcal L=-\log\frac{\exp(s(q,d^+)/\tau)}{\sum_{d}\exp(s(q,d)/\tau)},
+\]
+分母对一个正例和若干负例求和，$\tau$ 是温度。这和第 6 章的负采样、第 22 章的 CLIP 是同一个思想。
+
+\textbf{负例从哪来？}
+\begin{itemize}
+  \item \textbf{批内负例}：同一批里其他查询的正例，免费但往往太容易区分。
+  \item \textbf{难负例}：用 BM25 这类较弱的检索器找出“看起来相关但其实不对”的文档。小心其中可能混有真正相关的“假负例”。
+\end{itemize}
+代表方法：\textbf{DPR}（BM25 难负例 + 批内负例）；\textbf{Contriever}（无监督，用同一文档的两个随机片段当正例）；\textbf{指令化向量}（向量同时取决于输入和任务说明）；\textbf{HyDE}（先让 LLM 写一个“假想的答案文档”，再用它去检索，不需要任何相关性标注，效果接近有监督的检索器）。
+
+\section{不只是点积}
+
+\begin{itemize}
+  \item \textbf{交叉编码器重排序}：把查询和文档拼在一起输入 BERT，直接输出相关度。更准，但每对都要算一遍，不能提前建索引，只适合对少量候选重新排序。
+  \item \textbf{ColBERT}：每个词各保留一个向量，查询的每个词去找文档中最匹配的词再求和（“延迟交互”）。比单向量准，比交叉编码器便宜。
+\end{itemize}
+常见的组合：先用快速检索（稀疏或稠密）召回几百篇，再用重排序器精选前几篇。
+
+\section{检索的评测}
+
+用人工标注的相关度等级（如 0 = 不相关，1 = 有点相关，2 = 很相关）。
+\begin{itemize}
+  \item \textbf{MRR}（平均倒数排名）：第一个相关文档排在第几位，取倒数，再对所有查询平均。
+  \item \textbf{Recall@N}：前 $N$ 个结果里有没有相关文档的查询比例。
+  \item \textbf{nDCG}：越相关的文档排得越靠前越好。
+  \[ \text{DCG@}N=\sum_{i=1}^{N}\frac{\text{rel}_i}{\log_2(i+1)},\qquad \text{nDCG}=\frac{\text{DCG}}{\text{理想排序的 DCG}} . \]
+\end{itemize}
+\begin{example}
+系统返回的 5 篇文档相关度依次是 $(0,2,1,2,0)$，理想排序是 $(2,2,1,0,0)$。
+\[
+\text{DCG}=\frac0{1}+\frac{2}{1.585}+\frac1{2}+\frac{2}{2.322}+0\approx2.62,\qquad
+\text{iDCG}=2+\frac2{1.585}+\frac12\approx3.76,
+\]
+$\text{nDCG}\approx0.70$。只看总相关度（都是 5）区分不出好坏，nDCG 能。
+\end{example}
+
+\section{检索器与生成器联合训练}
+
+\begin{itemize}
+  \item \textbf{RAG（Lewis 等 2020）}：把检索到的文档当作隐变量，答案概率是对前 $k$ 篇文档的加权平均：$p(y\mid x)\approx\sum_z p(z\mid x)\,p(y\mid x,z)$，检索器和生成器一起训练。实际中通常只训练查询编码器，因为文档编码器一变，整个索引就要重建。
+  \item \textbf{DrQA}：从维基百科检索，再用阅读器抽取答案。
+  \item \textbf{RETRO}：在预训练阶段就让模型参考检索到的文本块。
+\end{itemize}
+
+\section{什么时候检索}
+
+\begin{itemize}
+  \item 只在开头检索一次（早期系统的默认做法）。
+  \item 生成过程中多次检索：\textbf{Toolformer} 让模型自己学会插入 API 调用，只保留能让后文预测更准的那些；\textbf{FLARE} 在模型对即将生成的句子信心不足时才检索；\textbf{Self-RAG} 让模型评判检索内容和自己的输出，择优使用。
+  \item 还要决定检索到的内容\textbf{要不要用、用哪一部分}。
+\end{itemize}
+OpenScholar 是一个专门检索科学文献的例子。
+
+\section{kNN-LM}
+
+另一种用检索的方式：把训练文本中每个位置的“上下文向量 → 下一个词”都存起来。预测时找出和当前上下文最近的 $k$ 个邻居，让它们的“下一个词”按距离投票，再和语言模型的预测混合：
+\[
+p(y)=\lambda P_{k\text{NN}}(y)+(1-\lambda)P_{\text{LM}}(y).
+\]
+
+\section{在亿级向量里快速找邻居}
+
+逐一比较太慢，要用\term{近似最近邻}{approximate nearest neighbor, ANN}搜索：
+\begin{itemize}
+  \item \textbf{局部敏感哈希（LSH）}：让相近的点以高概率落进同一个桶。
+  \item \textbf{ANNOY}：用随机超平面反复切分空间，建很多棵树。
+  \item \textbf{HNSW}：建多层的“邻近图”，从最上层的稀疏图开始贪心地走向更近的点，再逐层下降，类似跳表。
+  \item \textbf{FAISS、ScaNN}：用量化和聚类压缩向量、加速搜索。
+\end{itemize}
+
+\section{从检索到智能体}
+
+\term{LLM 智能体}{LLM agent}把语言模型当作“大脑”，加上感知、记忆和行动：
+\begin{itemize}
+  \item \textbf{工具}：日历、计算器、代码执行、搜索引擎……
+  \item \textbf{规划}：传统的符号规划器（如 PDDL）严谨但脆弱、难以编写；LLM 有丰富的常识。方法包括任务分解、生成多个计划再挑选、借助外部规划器、反思与修正、借助记忆规划。
+  \item \textbf{记忆}：感官记忆（原始输入的向量）、短期记忆（上下文窗口）、长期记忆（外部向量库）。
+\end{itemize}
+（CMPT 413 在 3 月 23 日有一场关于大模型与 AI 智能体新方向的嘉宾讲座，网页上没有讲义，本笔记未覆盖。）
+
+\begin{mentors}
+\Manning 我很早就认为，把所有知识都塞进模型参数里既不高效也不可靠。检索让知识可以更新、可以引用来源、可以核实，这对事实性任务至关重要。DrQA、ColBERT 这类工作都属于这条路线。一个好的系统应该知道自己不知道什么，然后去查。
+
+\Hinton 有趣的是，大脑似乎也有类似的分工：海马体快速记住具体的经历，皮层慢慢学习一般的规律。神经网络的权重像皮层，外部检索库更像海马体。如何让两者配合得好，是一个很古老也很重要的问题。
+
+\LeCun 智能体是正确的方向，但今天的 LLM 智能体规划能力很弱，常常在多步任务里迷失。真正的规划需要一个能预测“做了这件事之后世界会变成什么样”的模型。我提出的自主智能架构里有感知、世界模型、代价函数、记忆和行动等模块，智能体的研究正在一步步向这个方向靠拢。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item RAG = 检索 + 生成，缓解幻觉、知识过时和私有数据问题。
+  \item 稀疏检索（BM25）精确匹配；稠密检索（对比学习训练的编码器）理解语义。
+  \item 交叉编码器和 ColBERT 用于精排；评测用 MRR、Recall@N、nDCG。
+  \item 何时检索、检索什么同样重要；ANN（HNSW、FAISS）让大规模检索变快。
+  \item 智能体 = LLM + 工具 + 规划 + 记忆。
+\end{itemize}
+\end{summarybox}
+
+\source{L23 Information retrieval and RAG（3/18）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L23-retrieval.pdf}

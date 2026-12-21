@@ -1,0 +1,118 @@
+\chapter{接地与多模态模型}
+\label{ch:ground}
+
+\begin{intuition}
+查字典时，“大”的解释是“与小相对”，“小”的解释是“与大相对”。如果你只能查字典、永远看不到真实的东西，你真的懂“大”和“小”吗？这叫\textbf{符号接地问题}（symbol grounding）：词语的意义最终要和感知、动作、真实世界联系起来。这一章看看怎样把语言和图像、3D 场景、机器人连在一起。
+\end{intuition}
+
+\section{什么是接地}
+
+语言指向世界：物体、动作、抽象概念。\textbf{接地}就是把词和句子连到它们所指的东西上。
+\begin{itemize}
+  \item \textbf{感知}：“绿色”对应 RGB 颜色 $(0,1,0)$，“很吵”对应超过某个分贝数，还有味觉，以及“猫”“狗”这样的高层概念。
+  \item \textbf{时间}：“傍晚”大概是下午 6 点以后；“快”“慢”是变化的速率。
+  \item \textbf{动作}：“跑”“吃”。
+\end{itemize}
+接地的目标可以是感知经验、动作、其他符号，或者可执行的程序。只用其他符号来定义一个符号（“一百就是 100”）是循环的。
+
+\textbf{来自儿童语言习得的启示}：孩子不是靠读大量文字、也不是靠被动地看视频学会语言的，而是在社会和物理环境中，通过多感官的经验、和人互动学会的。
+
+\section{接地任务}
+
+\begin{itemize}
+  \item \textbf{视觉}：图像描述、文生图和图像编辑、视觉问答（VQA）、指代表达理解（“左边那个红杯子”指哪个）、空间推理。
+  \item \textbf{交互}：按指令行动、文字游戏。
+\end{itemize}
+\textbf{图像描述}可以看作“多模态翻译”：把第 9 章的编码器换成图像编码器，解码器仍然生成文字。好的描述要识别物体、属性和关系，还要通顺。
+
+\section{多模态表示与融合}
+
+和第 2 章一样，表示可以是属性表，也可以是共享空间里的稠密向量。Kiros 等人（2015）把图像和文字放进同一个向量空间。
+
+通用架构：\textbf{每种模态一个编码器} → \textbf{融合模块} → \textbf{预测器或解码器}。融合的方式：
+\begin{itemize}
+  \item 拼接、逐元素加或乘、外积。
+  \item \textbf{双线性池化}：让两个向量的所有元素两两交互，但参数量巨大（课程举例：$3000\times2048\times2048$，约 125 亿个参数）。
+  \item \textbf{基于注意力的融合}：用 Transformer 让两种模态的元素互相关注。
+\end{itemize}
+
+相似度通常用余弦相似度 $S(\bm u,\bm u')$。早期常用\textbf{间隔排序损失}：要求匹配的图文对比不匹配的图文对至少高出一个间隔 $\alpha$：
+\[
+\mathcal L=\sum_i\max\big(0,\ \alpha-S(\phi(I_i),\bm u_{y_i})+S(\phi(I_i),\bm u_{y_c})\big).
+\]
+同样的思路也用于机器人：把点云、语言指令和动作轨迹嵌入同一个空间。
+
+\section{对比预训练：CLIP}
+
+\textbf{CLIP}（OpenAI）用 4 亿个从网上收集的图文对，训练一个图像编码器和一个文本编码器。每批 $N$ 对图文，有 $N$ 个正确配对和 $N^2-N$ 个错误配对，训练目标就是认出哪些是正确的（第 20 章的对比学习，批量大到 3.2 万）。
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8,every node/.style={font=\small}]
+\foreach \i in {1,...,4} {\node at (0,-\i*0.6) {图$_{\i}$}; \node at (\i*0.9+0.5,0) {文$_{\i}$};}
+\foreach \i in {1,...,4} \foreach \j in {1,...,4} {
+  \ifnum\i=\j \fill[green!40] (\j*0.9+0.1,-\i*0.6-0.25) rectangle (\j*0.9+0.9,-\i*0.6+0.25);
+  \else \fill[gray!15] (\j*0.9+0.1,-\i*0.6-0.25) rectangle (\j*0.9+0.9,-\i*0.6+0.25); \fi}
+\node[right,align=left] at (4.7,-1.5) {对角线（绿）是正确配对，\\其余是负例：拉近绿色，推远灰色};
+\end{tikzpicture}
+\end{center}
+
+训练好后可以做\textbf{零样本分类}：把类别名写成“一张\underline{\quad}的照片”，看图像向量和哪个文本向量最接近。单模态里也有同样的对比学习：SimCLR 用同一张图的两种数据增强做正例；SimCSE 用同一句话过两次 dropout 做正例。
+
+对齐的向量空间可以用来：以文搜图、以图搜文、在图中定位短语、按文字描述做语义分割（LSeg 用 CLIP 的文本编码器）。
+
+\section{文生图与文生 3D}
+
+\begin{itemize}
+  \item \textbf{DALL·E}（2021）：120 亿参数的 GPT 式模型，把图像切成 $32\times32$ 个离散的“图像词”（词表 8192 个），像生成文字一样生成图像，再用 CLIP 给候选重排序。
+  \item \textbf{DALL·E 2}：用扩散模型先把文本向量变成 CLIP 图像向量，再用另一个扩散模型生成图像。Imagen、Stable Diffusion 也是扩散模型。
+  \item \textbf{DreamFusion}：没有 3D 训练数据，就用一个 2D 文生图扩散模型当“裁判”，不断优化一个 3D 表示，直到它从各个角度渲染出来都像描述的样子。
+\end{itemize}
+
+\section{超越对比学习}
+
+\begin{itemize}
+  \item \textbf{ViLBERT}：图像用目标检测器提取的区域特征，和文字一起做掩码预测（预测被遮住的词和区域类别）以及图文是否匹配。
+  \item \textbf{VideoBERT}：视频和语言的掩码建模。
+  \item \textbf{ViLT}：不用目标检测器，直接把图片切成小块输入。
+  \item \textbf{Florence、OFA}：大一统的多模态模型，OFA 用一个序列到序列框架处理多种任务和模态。
+  \item \textbf{接入大语言模型}：视觉编码器 + 投影层 + LLM。\textbf{LLaVA} 用“视觉指令微调”；\textbf{BLIP-2} 冻结图像编码器和 LLM，只训练一个轻量的 Transformer 把图像特征翻译成 LLM 能读的“词”。
+\end{itemize}
+
+\section{助教的研究分享}
+
+最后一讲中，四位助教分享了实验室的研究（另附一份 2025 年的 3D 接地讲座）。
+
+\paragraph{文本与 3D 形状的联合表示（Qirui Wu）} 能不能像 CLIP 对齐图文一样对齐文字和 3D 形状？难点是成对的文字--3D 数据很少，3D 表示方式也很多（网格、点云、体素，以及 SDF、NeRF、3D 高斯等隐式表示）。从 Text2Shape（2018，1.5 万把椅子和桌子）到扩大数据规模的 OpenShape，再到用多视角图像代替点云的 DuoduoCLIP。结论：数据规模是主要瓶颈，表示方式的选择很关键。
+
+\paragraph{机器人的语义表示（Sonia Raychaudhuri）} 机器人听到“走到自行车旁边”，要知道自行车是什么、在哪里。从 NLP 的“文字 → 向量 → 意义”推进到机器人的“语言 → 向量 → 语义地图 → 动作”。语义地图可以是拓扑图、栅格图、几何图或混合形式。开放词表的 3D 场景图（ConceptGraphs 等）让机器人能搜索“找马克杯”这类目标。难点：语言歧义、场景会变（物体被挪动）、泛化。
+
+\paragraph{文本生成 3D 场景（Xiaohao Sun）} 根据“一个养了猫的研究者的公寓”生成室内 3D 布局。方法谱系：自回归 Transformer 逐个放置物体（ATISS）、在场景图上做扩散（InstructScene）、让 LLM 输出 JSON 或 CSS 式布局（LayoutGPT）、多个专门的 LLM 模块（Holodeck）、让 LLM 写程序（SceneCraft）、分层的“布局模式”（HSM）、人在回路中交互编辑、先生成图像再生成 3D。中间表示的选择（图、结构化文本、程序、模式）决定了多样性、物理合理性和可控性之间的取舍。
+
+\paragraph{DNA：一种新语言（Austin Wang）} 地球上大部分物种还没有被描述。把 DNA 当语言：A、T、C、G 是字母，短片段（k-mer）是词，整条序列是句子。\textbf{DNA 条形码}是一段标准化的短序列，像物种的“身份证”。BarcodeBERT 用掩码预测学习条形码；BarcodeMamba+ 用状态空间模型（第 24 章）做下一个词元预测；CLIBD 把昆虫图像和 DNA 对齐，用于生物多样性监测。
+
+\paragraph{3D 视觉接地（2025 年讲座）} 给一段描述，在 3D 场景（如 ScanNet）里找到它指的物体。已有数据集的语言多样性不足。ViGiL3D 基准包含 350 条描述，覆盖多种属性、关系、否定（“不是红色的那个”）和指代，现有模型在上面的表现明显下降。教训：先了解基准的数据分布，再去扩大数据或模型。
+
+\begin{mentors}
+\Manning 我们组早年做过把语言和图像、3D 场景联系起来的工作（Angel Chang 老师在斯坦福读博时就是我的学生，研究文本生成 3D 场景）。我认为接地是语言理解不可缺少的一部分：如果模型从来没有把“左边”和真实的空间联系起来，它对“左边”的理解就是不完整的。
+
+\Hinton 多模态学习让我很兴奋，因为大脑本来就是多模态的。我也认为，多模态大模型已经在某种意义上“理解”了它们处理的内容，这一点和一些同行的看法不同。
+
+\LeCun 这一章最接近我认为 AI 应该去的方向。人类和动物的大部分知识来自观察世界，而不是来自语言。我提出的 JEPA（联合嵌入预测架构）就是要在图像和视频的\textbf{抽象表示空间}里做预测，而不是去生成每一个像素。机器人和 3D 理解是检验 AI 是否真正理解世界的试金石。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 接地：把语言连到感知、动作和程序；儿童通过多感官互动学语言。
+  \item 多模态架构：各模态编码器 + 融合 + 解码；对比学习（CLIP）把图文对齐到同一空间。
+  \item 文生图从离散图像词（DALL·E）走向扩散模型；DreamFusion 用 2D 模型指导 3D。
+  \item 视觉编码器 + 投影 + LLM（LLaVA、BLIP-2）是今天多模态大模型的主流做法。
+  \item 前沿：文本--3D 对齐、机器人语义地图、文本生成场景、DNA 语言模型、3D 视觉接地。
+\end{itemize}
+\end{summarybox}
+
+\source{L24 Grounding and multimodal models（3/30）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L24-grounding.pdf}
+\source{TA talk 1: Text and 3D}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-30_CMPT-413_01_tt3d.pdf}
+\source{TA talk 2: Semantic representations for robots}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-30_CMPT-413_02_semantic_repr.pdf}
+\source{TA talk 3: Text-to-scene}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-30_CMPT-413_03_text-to-scene.pdf}
+\source{TA talk 4: DNA as language}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2026-03-30_CMPT-413_04_DNA.pdf}
+\source{2025 talk: 3D grounding}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/2025-03-26_CMPT-413_01_3DGrounding.pdf}

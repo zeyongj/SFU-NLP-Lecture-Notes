@@ -1,0 +1,82 @@
+\chapter{术语表（中英对照）}
+\label{app:glossary}
+
+\small
+\begin{longtable}{p{3.2cm}p{4.2cm}p{6.6cm}}
+\toprule
+中文 & English & 一句话解释\\
+\midrule
+\endhead
+自然语言处理 & Natural Language Processing (NLP) & 让计算机处理人类语言的技术\\
+语言模型 & Language model (LM) & 给词序列打概率分数，等价于预测下一个词\\
+词元 & Token & 模型处理的基本单位，可以是词、子词或字节\\
+分词 & Tokenization & 把文本切成词元\\
+马尔可夫假设 & Markov assumption & 下一个状态只取决于最近的有限个状态\\
+平滑 & Smoothing & 给没见过的事件分一点概率\\
+困惑度 & Perplexity & 语言模型的评测指标，越低越好\\
+朴素贝叶斯 & Naive Bayes & 假设特征条件独立的生成式分类器\\
+逻辑回归 & Logistic regression & 线性打分 + sigmoid 的判别式分类器\\
+精确率 / 召回率 & Precision / Recall & 报出来的准不准 / 该找的找到多少\\
+交叉熵 & Cross-entropy & 用模型分布编码真实分布的平均代价；常用损失函数\\
+梯度下降 & Gradient descent & 沿损失下降最快的方向更新参数\\
+反向传播 & Backpropagation & 用链式法则逐层计算梯度\\
+过拟合 & Overfitting & 在训练集上很好、在新数据上很差\\
+正则化 & Regularization & 惩罚复杂模型以防过拟合\\
+词嵌入 / 词向量 & Word embedding & 表示词的稠密实数向量\\
+分布假说 & Distributional hypothesis & 上下文相似的词意思相似\\
+负采样 & Negative sampling & 用少量随机负例代替全词表 softmax\\
+隐马尔可夫模型 & Hidden Markov model (HMM) & 隐藏状态按转移概率跳、按发射概率产生观测\\
+维特比算法 & Viterbi algorithm & 用动态规划找最可能的隐藏状态序列\\
+束搜索 & Beam search & 每步只保留得分最高的若干候选\\
+循环神经网络 & Recurrent neural network (RNN) & 逐步更新隐藏状态的序列模型\\
+梯度消失 / 爆炸 & Vanishing / exploding gradient & 长序列中梯度指数级缩小或增大\\
+长短期记忆网络 & LSTM & 用门控和细胞状态保存长期信息的 RNN\\
+编码器--解码器 & Encoder--decoder (seq2seq) & 一个网络读输入、另一个网络写输出\\
+教师强制 & Teacher forcing & 训练时把正确的上一个词喂给解码器\\
+注意力 & Attention & 根据相关性对一组向量加权求和\\
+自注意力 & Self-attention & 序列内部的词互相做注意力\\
+多头注意力 & Multi-head attention & 并行多组注意力，捕捉多种关系\\
+位置编码 & Positional encoding & 告诉模型词的位置信息\\
+残差连接 & Residual connection & 把输入直接加到输出上，帮助梯度传播\\
+层归一化 & Layer normalization & 把向量调整到均值 0、方差 1\\
+字节对编码 & Byte Pair Encoding (BPE) & 反复合并最常见符号对的子词分词法\\
+预训练 & Pretraining & 在海量无标注数据上自监督学习\\
+微调 & Fine-tuning & 在任务数据上继续训练预训练模型\\
+掩码语言模型 & Masked language model (MLM) & 遮住部分词让模型填空（BERT）\\
+自回归 & Autoregressive & 一个接一个地生成，每步依赖之前的输出\\
+上下文学习 & In-context learning (ICL) & 在提示里给例子，模型不更新参数就能做新任务\\
+思维链 & Chain-of-thought (CoT) & 让模型写出中间推理步骤\\
+参数高效微调 & PEFT & 只训练少量新增或选中的参数\\
+低秩适配 & LoRA & 用两个瘦矩阵的乘积表示权重更新\\
+旋转位置编码 & RoPE & 按位置旋转向量，使点积只依赖相对位置\\
+分组查询注意力 & Grouped-query attention (GQA) & 多个查询头共享一组键值，缩小 KV 缓存\\
+混合专家 & Mixture of Experts (MoE) & 每个词元只激活部分“专家”子网络\\
+KV 缓存 & KV cache & 生成时缓存已计算的键和值\\
+指令微调 & Instruction tuning / SFT & 在“指令--回答”数据上监督训练\\
+奖励模型 & Reward model & 预测人类偏好的打分模型\\
+人类反馈强化学习 & RLHF & 用奖励模型和强化学习对齐人类偏好\\
+直接偏好优化 & DPO & 不用强化学习、直接从偏好对学习\\
+可验证奖励强化学习 & RLVR & 用能自动判对错的奖励做强化学习\\
+优势函数 & Advantage & 一个动作比平均水平好多少\\
+规模定律 & Scaling laws & 损失随参数、数据、计算按幂律下降\\
+知识蒸馏 & Knowledge distillation & 小模型模仿大模型的输出\\
+量化 & Quantization & 用低精度数值存储和计算\\
+剪枝 & Pruning & 删除不重要的权重或结构\\
+测试时计算 & Test-time compute & 推理时花更多计算（搜索、验证）提升效果\\
+过程奖励模型 & Process reward model (PRM) & 给推理的每一步打分\\
+上下文无关文法 & Context-free grammar (CFG) & 用改写规则描述短语结构\\
+CKY 算法 & CKY algorithm & 在区间上做动态规划的句法分析算法\\
+依存句法 & Dependency parsing & 在词与词之间建立中心--修饰关系\\
+检索增强生成 & Retrieval-augmented generation (RAG) & 先检索资料再生成回答\\
+倒排索引 & Inverted index & 从词到包含它的文档列表的索引\\
+对比学习 & Contrastive learning & 拉近正例、推远负例的表示学习\\
+近似最近邻 & Approximate nearest neighbor (ANN) & 快速近似地找出最相似的向量\\
+智能体 & Agent & 能感知、规划、使用工具并行动的系统\\
+符号接地 & Symbol grounding & 把符号连接到感知与行动\\
+视觉语言模型 & Vision-language model (VLM) & 同时处理图像和文字的模型\\
+越狱 & Jailbreak & 诱使模型绕过安全限制的输入\\
+状态空间模型 & State space model (SSM) & 线性递推的序列模型，可并行训练\\
+线性注意力 & Linear attention & 计算量随长度线性增长的注意力近似\\
+\bottomrule
+\end{longtable}
+\normalsize

@@ -1,0 +1,153 @@
+\chapter{词向量：让词有“位置”}
+\label{ch:wordvec}
+
+\begin{intuition}
+假如你第一次看到一个陌生的词“tejuino”，只知道它出现在这些句子里：“桌上有一瓶 \underline{\quad}”、“喝了 \underline{\quad} 会醉吗”、“我们用玉米做 \underline{\quad}”。你大概会猜：这是一种用玉米做的饮料，可能含酒精。你并没有查词典，只是看了它\textbf{和哪些词一起出现}。这就是词向量背后的全部直觉。
+\end{intuition}
+
+\section{独热向量的问题}
+
+传统做法把每个词当成一个独立符号，用独热向量表示：词表有 50 万个词，向量就有 50 万维，只有一个位置是 1。
+
+问题在于，“酒店”和“旅馆”的独热向量点积为 0，和“酒店”与“香蕉”一样。模型从“酒店”学到的知识，一点也用不到“旅馆”上。
+
+我们想要的是\textbf{稠密的、低维的}向量（通常 50 到 1000 维），并且意思相近的词向量也相近。这样的向量叫\term{词嵌入}{word embedding}，或者词向量。
+
+\section{分布假说}
+
+语言学家 J.~R.~Firth 在 1957 年说过一句被反复引用的话，大意是：“要了解一个词，就看它的伙伴。”这叫\term{分布假说}{distributional hypothesis}：\textbf{出现在相似上下文中的词，意思也相似}。
+
+有两大类方法把这个想法变成向量：\textbf{计数法}和\textbf{预测法}。
+
+\section{计数法：共现矩阵}
+
+\subsection{词--上下文矩阵}
+
+扫描大量文本，对每个词，统计它前后几个词（比如前后各 4 个）里出现了哪些词，各出现几次。得到一张大表：每行一个目标词，每列一个上下文词，格子里是共现次数。每一行就是一个（很长的）词向量。
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+& 糖 & 吃 & 电脑 & 数据\\
+\midrule
+杏子 & 8 & 5 & 0 & 0\\
+菠萝 & 7 & 6 & 0 & 0\\
+数码 & 0 & 0 & 9 & 6\\
+信息 & 0 & 1 & 7 & 8\\
+\bottomrule
+\end{tabular}
+\end{center}
+“杏子”和“菠萝”的行很像，“数码”和“信息”的行很像。（表中数字是示意。）
+
+\subsection{原始计数的问题与 PMI}
+
+“的、是、了”和几乎所有词都共现很多次，但它们没提供什么信息。更好的度量是\term{点互信息}{pointwise mutual information, PMI}：两个词实际一起出现的概率，比“如果它们毫无关系、纯属偶然”时多出多少倍。
+\[
+\text{PMI}(w,c)=\log_2\frac{P(w,c)}{P(w)\,P(c)} .
+\]
+PMI 大于 0 表示比偶然更常一起出现。负值不太可靠（需要海量数据才能确认“很少一起出现”），所以常把负数截成 0，叫 \textbf{PPMI}（Positive PMI）。
+
+\begin{example}
+在一份小语料里一共记录了 19 次共现。“信息”和“数据”共现 6 次，“信息”参与了 11 次，“数据”参与了 7 次：
+\[
+P(\text{信息},\text{数据})=\tfrac{6}{19}\approx0.32,\quad P(\text{信息})=\tfrac{11}{19}\approx0.58,\quad P(\text{数据})=\tfrac{7}{19}\approx0.37,
+\]
+\[
+\text{PMI}=\log_2\frac{0.32}{0.58\times0.37}\approx\log_2 1.48\approx0.57 .
+\]
+\end{example}
+
+PMI 偏爱罕见词。常用的修正是把上下文词的频率做个 0.75 次方再归一化，稍微抬高罕见上下文的概率；或者给所有计数加一个小常数。
+
+另一个熟悉的加权方式是信息检索里的 \textbf{TF-IDF}：词在文档里出现越多（TF）越重要，但在所有文档里都出现的词（IDF 低）不重要。它常用于文档检索，不太用于做词向量。
+
+\subsection{压缩成稠密向量：SVD}
+
+PPMI 矩阵又大又稀疏（大部分格子是 0）。\term{奇异值分解}{SVD}能把一个大矩阵分解成三个矩阵的乘积 $X=U\Sigma V^\top$，只保留最大的 $k$ 个奇异值，就得到每个词的 $k$ 维稠密向量。缺点是计算量大（约为词表大小的三次方），也不能和其他神经网络一起端到端训练。
+
+\section{预测法：word2vec}
+
+2013 年 Mikolov 等人提出的 word2vec 换了个思路：\textbf{不数数，而是训练一个小模型去预测上下文}，训练完后把模型的参数当成词向量。
+
+\subsection{两种结构}
+
+\begin{itemize}
+  \item \textbf{CBOW}：用周围的词（取平均）预测中间的词。速度快，适合常见词。
+  \item \textbf{Skip-gram}：用中间的词预测周围的每个词。慢一些，但在小数据和罕见词上更好。
+\end{itemize}
+
+\subsection{Skip-gram 的目标}
+
+每个词有两个向量：作为中心词时的 $\bm u$，作为上下文词时的 $\bm v$。窗口大小为 $m$（前后各 $m$ 个词）。中心词 $t$ 周围出现上下文词 $c$ 的概率用 softmax 定义：
+\[
+P(c\mid t)=\frac{\exp(\bm u_t\cdot\bm v_c)}{\sum_{k\in V}\exp(\bm u_t\cdot\bm v_k)} .
+\]
+训练目标：在整个语料上，让所有真实出现的（中心词，上下文词）对的对数概率之和最大：
+\[
+J=-\frac1T\sum_{t=1}^{T}\ \sum_{-m\le j\le m,\ j\ne0}\log P(w_{t+j}\mid w_t).
+\]
+点积越大，概率越高。所以训练会把经常一起出现的词的向量推向相近的方向。
+
+\subsection{负采样：让训练变快}
+
+上面的 softmax 分母要对整个词表（几十万个词）求和，每一步都太慢。\term{负采样}{negative sampling}把问题改成一个二分类：
+\begin{itemize}
+  \item \textbf{正例}：真实出现在窗口里的词对，比如（杏子，果酱）。
+  \item \textbf{负例}：从词表里随机抽 $K$ 个词，比如（杏子，土豚）、（杏子，水坑），假装它们是“假邻居”。
+\end{itemize}
+用 sigmoid 判断一对词是不是真邻居，损失为
+\[
+L=-\log\sigma(\bm u_t\cdot\bm v_c)-\sum_{i=1}^{K}\log\sigma(-\bm u_t\cdot\bm v_{j_i}).
+\]
+每一步只需要计算 $K+1$ 个点积（$K$ 通常是 5 到 20）。负例按词频的 0.75 次方来抽，这会让罕见词被抽中的机会比按频率抽时稍大一点。
+
+这就是 \textbf{SGNS}（Skip-Gram with Negative Sampling）。Levy 和 Goldberg 在 2014 年证明了一个漂亮的结论：SGNS 实际上是在隐式地分解一个（平移过的）PMI 矩阵。所以计数法和预测法其实是一家人。
+
+\section{其他经典词向量}
+
+\begin{itemize}
+  \item \textbf{GloVe}（Pennington、Socher、Manning，2014）：直接拟合全局共现次数的对数，$\bm w_i\cdot\tilde{\bm w}_j+b_i+\tilde b_j\approx\log X_{ij}$，并给极高频的词对降权。训练快，适合大语料。
+  \item \textbf{FastText}：把词拆成字符片段（如“where”拆成 \texttt{<wh}、\texttt{whe}、\texttt{her}、\texttt{ere}、\texttt{re>}），词向量是片段向量之和。好处是没见过的新词也能拼出向量，对词形变化丰富的语言尤其有用。
+\end{itemize}
+
+\section{怎样评价词向量}
+
+\begin{itemize}
+  \item \textbf{外部评测}：放进下游任务（如情感分类）看效果。最重要，但慢。
+  \item \textbf{词相似度}：和人类打分的相似度（如 WordSim-353）算相关系数。
+  \item \textbf{词类比}：经典的“国王 $-$ 男人 $+$ 女人 $\approx$ 女王”。找与 $\bm u_b-\bm u_a+\bm u_c$ 余弦相似度最高的词。
+\end{itemize}
+需要注意，超参数（窗口大小、负例个数、频率处理）对结果的影响往往和算法本身一样大。
+
+\section{词向量里的偏见}
+
+词向量是从人写的文本里学的，也就把文本里的社会偏见一起学走了。研究发现，职业词与性别词的关联和真实的职业性别比例高度相关，而且能反映不同年代的变化。用词向量做简历筛选之类的系统时，这是必须认真对待的问题。
+
+\section{静态与上下文词向量}
+
+word2vec 和 GloVe 给每个词\textbf{一个固定的向量}，叫静态词向量。但“bank”在“river bank”和“bank account”里意思完全不同。\term{上下文词向量}{contextual embeddings}让同一个词在不同句子里得到不同的向量，由一个读完整句话的神经网络产生：ELMo 用双向 LSTM，BERT 用 Transformer（第 8、10、11 章）。
+
+神经语言模型也是一种学词向量的方法：Bengio 等人 2003 年的前馈神经语言模型，把前几个词的向量拼起来，过一个隐藏层，再用 softmax 预测下一个词。词向量作为模型的第一层，和其他参数一起训练。
+
+使用词向量有三种方式：随机初始化后跟着任务一起训练；用预训练好的并冻结；用预训练好的再继续微调。
+
+\begin{mentors}
+\Manning GloVe 是我们组的工作。我们当时的出发点是：计数法利用了全局统计，预测法训练效率高、类比效果好，能不能两者兼得？后来的分析也说明两条路线本质相通。我想强调词向量的局限：它把一个词的所有意思压进一个点，而语言学告诉我们一词多义无处不在。上下文向量才真正解决了这个问题。
+
+\Hinton 我从 1980 年代就在讲分布式表示：概念不是存在一个“祖母细胞”里，而是由许多神经元的活动模式共同表示。word2vec 的成功让整个领域接受了这一点。“国王 $-$ 男人 $+$ 女人 $=$ 女王”说明，向量空间里的方向可以编码有意义的关系。
+
+\LeCun 负采样其实是一种\textbf{对比学习}：把正例的能量拉低，把负例的能量推高。这和我提倡的“基于能量的模型”是一个框架。后来的 CLIP、对比式句向量都是这个思想的延续。对比学习的难点在于负例怎么选，这也是我后来转向非对比方法（如 JEPA）的原因之一。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 独热向量没有相似性；稠密词向量让相近的词靠在一起。
+  \item 分布假说：词义由上下文决定。
+  \item 计数法：共现矩阵 → PPMI → SVD；预测法：word2vec（CBOW / Skip-gram）。
+  \item 负采样把大 softmax 变成多个二分类；SGNS 与 PMI 矩阵分解等价。
+  \item 词向量会继承语料中的偏见；静态向量无法区分多义词，需要上下文向量。
+\end{itemize}
+\end{summarybox}
+
+\source{L6 NN review and word representations（1/19）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L6-wordvectors.pdf}
+\source{L7 Word representations and neural language models（1/21）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L7-word2vec.pdf}

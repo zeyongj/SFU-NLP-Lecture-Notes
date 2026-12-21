@@ -1,0 +1,96 @@
+\chapter{任务与基准：怎么给模型考试}
+\label{ch:bench}
+
+\begin{intuition}
+学生有期中考、高考、托福，模型也有“考试”，叫\textbf{基准测试}（benchmark）。一个好的基准要考到真本事，而且不能被“刷题”刷穿。NLP 的历史上反复出现同一个故事：一套新考题出来，几年内被模型考到接近满分，于是大家再出一套更难的。
+\end{intuition}
+
+\section{常见的 NLP 任务}
+
+课程在介绍期末项目时列出了很多可以做的任务：
+\begin{itemize}
+  \item \textbf{自然语言推理}（NLI）：判断前提句是否“蕴含”、“矛盾”或“无关”于假设句（数据集如 SNLI、MNLI）。
+  \item \textbf{情感分析}（如斯坦福情感树库 SST）、\textbf{命名实体识别}、\textbf{共指消解}、\textbf{语义角色标注}、\textbf{句法分析}。
+  \item \textbf{问答}：抽取式（从文章里找答案片段，如 SQuAD）、对话式（CoQA）、长答案（ELI5）。
+  \item \textbf{翻译}、\textbf{摘要}（会议摘要如 AMI、ICSI、QMSum）。
+\end{itemize}
+常用指标：准确率、精确率、召回率、F1、完全匹配（exact match）、ROUGE（摘要常用，看召回了多少参考摘要中的 n-gram）、证据精确率、幻觉率。
+
+\section{综合基准}
+
+\subsection{GLUE}
+
+GLUE（2019）把九个理解任务打包在一起：
+\begin{center}
+\begin{tabular}{lp{9.5cm}}
+\toprule
+任务 & 内容\\
+\midrule
+CoLA & 句子语法上是否可接受（取值 $-1$ 到 1 的相关系数类指标）\\
+SST-2 & 影评情感，二分类\\
+MRPC & 两句话是否同义（正例占 68\%，所以同时报准确率和 F1）\\
+QQP & 两个 Quora 问题是否重复\\
+STS-B & 两句话的相似度打分（1--5），用相关系数评测\\
+MNLI & 三分类推理：蕴含 / 中立 / 矛盾\\
+QNLI & 一个句子是否包含问题的答案\\
+RTE & 二分类蕴含\\
+WNLI & 代词指代改写成蕴含问题；开发集有对抗性，死记硬背反而吃亏\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{SuperGLUE}
+
+2019 年中，模型在 GLUE 上已超过人类基线，于是推出了更难的 SuperGLUE：是非问答（BoolQ）、作者是否认可从句内容（CB）、因果推理（COPA）、多句阅读理解（MultiRC）、需要常识的阅读理解（ReCoRD）、同一个词在两句中的词义是否相同（WiC）、代词消解（WSC）等。
+
+\subsection{常识补全：SWAG 与 HellaSwag}
+
+给一个情境，从四个结尾里选最合理的。SWAG 用“对抗过滤”去掉了那些只靠词语重叠就能选对的选项。即便如此，微调过的 BERT 很快就达到约 86\%，更强的模型超过 94\%。升级版 HellaSwag 上，GPT-4 在 10 个示例的提示下也达到了 95\% 以上。
+
+\subsection{LAMBADA}
+
+预测一段话的最后一个词。这个词人类只有读完整段才能猜对，所以考的是长距离理解。
+
+\subsection{MMLU}
+
+57 个学科（数理化、人文、社科、法律……）的多项选择题，考的是广泛的知识和解题能力。是衡量大语言模型的标准考试之一。
+
+\subsection{MTEB}
+
+专门考\textbf{文本向量}的基准：8 类任务（双语句子挖掘、分类、聚类、句对分类、重排序、检索、语义相似度、摘要），58 个数据集，112 种语言。第 20 章的检索系统就依赖这些向量。
+
+\subsection{其他}
+
+推理与数学（ARC、WinoGrande、DROP、GSM8K、MATH）、问答（Natural Questions、TriviaQA、HotpotQA）、语法知识（BLiMP），以及生成、摘要、翻译和结构化预测的各种共享任务。
+
+\section{从基准学到的教训}
+
+\begin{itemize}
+  \item \textbf{基准会饱和}：被刷到接近满分后就失去区分力，需要更难的版本。
+  \item \textbf{数据不均衡时不能只看准确率}：用 F1 或相关系数。
+  \item \textbf{警惕“捷径”}：模型可能靠表面线索（词语重叠、选项长度）答对，而没有真正理解。对抗过滤就是为此设计的。
+  \item \textbf{数据污染}：考题如果混进了训练数据，分数就失真了（第 17 章讲去污染）。
+\end{itemize}
+
+\section{关于期末项目}
+
+课程项目的建议也很值得记住：优先使用预训练模型和少样本提示；缩小题目范围；尽量用现成的数据集。项目类型可以是做一个应用、复现一篇论文、把模型用到新任务上，或者探测模型的某种能力。课程还特别提醒，用 LLM 写出的空洞摘要是减分项。
+
+\begin{mentors}
+\Manning 我们组做过 SNLI，斯坦福的同事做了 SQuAD，我们也看着它们被很快“攻破”。好的基准推动了领域的进步，但我们也一再发现模型在利用数据里的偏差，比如 NLI 里只看假设句就能猜对很多。基准是必要的，但不能替代对模型行为的仔细分析。
+
+\Hinton 我更关心的是泛化：模型在完全没见过的分布上表现如何。一个基准考得再好，也只是一个固定的分布。大模型的能力提升得太快，我们现有的评测方法其实跟不上，这也是我担心安全问题的一个原因：我们不完全知道它们会做什么。
+
+\LeCun 很多基准测的是“记住了多少”，而不是“能不能推理和规划”。一个系统可以在律师资格考试里拿高分，却不会做一个十岁孩子都会的家务。我们需要能考查物理常识和规划能力的新基准。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item GLUE / SuperGLUE 考综合理解；SWAG、HellaSwag 考常识；LAMBADA 考长上下文；MMLU 考广泛知识；MTEB 考文本向量。
+  \item 基准会被刷穿，需要不断升级；不均衡数据要用 F1 或相关系数。
+  \item 警惕捷径和数据污染。
+\end{itemize}
+\end{summarybox}
+
+\source{Benchmarks（2/11）}{https://angelxuanchang.github.io/nlp-class/assets/slides/benchmarks.pdf}
+\source{Project information（2/11）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/project-information.pdf}

@@ -1,0 +1,123 @@
+\chapter{后训练：从续写机器到有用的助手}
+\label{ch:post}
+
+\begin{intuition}
+刚预训练完的模型像一个读遍了互联网、但从没上过班的人。你问它“法国的首都是哪里？”，它可能接着写出“德国的首都是哪里？意大利的首都是哪里？”，因为网上的问题列表就是这样的。\textbf{后训练}教它两件事：第一，\textbf{听懂指令、给出回答}（指令微调）；第二，\textbf{回答得让人满意}：有帮助、诚实、无害（偏好对齐）。
+\end{intuition}
+
+\section{三个训练阶段}
+
+\begin{enumerate}
+  \item \textbf{预训练}：在海量无标注文本上预测下一个词，$P(w_t\mid w_{<t})$。中间可以加“中期训练”阶段，用更干净、更专门的数据。
+  \item \textbf{指令微调}（instruction tuning，也叫监督微调 SFT）：在“指令--回答”配对数据上训练，$P(w_t\mid w_{<t};\text{提示})$。
+  \item \textbf{偏好优化}：让输出更符合人类偏好，通常用强化学习。
+\end{enumerate}
+后两步可以反复迭代多轮。
+
+\section{指令微调}
+
+\subsection{定义}
+
+把数据组织成“提示 → 理想回答”的形式，比如“列举三种水果”→“苹果、橙子、香蕉”。训练时只对\textbf{回答部分}计算交叉熵：
+\[
+\mathcal L_{\text{SFT}}=-\sum_t\log P(y_t\mid y_{<t},x).
+\]
+
+\subsection{数据从哪里来}
+
+\paragraph{模板改写} 把已有的 NLP 数据集套上自然语言模板，比如把情感数据改成“这条评论的情感是正面还是负面？”。代表作有 T0 和 FLAN（2022），后来扩展到约 1800 个任务。重要发现是：在很多任务上做指令微调后，模型能\textbf{零样本}完成没见过的新任务类型。
+
+\paragraph{模型生成} \textbf{Self-Instruct}：让模型自己写指令和回答，再用来训练自己。\textbf{斯坦福 Alpaca}：用更强的模型生成的数据来训练较小的模型，本质上是一种蒸馏。
+
+\paragraph{人工撰写} 让标注员按详细的写作规范撰写提示和回答。InstructGPT 的提示来自用户在 OpenAI 接口里实际提的问题，再加上标注员自己写的；标注员同时扮演用户和助手两个角色写对话。人工数据质量最高，也最贵。
+
+\section{为什么还需要偏好对齐}
+
+只靠最大似然训练有几个问题：
+\begin{itemize}
+  \item \textbf{所有错误一视同仁}：把“不能”错成“能”和把“的”错成“地”，在损失里分量一样，但后果天差地别。
+  \item \textbf{训练数据本身有问题}：网上的文本里有大量有害、低质的内容。
+  \item \textbf{曝光偏差}：模型训练时从没见过自己犯的错，不知道怎么纠正。
+\end{itemize}
+关键观察是：\textbf{评判比创作容易}。你未必写得出一首好俳句，但一眼能看出哪首更好。所以让人\textbf{比较}模型的几个回答，比让人直接写标准答案容易得多，也更能表达细微的偏好。
+
+\section{RLHF：基于人类反馈的强化学习}
+
+InstructGPT 的经典流程：
+\begin{enumerate}
+  \item 预训练好的语言模型。
+  \item 监督微调（SFT）。
+  \item \textbf{训练奖励模型}：对同一个提示采样多个回答，请人排序，训练一个模型去预测人的偏好。
+  \item \textbf{强化学习}：用 PPO 算法优化模型，使奖励模型给出的分数尽量高。
+\end{enumerate}
+
+\subsection{奖励模型}
+
+收集偏好的方式有多种：打 1--5 分、两两比较、给多个回答排序、标注具体错误。最常用的是比较。
+
+假设每个回答有一个隐藏的“好坏分数” $r$。\textbf{Bradley--Terry 模型}说，回答 $i$ 胜过回答 $j$ 的概率是
+\[
+P(i\succ j)=\frac{e^{r_i}}{e^{r_i}+e^{r_j}}=\sigma(r_i-r_j).
+\]
+（这和国际象棋的 Elo 等级分是同一个思想。）奖励模型 $r_\theta(x,y)$ 的训练目标是让人类选中的回答 $y_w$ 比没选中的 $y_l$ 分数更高：
+\[
+\mathcal L=-\mathbb E\big[\log\sigma\big(r_\theta(x,y_w)-r_\theta(x,y_l)\big)\big].
+\]
+\begin{example}
+奖励模型给两个回答打分 $r_w=2$，$r_l=0.5$。它认为前者胜出的概率是 $\sigma(1.5)\approx0.82$，这一对的损失是 $-\log0.82\approx0.20$。如果分数反过来，损失会变成 $-\log\sigma(-1.5)\approx1.70$。
+\end{example}
+
+\subsection{强化学习阶段}
+
+把语言生成看成强化学习：\textbf{状态}是提示加已生成的词，\textbf{动作}是下一个词，\textbf{策略}就是语言模型 $\pi(y\mid x)$，\textbf{奖励}来自奖励模型。目标是
+\[
+\max_{\pi}\ \mathbb E_{y\sim\pi}\big[r_\theta(x,y)\big]-\beta\,\mathbb E\Big[\log\frac{\pi(y\mid x)}{\pi_{\text{SFT}}(y\mid x)}\Big].
+\]
+第二项是\textbf{KL 惩罚}：不许模型离 SFT 模型太远。否则它会去钻奖励模型的空子，生成一些奖励模型打高分、但人看了莫名其妙的文字（这叫奖励欺骗，reward hacking）。InstructGPT 还在目标里混入预训练损失（PPO-ptx），减少在公开基准上的退步。
+
+最简单的策略梯度算法 REINFORCE 用一次采样的结果来估计梯度，噪声很大。PPO 这类\textbf{演员--评论家}方法额外训练一个“评论家”估计期望回报，让训练稳定得多（第 16 章细讲）。
+
+\subsection{效果}
+
+InstructGPT 的论文发现：标注员明显更喜欢 InstructGPT 的回答（即使它比 GPT-3 小 100 倍）；在 TruthfulQA 上更诚实；有害内容略有减少，但偏见没有明显改善；仍会犯低级错误。
+
+\section{不用强化学习：DPO 及其后继}
+
+RLHF 流程复杂：要训练奖励模型、要采样、要调 PPO。\textbf{直接偏好优化}（Direct Preference Optimization, DPO）发现，可以把“最优策略”的解析形式代入 Bradley--Terry 模型，消掉奖励模型，直接在偏好数据上做一个类似分类的训练：
+\[
+\mathcal L_{\text{DPO}}=-\mathbb E\Big[\log\sigma\Big(\beta\log\frac{\pi(y_w\mid x)}{\pi_{\text{ref}}(y_w\mid x)}-\beta\log\frac{\pi(y_l\mid x)}{\pi_{\text{ref}}(y_l\mid x)}\Big)\Big].
+\]
+直觉：提高好回答相对于参考模型的概率，降低坏回答的相对概率。
+
+后续变体：
+\begin{itemize}
+  \item \textbf{ORPO}：不需要单独的 SFT 阶段，在普通交叉熵损失上加一个基于“几率比”的偏好项。
+  \item \textbf{SimPO}：不需要参考模型，用长度归一化的对数概率，再加一个间隔 $\gamma$。据报道训练更快、更省内存。
+\end{itemize}
+
+\paragraph{在线与离线} RLHF 是\textbf{在线}的：训练中不断用当前模型生成新回答并打分。DPO 是\textbf{离线}的：只用一份固定的偏好数据，更高效，但上限受限于这份数据。
+
+\section{对齐的副作用}
+
+\term{模式坍缩}{mode collapse}：经过 RLHF 的模型输出多样性下降，倾向于给出一种“标准”回答。需要多样化生成（比如写故事、头脑风暴）时，基础模型有时反而更好。
+
+\begin{mentors}
+\Manning 后训练让语言模型从研究对象变成了几亿人每天使用的产品，这一步的社会影响可能比预训练还大。但我要提醒，“对齐到人类偏好”里的“人类”是谁？标注员的偏好、写作规范里的价值观，都会被模型学走。这是一个语言技术问题，也是一个社会问题。
+
+\Hinton 我对 RLHF 的看法比较复杂。它让模型变得更有用、更礼貌，但我担心它只是在表面上“修补”行为，而不是改变模型内部真正学到的东西。就像给一个很聪明的系统套上一层礼貌的外壳，我们并不确定外壳下面是什么。这是我离开谷歌后公开谈论 AI 风险的原因之一。
+
+\LeCun 用人类反馈来微调是有用的工程手段，但我不认为对齐问题只能靠这种事后修补。更好的方法是让系统在设计上就是\textbf{目标驱动}的：它通过优化一组明确的目标和安全约束（我称之为“护栏”）来行动，而不是靠生成一个词、再希望它是好的。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 后训练 = 指令微调（学会回答）+ 偏好对齐（回答得好）。
+  \item 指令数据：模板改写、模型生成、人工撰写。
+  \item RLHF：SFT → 奖励模型（Bradley--Terry）→ PPO（带 KL 惩罚）。
+  \item DPO、ORPO、SimPO 用监督式损失直接从偏好数据学习，不需要强化学习循环。
+  \item 副作用：多样性下降（模式坍缩）；偏好数据的来源决定了价值取向。
+\end{itemize}
+\end{summarybox}
+
+\source{L18 Instruction tuning（3/2）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L18-instruct_tuning.pdf}
+\source{L19 Preference alignment（3/2）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L19-preference-alignment.pdf}

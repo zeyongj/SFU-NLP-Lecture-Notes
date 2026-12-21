@@ -1,0 +1,164 @@
+\chapter{数学工具箱}
+\label{ch:math}
+
+这一章只讲后面真正会用到的数学。每一节都配一个和语言有关的小例子。
+
+\section{求和与连乘符号}
+
+$\sum$ 读作“西格玛”，表示把一串数加起来；$\prod$ 读作“派”，表示把一串数乘起来：
+\[
+\sum_{i=1}^{4} i = 1+2+3+4 = 10,\qquad \prod_{i=1}^{4} i = 1\times2\times3\times4 = 24 .
+\]
+下标 $i=1$ 是起点，上面的 $4$ 是终点。后面写“一句话的概率等于每个词概率的连乘”时，就会用 $\prod$。
+
+\section{对数与指数}
+
+$e \approx 2.718$ 是自然常数。$\exp(x)=e^x$ 总是正数，而且 $x$ 越大增长越快。$\log x$ 是它的反函数（本书中不写底数时一般指自然对数 $\ln$，写 $\log_2$ 时指以 2 为底）。
+
+最常用的性质只有一条：\textbf{对数把乘法变成加法}，
+\[
+\log(ab) = \log a + \log b .
+\]
+为什么重要？一句 20 个词的话，每个词概率大约 0.01，连乘起来是 $10^{-40}$，电脑会因为数字太小而“下溢”成 0。取对数后变成 20 个 $-4.6$ 相加，等于 $-92$，完全没问题。所以 NLP 里几乎总是用\textbf{对数概率}（log probability）计算。
+
+\section{概率}
+
+\subsection{基本概率与条件概率}
+
+$P(A)$ 表示事件 $A$ 发生的可能性，在 0 到 1 之间。$P(A\mid B)$ 读作“在 $B$ 发生的条件下 $A$ 的概率”，称为\term{条件概率}{conditional probability}：
+\[
+P(A\mid B) = \frac{P(A,B)}{P(B)} .
+\]
+
+\begin{example}
+在一大堆英文文本里，“the”出现了 10000 次，“the cat”这个两个词的组合出现了 50 次。那么“看到 the 之后，下一个词是 cat”的概率可以估计为
+\[ P(\text{cat}\mid\text{the}) \approx \frac{50}{10000} = 0.005 . \]
+这就是第 3 章语言模型的核心计算。
+\end{example}
+
+\subsection{链式法则}
+
+联合概率可以拆成一串条件概率的乘积，这叫\term{链式法则}{chain rule}：
+\[
+P(w_1,w_2,w_3) = P(w_1)\,P(w_2\mid w_1)\,P(w_3\mid w_1,w_2).
+\]
+它不需要任何假设，永远成立。语言模型就是从这条公式出发的。
+
+\subsection{贝叶斯公式}
+
+\[
+P(B\mid A) = \frac{P(A\mid B)\,P(B)}{P(A)} .
+\]
+它让我们“反过来”算概率：知道“垃圾邮件里出现‘中奖’的概率”，就能算出“出现‘中奖’的邮件是垃圾邮件的概率”。第 4 章的朴素贝叶斯分类器就建立在这条公式上。
+
+\subsection{期望}
+
+随机变量 $X$ 的\term{期望}{expectation}就是“按概率加权的平均值”：$\mathbb{E}[X]=\sum_x x\,P(x)$。掷一颗公平骰子的期望是 $(1+2+\dots+6)/6=3.5$。
+
+\section{向量与点积}
+
+\subsection{向量}
+
+一个\term{向量}{vector}就是一串有顺序的数，比如 $\bm{u}=(2,1,0)$。你可以把它想成空间里的一个箭头。NLP 里，我们把每个词变成一个向量，这样词就能“做数学”了。$\bm{u}\in\R^d$ 表示 $\bm u$ 是 $d$ 个实数组成的向量。
+
+\subsection{点积与余弦相似度}
+
+两个向量的\term{点积}{dot product}是对应位置相乘再相加：
+\[
+\bm u\cdot\bm v = \sum_{i=1}^{d} u_i v_i .
+\]
+向量的长度是 $\|\bm u\|=\sqrt{\bm u\cdot\bm u}$。点积除以两个长度，就得到两个箭头夹角的余弦，叫\term{余弦相似度}{cosine similarity}：
+\[
+\cos(\bm u,\bm v)=\frac{\bm u\cdot\bm v}{\|\bm u\|\,\|\bm v\|}\in[-1,1].
+\]
+它等于 1 表示方向完全相同，0 表示互不相关（垂直）。
+
+\begin{example}
+设“猫” $=(2,1,0)$，“狗” $=(2,0.8,0.2)$，“汽车” $=(0,0.2,3)$。
+\[
+\cos(\text{猫},\text{狗})=\frac{4+0.8+0}{\sqrt5\cdot\sqrt{4.68}}\approx 0.99,\qquad
+\cos(\text{猫},\text{汽车})=\frac{0+0.2+0}{\sqrt5\cdot\sqrt{9.04}}\approx 0.03 .
+\]
+“猫”和“狗”很像，“猫”和“汽车”几乎无关。好的词向量就应该有这种性质。
+\end{example}
+
+\section{矩阵}
+
+\term{矩阵}{matrix}是一张数字表格。$W\in\R^{m\times n}$ 表示 $m$ 行 $n$ 列。矩阵乘向量 $W\bm x$ 的结果是一个新向量，它的第 $i$ 个数等于 $W$ 的第 $i$ 行与 $\bm x$ 的点积：
+\[
+\begin{pmatrix}1&2\\0&3\end{pmatrix}\begin{pmatrix}4\\5\end{pmatrix}
+=\begin{pmatrix}1\cdot4+2\cdot5\\0\cdot4+3\cdot5\end{pmatrix}=\begin{pmatrix}14\\15\end{pmatrix}.
+\]
+直觉上，矩阵是一台“把向量变成另一个向量的机器”。神经网络的每一层，本质上就是“乘一个矩阵，再加一点非线性”。$W^\top$ 表示\term{转置}{transpose}，即行列互换。$\odot$ 表示两个向量\textbf{逐位相乘}。
+
+\section{函数、导数与梯度下降}
+
+\subsection{导数}
+
+函数 $f(x)$ 在某点的\term{导数}{derivative} $f'(x)$ 是曲线在这点的斜率，表示“$x$ 增加一点点，$f$ 变化多少”。例如 $f(x)=x^2$ 时 $f'(x)=2x$。
+
+\subsection{链式法则（微积分版）}
+
+如果 $y=f(g(x))$，那么
+\[
+\frac{dy}{dx}=f'(g(x))\cdot g'(x).
+\]
+就像齿轮传动：大齿轮转一圈带动中齿轮转三圈，中齿轮转一圈带动小齿轮转两圈，那么大齿轮转一圈，小齿轮转六圈。神经网络有很多层，训练时要沿着层一层一层把“影响”乘回去，这就是\term{反向传播}{backpropagation}。
+
+\subsection{梯度与梯度下降}
+
+当函数有很多个输入时，把对每个输入的导数排成一个向量，就是\term{梯度}{gradient} $\nabla L$。梯度指向函数上升最快的方向。
+
+训练模型就是找一组参数 $\theta$，让\term{损失函数}{loss function} $L(\theta)$（衡量模型错得有多离谱）尽量小。方法很朴素：站在山坡上，朝最陡的下坡方向迈一小步，反复走：
+\[
+\theta \leftarrow \theta - \eta\,\nabla L(\theta).
+\]
+$\eta$ 叫\term{学习率}{learning rate}，就是步子的大小。步子太小走得慢，太大会跨过谷底来回震荡。每次只用一小批数据估计梯度，就叫\term{随机梯度下降}{stochastic gradient descent, SGD}。
+
+\begin{example}
+最小化 $L(\theta)=(\theta-3)^2$。导数是 $2(\theta-3)$。从 $\theta=0$ 出发，$\eta=0.25$：
+\[
+\theta_1 = 0-0.25\times(-6)=1.5,\quad \theta_2 = 1.5-0.25\times(-3)=2.25,\quad \theta_3=2.625,\ \dots
+\]
+每一步都向 3 靠近一半的距离。
+\end{example}
+
+\section{两个关键的函数：sigmoid 和 softmax}
+
+\textbf{Sigmoid} 把任意实数压到 0 和 1 之间，可以当成概率：
+\[
+\sigma(z)=\frac{1}{1+e^{-z}},\qquad \sigma(0)=0.5,\ \sigma(5)\approx0.993,\ \sigma(-5)\approx0.007 .
+\]
+\textbf{Softmax} 把一串任意实数（称为 logits，“打分”）变成一串加起来等于 1 的概率：
+\[
+\softmax(\bm z)_i=\frac{e^{z_i}}{\sum_j e^{z_j}} .
+\]
+\begin{example}
+打分 $\bm z=(2,1,0)$，$e^2\approx7.39$，$e^1\approx2.72$，$e^0=1$，总和 $11.11$。所以 softmax 结果约为 $(0.67,0.24,0.09)$：分数最高的拿走大部分概率，但别人也不是 0。
+\end{example}
+
+\section{熵、交叉熵与“惊讶程度”}
+
+如果一件事的概率是 $p$，它发生时我们的“惊讶程度”定义为 $-\log_2 p$ 比特。概率 $1/2$ 的事发生，惊讶 1 比特；概率 $1/1024$ 的事发生，惊讶 10 比特。
+
+\term{熵}{entropy}是平均惊讶程度：$H(p)=-\sum_x p(x)\log_2 p(x)$。抛公平硬币的熵是 1 比特。
+
+如果真实分布是 $p$，而我们用模型 $q$ 去预测，平均惊讶程度叫\term{交叉熵}{cross-entropy}：
+\[
+H(p,q)=-\sum_x p(x)\log q(x).
+\]
+模型越准，交叉熵越小，最小值就是熵本身。几乎所有 NLP 模型训练时都在最小化交叉熵，它也叫\textbf{负对数似然}（negative log-likelihood）。
+
+\section{最大似然估计}
+
+给定数据，选择让“看到这批数据的概率”最大的参数，就叫\term{最大似然估计}{maximum likelihood estimation, MLE}。对于“数数”类型的模型，MLE 的答案往往就是频率：抛硬币 10 次正面 7 次，MLE 估计正面概率为 0.7。第 3 章会看到，语言模型最简单的版本就是这样数出来的。
+
+\begin{summarybox}
+\begin{itemize}
+  \item 对数把连乘变连加，NLP 里总是用对数概率。
+  \item 条件概率、链式法则、贝叶斯公式是语言模型与分类器的基础。
+  \item 词会被表示成向量，点积和余弦相似度衡量“像不像”。
+  \item 训练 = 用梯度下降最小化损失；损失通常是交叉熵。
+  \item sigmoid 输出一个概率，softmax 输出一组概率。
+\end{itemize}
+\end{summarybox}

@@ -1,0 +1,119 @@
+\chapter{推理模型与强化学习}
+\label{ch:reason}
+
+\begin{intuition}
+做一道难的数学题，你不会看一眼就写答案，而是先在草稿纸上试几条路，发现走不通就回头，算完再检查一遍。2024 年起出现的“推理模型”（如 OpenAI o1、DeepSeek-R1）就是学会了\textbf{在回答前先打草稿}。它们是怎么学会的？关键是\textbf{可以自动检查对错的题目}和\textbf{强化学习}。
+\end{intuition}
+
+\section{什么是推理模型}
+
+推理模型在回答前先“思考”：把问题拆成步骤、批评自己的中间结果、尝试不同的思路。主要用于数学和编程。训练路线主要有两条：
+\begin{enumerate}
+  \item 在\textbf{推理过程的文字记录}（reasoning traces）上做监督训练；
+  \item \term{基于可验证奖励的强化学习}{reinforcement learning with verifiable rewards, RLVR}：答案能被程序自动判对错（数学答案对不对、代码能不能通过测试），就用对错当奖励。
+\end{enumerate}
+另一条思路是不改训练，只在推理时花更多计算（第 17 章的测试时计算）。
+
+\section{一个真实的训练流水线：Olmo 3}
+
+课程以全开放模型 Olmo 3 为例（第 24 章也会提到）：
+\begin{itemize}
+  \item \textbf{预训练}：约 5.5 万亿词元，在 512 到 1024 块 GPU 上训练了约 47 天。
+  \item \textbf{中期训练}：约 1000 亿词元。用“集成测试”检验每份数据是否有帮助，比较多种 50 到 100 亿词元的小规模数据配方，并清除混进来的基准测试题。
+  \item \textbf{后训练}：SFT、偏好优化、强化学习，又用了数百到上千块 H100 GPU 各训练数周。
+\end{itemize}
+
+\section{DeepSeek-R1}
+
+\begin{itemize}
+  \item 基础模型是 \textbf{DeepSeek-V3}：混合专家、多头潜在注意力、多词元预测（第 14 章）。
+  \item \textbf{R1-Zero}：直接在基础模型上用 GRPO（见下）做强化学习，奖励只有两种：答案是否正确、格式是否规范（推理过程要写在指定标签里）。没有任何人写的推理示范，模型自己学会了写很长的推理过程，甚至出现“等等，我再检查一下”这样的反思。
+  \item \textbf{R1}：R1-Zero 的输出可读性差、中英混杂，所以 R1 用了多阶段配方：
+  \begin{enumerate}
+    \item 用少量高质量推理数据做“冷启动” SFT；
+    \item 用 GRPO 做强化学习（加了“语言一致性”奖励）；
+    \item 用模型自己生成并筛选的约 80 万条数据再做 SFT；
+    \item 最后一轮混合推理和对齐数据的强化学习。
+  \end{enumerate}
+  \item \textbf{蒸馏}：用 R1 生成的约 60 万条推理数据和 20 万条通用数据，监督微调较小的 Qwen 和 Llama 模型，它们也获得了不错的推理能力。
+\end{itemize}
+课程也提出了一个开放问题：强化学习是真的让模型学会了基础模型\textbf{原本不会}的推理，还是只是把它本来就会、但不稳定的能力“磨尖”了？
+
+\section{强化学习速成}
+
+\subsection{基本设定}
+
+强化学习里，一个\textbf{智能体}在\textbf{环境}中采取\textbf{动作}，得到\textbf{奖励}，目标是最大化长期总奖励：
+\[
+J(\pi)=\mathbb E_{\tau\sim\pi}\Big[\sum_t\gamma^t r_t\Big],
+\]
+$\gamma<1$ 是折扣因子，越远的奖励越不值钱。用在文本上：策略 $\pi(a\mid s)$ 就是语言模型 $P(y\mid x)$；奖励通常要等整个回答写完才给出。
+
+\subsection{和监督学习的对比}
+
+\begin{itemize}
+  \item 监督学习（最大似然）：$J_{\text{MLE}}=\log P(Y\mid X)$，模仿正确答案。也叫模仿学习、行为克隆。
+  \item 强化学习：$J_{\text{RL}}=R(Y)\log P(Y\mid X)$，让高奖励的回答概率变大，低奖励的变小。
+\end{itemize}
+\textbf{自训练}介于两者之间：让模型自己生成回答，挑出好的再拿来训练自己。
+
+\subsection{REINFORCE}
+
+最简单的策略梯度：采样一个回答 $\hat Y$，按它的奖励加权提高或降低它的概率：
+\[
+J_{\text{REINFORCE}}=R(\hat Y)\log P(\hat Y\mid X).
+\]
+问题是方差很大：一次采样的运气成分太多。步子太小学得慢，太大会不稳定。
+
+\subsection{让更新更稳}
+
+\paragraph{优势函数} 与其问“这个回答得了多少分”，不如问“它比平均水平好多少”。定义价值函数 $V(s)$（这个状态下平均能得多少分）和动作价值 $Q(s,a)$，\term{优势}{advantage} $A(s,a)=Q(s,a)-V(s)$。用优势代替原始奖励，噪声小很多。估计 $V$ 的网络叫\textbf{评论家}（critic），语言模型本身叫\textbf{演员}（actor）。
+
+\paragraph{PPO} 限制每次更新的幅度。定义新旧策略的概率比 $\omega=P_\theta(Y\mid X)/P_{\theta_{\text{old}}}(Y\mid X)$，把它截断在 $[1-\epsilon,1+\epsilon]$ 内：
+\[
+J_{\text{PPO}}=\min\big(\omega\hat A,\ \text{clip}(\omega,1-\epsilon,1+\epsilon)\hat A\big).
+\]
+意思是：即使某个回答优势很大，也不许一次把它的概率提高太多。
+
+\section{GRPO：没有评论家的 PPO}
+
+PPO 需要一个和语言模型一样大的评论家网络，非常耗资源。DeepSeek 提出的 \textbf{GRPO}（Group Relative Policy Optimization）用一个简单的办法代替评论家：对同一个问题采样一组 $G$ 个回答，用组内的平均分当基准：
+\[
+\hat A_i=\frac{r_i-\text{mean}(r_1,\dots,r_G)}{\text{std}(r_1,\dots,r_G)} .
+\]
+\begin{example}
+同一道题采样 4 个回答，对错奖励为 $(1,0,0,1)$。平均 0.5，标准差 0.5。优势为 $(1,-1,-1,1)$：两个答对的回答被鼓励，两个答错的被抑制。如果 4 个全对或全错，优势全是 0，这道题这一轮不提供学习信号。所以 GRPO 需要“难度适中”的题目，以及每题较多的采样。
+\end{example}
+
+奖励可以是\textbf{规则}（答案是否和标准答案一致），不需要神经网络奖励模型，也就不怕奖励模型被“欺骗”。
+
+\paragraph{结果监督与过程监督} 只在最后给一个分数叫结果监督；对每个推理步骤分别打分叫过程监督，这时第 $t$ 步的优势是它之后所有步骤归一化奖励之和。
+
+\section{其他自训练方法}
+
+\begin{itemize}
+  \item \textbf{STaR}：让模型写推理过程，只保留最终答对的那些来微调；答错的题，给出正确答案作为提示让它“倒推”出推理过程。
+  \item \textbf{ReST}：“生长”步骤生成数据，“改进”步骤在高奖励的数据上微调，每轮提高奖励门槛。
+  \item \textbf{ReST-EM}：从期望最大化（EM）的角度理解上面的过程，E 步采样并打分，M 步在打分后的数据上优化；适合对错二值奖励。
+  \item \textbf{ReST-MCTS*}：加入过程奖励模型和蒙特卡洛树搜索，生成并筛选推理路径，同时改进策略和奖励模型。
+\end{itemize}
+
+\begin{mentors}
+\Manning 推理模型让我想到早期 AI 里“系统 1 与系统 2”的区分：快速直觉的回答和慢速深思的回答。语言模型原本只有“系统 1”，现在通过强化学习学会了一种用语言写出来的“系统 2”。这些思维链是可读的，这对可解释性是好消息，虽然研究表明它们并不总是如实反映模型内部的计算。
+
+\Hinton R1-Zero 在没有人类示范的情况下自己学会了反思和回溯，这类似 AlphaGo Zero 的故事：只要有一个可以自动判断输赢的环境，强化学习能发现人类没有教过的策略。这既令人兴奋，也意味着系统的能力可能以我们难以预料的方式增长。
+
+\LeCun 我一直说强化学习是“蛋糕上的樱桃”，因为它需要的试错次数太多。RLVR 之所以在数学和编程上有效，是因为这些领域有完美的自动验证器。真实世界大多数问题没有这样的验证器。在那里，我们需要一个能预测行动后果的世界模型，用它来规划，而不是靠大量试错。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 推理模型先“想”后答；训练靠推理轨迹的 SFT 和可验证奖励的强化学习。
+  \item DeepSeek-R1：冷启动 SFT → GRPO → 自生成数据 SFT → 再强化学习；可蒸馏给小模型。
+  \item 强化学习核心：策略梯度；用优势函数减小方差；PPO 限制更新幅度。
+  \item GRPO 用组内平均分代替评论家，奖励可以是规则。
+  \item STaR、ReST 等自训练方法用筛选过的自生成数据迭代提升。
+\end{itemize}
+\end{summarybox}
+
+\source{L19 Post-training: reasoning（3/4）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L19-reasoning.pdf}

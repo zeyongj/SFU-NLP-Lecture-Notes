@@ -1,0 +1,61 @@
+\chapter{CMPT 413 总结：回头看这一路}
+\label{ch:conclusion}
+
+\section{语言为什么难}
+
+语言是人类用来表达感受、传递信息、储存知识的符号系统。它是离散的，由有限的符号组合出无限的意思，每个人都能学会。难点在于：多层次的歧义、规模、稀疏（长尾）、变化、强大的表达力、没说出口的背景知识，以及我们其实并不知道理想的表示应该是什么。
+
+\section{整门课的骨架}
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.35cm and 0.7cm,box/.style={draw,rounded corners,align=center,minimum height=0.95cm,minimum width=3.1cm,font=\small}]
+\node[box,fill=orange!15] (a) {语言模型\\第 3 章};
+\node[box,fill=orange!15,right=of a] (b) {分类\\第 4--5 章};
+\node[box,fill=green!15,right=of b] (c) {词向量\\第 6 章};
+\node[box,fill=blue!12,below=of a] (d) {HMM\\第 7 章};
+\node[box,fill=blue!12,right=of d] (e) {RNN/LSTM\\第 8 章};
+\node[box,fill=blue!12,right=of e] (f) {Seq2seq+注意力\\第 9 章};
+\node[box,fill=purple!12,below=of d] (g) {Transformer\\第 10 章};
+\node[box,fill=purple!12,right=of g] (h) {预训练\\第 11 章};
+\node[box,fill=pink!25,right=of h] (i) {提示/PEFT\\第 13 章};
+\node[box,fill=red!12,below=of g] (j) {后训练\\第 15 章};
+\node[box,fill=red!12,right=of j] (k) {推理/RL\\第 16 章};
+\node[box,fill=yellow!20,right=of k] (l) {规模/数据\\第 17 章};
+\node[box,fill=brown!15,below=of j] (m) {句法\\第 19 章};
+\node[box,fill=teal!15,right=of m] (n) {检索/智能体\\第 20 章};
+\node[box,fill=lime!20,right=of n] (o) {多模态\\第 22 章};
+\foreach \x/\y in {a/b,b/c,d/e,e/f,g/h,h/i,j/k,k/l} \draw[-Stealth] (\x)--(\y);
+\draw[-Stealth] (c.south) -- (f.north);
+\draw[-Stealth] (f.south) -- ++(0,-0.15) -| (g.north);
+\draw[-Stealth] (i.south) -- ++(0,-0.15) -| (j.north);
+\end{tikzpicture}
+\end{center}
+
+课程的内容可以归为四类：\textbf{表示}（词向量、组合表示、结构化表示）、\textbf{LLM 技术}（提示、高效微调、预训练、后训练）、\textbf{方法}（语言模型、统计方法、神经模型、动态规划）、\textbf{应用}（翻译、生成、问答、接地）。
+
+\section{四个核心问题}
+
+\begin{enumerate}
+  \item 怎样表示语言？怎样由部分组合出整体的意思？
+  \item 怎样把文字映射成机器能处理的表示（编码 / 理解）？
+  \item 怎样从表示生成文字（解码 / 生成）？
+  \item 用什么算法学习这些表示？
+\end{enumerate}
+
+\paragraph{编码} 一串实数组成的向量是最常用的表示：容易计算、天然支持相似度。词向量通过预测下一个词（LM）或填空（MLM）学到。组合成句子的方式依次是：加权平均 / 词袋、n-gram 窗口、CNN、RNN、Transformer、图神经网络。
+
+\paragraph{解码} 一个词一个词地生成（自回归），每一步都是“在词表上做分类”（或者从输入复制）。训练用最大似然（交叉熵），解码用贪心、束搜索或采样。
+
+\paragraph{大模型} 规模带来涌现能力；可以零样本、少样本使用，也可以微调。流水线是“大规模预训练 → 指令微调 → 偏好优化”。小于 100 亿参数的小模型靠剪枝、蒸馏、量化。
+
+\section{开放问题}
+
+可解释性、组合泛化、接地理解、无监督和少样本学习、语言的习得与涌现、融合领域知识、更好的评测、实用高效的系统、偏见、信任与伦理。
+
+\section{社会影响}
+
+课程最后讨论了大模型对工作、教育、健康建议和陪伴的影响，有好处也有危害：幻觉、过度迎合用户、与聊天机器人使用相关的不良事件，还有越来越多的人把个人信息交给 AI 带来的隐私问题。课程给学生的建议是：\textbf{继续学习，用 AI 来学习，但不要盲目相信 AI 的输出。}
+
+SFU 的后续课程包括 CMPT 839《高级自然语言处理》（本笔记第三部分），以及可信深度学习、以人为中心的 AI 等专题课。
+
+\source{L26 Conclusion（4/1）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L26-conclusion.pdf}

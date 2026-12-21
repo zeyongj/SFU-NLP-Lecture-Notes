@@ -1,0 +1,83 @@
+\chapter{知识图谱}
+\label{ch:graph}
+
+这张图把两门课里的约 100 个核心概念连成一张网。每个方框是一个概念（中文名和英文名），虚线框按主题分组，箭头上的小字说明两者的关系（如“基础”“改进”“组成”“训练”）。
+
+\section{怎么读这张图}
+
+\begin{itemize}
+  \item \textbf{从左往右大致是从基础到前沿}：数学基础 → 经典统计 NLP → 表示学习与序列模型 → Transformer 与预训练 → 使用、后训练、规模 → 检索、多模态、CMPT 839 进阶。
+  \item \textbf{颜色代表主题}，和各章内容对应：
+\end{itemize}
+
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+颜色分组 & 主要章节 & 代表概念\\
+\midrule
+数学基础 & 第 1 章 & 概率、梯度下降、交叉熵\\
+经典统计 NLP & 第 3--5 章 & n-gram、平滑、朴素贝叶斯、逻辑回归\\
+表示学习 & 第 5--6 章 & 前馈网络、反向传播、word2vec\\
+序列模型 & 第 7--9 章 & HMM、维特比、LSTM、注意力\\
+Transformer 与预训练 & 第 10--11 章 & 自注意力、BPE、BERT、GPT\\
+使用与适配 LLM & 第 13--14 章 & 提示、LoRA、RoPE、MoE\\
+后训练与推理 & 第 15--16 章 & SFT、RLHF、DPO、GRPO\\
+规模与效率 & 第 17 章 & 规模定律、蒸馏、测试时计算\\
+句法结构 & 第 19 章 & PCFG、CKY、移进--归约\\
+检索与智能体 & 第 20 章 & BM25、稠密检索、RAG、智能体\\
+接地与多模态 & 第 22 章 & CLIP、VLM、VLA\\
+评测与安全 & 第 12、18、21 章 & 基准、误差分析、越狱、形式化数学\\
+CMPT 839 进阶 & 第 24 章 & SSM、线性注意力、自我验证\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{几条值得追踪的“长路径”}
+
+\begin{itemize}
+  \item \textbf{动态规划}：维特比（第 7 章）→ CKY（第 19 章）→ 束搜索与解码（第 9 章）→ 测试时搜索（第 17 章）。
+  \item \textbf{对比学习}：负采样（第 6 章）→ 稠密检索（第 20 章）→ CLIP（第 22 章）→ 文本--3D 对齐。
+  \item \textbf{记忆}：n-gram 的固定窗口 → RNN 隐藏状态 → LSTM 细胞状态 → 注意力 → 检索与长上下文 → 状态空间模型。
+  \item \textbf{训练信号}：人工标注（第 4 章）→ 自监督（第 11 章）→ 人类偏好（第 15 章）→ 可验证奖励（第 16 章）→ 模型自我验证与自我出题（第 24 章）。
+\end{itemize}
+
+\section{全图与三张分区放大图}
+
+下面先给出全图，再按三个区域放大。分区图里，灰色虚线框是\textbf{属于其他分区}的相关概念，灰色虚线箭头表示跨分区的联系。
+
+\begin{landscape}
+\begin{figure}[p]
+\centering
+\includegraphics[width=\linewidth,height=0.9\textheight,keepaspectratio]{graph/knowledge_graph.pdf}
+\caption{全图：CMPT 413/713 与 CMPT 839 的 NLP 知识图谱（仓库中的 \texttt{graph/knowledge\_graph.svg} 可以在浏览器里无限放大）。}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=\linewidth,height=0.9\textheight,keepaspectratio]{graph/part1.pdf}
+\caption{分区一：数学基础、经典 NLP、表示学习、序列模型、句法结构（第 1--9、19 章）。}
+\end{figure}
+
+\begin{figure}[p]
+\centering
+\includegraphics[width=\linewidth,height=0.9\textheight,keepaspectratio]{graph/part2.pdf}
+\caption{分区二：Transformer 与预训练、使用与适配、后训练与推理、规模与效率（第 10--17 章）。}
+\end{figure}
+\end{landscape}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\linewidth]{graph/part3.pdf}
+\caption{分区三：检索与智能体、接地与多模态、评测与安全、CMPT 839 进阶（第 12、18、20--22、24 章）。}
+\end{figure}
+
+\section{机器可读的版本}
+
+仓库的 \texttt{graph/} 目录里有同一张图的几种格式：
+\begin{itemize}
+  \item \texttt{concepts.json}：唯一的数据源，列出所有节点（编号、中文名、英文名、分组）和带关系标签的边。改图只需改这个文件。
+  \item \texttt{knowledge\_graph.graphml}：可以导入 Gephi、yEd、Cytoscape、NetworkX 等工具做进一步分析。
+  \item \texttt{knowledge\_graph.dot}、\texttt{.svg}、\texttt{.pdf}：Graphviz 源文件和渲染结果。
+\end{itemize}
+用 \texttt{python3 scripts/build\_graph.py graph} 可以从 JSON 重新生成全部文件。

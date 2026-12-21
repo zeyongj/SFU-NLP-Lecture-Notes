@@ -1,0 +1,161 @@
+\chapter{语言模型：给句子打分}
+\label{ch:lm}
+
+\begin{intuition}
+下面两句话哪一句更“像人话”？
+\begin{quote}
+(a) 今天温哥华下雨了，路上很\underline{滑}。\qquad (b) 今天温哥华下雨了，路上很\underline{红}。
+\end{quote}
+两句语法都没问题，但你一眼就知道 (a) 更可能出现。\textbf{语言模型}（language model, LM）就是一个能给任何一串词打“可能性分数”的程序。它听起来很简单，却是输入法、语音识别、拼写检查、机器翻译，以及今天所有大语言模型的共同核心。
+\end{intuition}
+
+\section{定义：句子的概率}
+
+给定一串词 $w_1,w_2,\dots,w_T$，语言模型给出它的概率 $P(w_1,\dots,w_T)$。用第 1 章的链式法则拆开：
+\[
+P(w_1,\dots,w_T)=\prod_{t=1}^{T} P(w_t\mid w_1,\dots,w_{t-1}) = \prod_{t=1}^{T} P(w_t\mid w_{<t}).
+\]
+也就是说，\textbf{给句子打分}和\textbf{预测下一个词}是同一件事。只要会预测“下一个词是什么”，就能算出整句话的概率；反过来也一样。
+
+各种语言模型的区别，只在于怎样估计 $P(w_t\mid w_{<t})$：n-gram 模型只看前面几个词；隐马尔可夫模型引入隐藏状态（第 7 章）；循环神经网络用一个不断更新的“记忆向量”（第 8 章）；Transformer 直接看前面所有的词（第 10 章）。
+
+\section{做语言模型的流程}
+
+\begin{enumerate}
+  \item \textbf{分词}（tokenization）：把文本切成一个个单位。英文最简单的办法是按空格和标点切，但“isn't”该怎么切？中文没有空格，德语有很长的复合词，都需要更聪明的办法（第 10 章的子词方法）。
+  \item \textbf{建词表} $V$：可以取训练数据里所有词，也可以只保留最常见的 $k$ 个，或者出现次数超过某个阈值的词。
+  \item \textbf{估计参数}：从数据里数数。
+  \item \textbf{使用和评测}：生成文本、补全句子、计算困惑度。
+\end{enumerate}
+
+\section{马尔可夫假设与 n-gram}
+
+直接估计 $P(w_t\mid w_1,\dots,w_{t-1})$ 不现实：前文越长，在训练数据里见过完全相同前文的机会越小。所以做一个大胆的简化：\textbf{下一个词只和最近的 $n-1$ 个词有关}。这叫\term{马尔可夫假设}{Markov assumption}。
+
+\begin{itemize}
+  \item 一元模型（unigram）：$P(\text{mat}\mid\text{the cat sat on the})\approx P(\text{mat})$，完全不看前文。
+  \item 二元模型（bigram）：$\approx P(\text{mat}\mid\text{the})$，只看前一个词。
+  \item 三元模型（trigram）：$\approx P(\text{mat}\mid\text{on the})$，看前两个词。
+\end{itemize}
+看得越短，参数越少、越好估计，但丢掉的信息也越多。
+
+\section{数数：最大似然估计}
+
+二元模型的参数可以直接数出来：
+\[
+P(w_i\mid w_{i-1}) = \frac{C(w_{i-1},w_i)}{C(w_{i-1})},
+\]
+其中 $C(\cdot)$ 是在训练语料里出现的次数。三元模型同理，分子分母都多加一个词。可以严格证明（用拉格朗日乘子法），这样数出来的频率正是第 1 章讲的最大似然估计。
+
+\begin{example}
+训练语料只有三句话（\texttt{<s>} 是句首，\texttt{</s>} 是句尾）：
+\begin{center}
+\texttt{<s> 我 爱 猫 </s>}\qquad \texttt{<s> 我 爱 狗 </s>}\qquad \texttt{<s> 你 爱 猫 </s>}
+\end{center}
+数一数：$C(\text{爱})=3$，$C(\text{爱 猫})=2$，所以 $P(\text{猫}\mid\text{爱})=2/3$，$P(\text{狗}\mid\text{爱})=1/3$。
+
+再算句子“我 爱 猫”的概率：
+\[
+P(\text{我}\mid\texttt{<s>})\,P(\text{爱}\mid\text{我})\,P(\text{猫}\mid\text{爱})\,P(\texttt{</s>}\mid\text{猫})
+=\tfrac23\times1\times\tfrac23\times1=\tfrac49 .
+\]
+问题来了：“你 爱 狗”从没出现过，但它的概率是 $\tfrac13\times1\times\tfrac13\times1=\tfrac19$，还好。可是“他 爱 猫”呢？$P(\text{他}\mid\texttt{<s>})=0$，整句概率变成 0。模型认为这句话“不可能存在”，这显然不对。
+\end{example}
+
+\section{句尾符号为什么不可少}
+
+句尾符号 \texttt{</s>}（也叫 STOP）看起来多余，其实很重要。没有它，模型永远不会“说完”，而且所有长度的句子概率加起来会超过 1，不是一个合法的概率分布。加上它之后，“在每一步以概率 $p$ 停下”就像几何级数：
+\[
+\sum_{n=0}^{\infty} p(1-p)^n = 1,
+\]
+所有句子的概率总和恰好是 1。
+
+\section{稀疏问题与 Zipf 定律}
+
+语言里的词频遵循\term{Zipf 定律}{Zipf's law}：第 $r$ 常见的词，出现频率大约和 $1/r$ 成正比。最常见的几个词（the、of、的、了）占了很大比例，而绝大多数词非常罕见。结果是：不管语料多大，总有大量合理的词组合一次都没出现过。
+
+两种应对：
+\begin{itemize}
+  \item \textbf{未登录词}（out-of-vocabulary, OOV）：把罕见词统一替换成 \texttt{<UNK>}，让模型学会“未知词”的概率。
+  \item \textbf{平滑}（smoothing）：从见过的事件那里“匀”一点概率给没见过的事件。
+\end{itemize}
+
+\section{平滑方法}
+
+\paragraph{加一平滑（Laplace）} 每个计数都加 1：
+\[
+P_{\text{add1}}(w_i\mid w_{i-1})=\frac{C(w_{i-1},w_i)+1}{C(w_{i-1})+|V|}.
+\]
+简单，但词表很大时，会从常见词组合那里拿走太多概率。改进版是加一个小于 1 的数 $\delta$（Lidstone 平滑）。
+
+\paragraph{线性插值} 把三元、二元、一元的估计按权重混合：
+\[
+P(w_i\mid w_{i-2},w_{i-1})=\lambda_1 P_3+\lambda_2 P_2+\lambda_3 P_1,\qquad \lambda_1+\lambda_2+\lambda_3=1 .
+\]
+三元组没见过时，二元和一元还能兜底。$\lambda$ 是\term{超参数}{hyperparameter}，要在单独留出的“开发集”上调，不能在测试集上调。
+
+\paragraph{回退（Backoff）} 先看三元组；见过就用它（打个折扣），没见过才退到二元组，再不行退到一元组。打折省下来的概率，正好分给没见过的组合。Katz 回退和“绝对折扣”都是这个思路。
+
+\paragraph{Kneser--Ney 平滑} n-gram 时代效果最好的方法。它的妙处是：退到一元模型时，不按词出现了多少次来分配概率，而按\textbf{它跟在多少种不同的词后面出现过}。比如 “Francisco” 很常见，但几乎只跟在 “San” 后面，所以在陌生的上下文里不该给它太高的概率。
+
+\paragraph{Stupid backoff} 互联网规模的数据上，谷歌用过一个“笨”办法：退一级就乘以 0.4，不保证概率加起来是 1。数据足够多时，它的效果居然很好。
+
+\begin{example}
+设 $\lambda=(0.6,0.3,0.1)$。三元组“\,很 滑 了”没出现过（$P_3=0$），二元“滑 了”估计为 0.2，一元“了”为 0.05：
+\[ P=0.6\times0+0.3\times0.2+0.1\times0.05=0.065 . \]
+插值让这个合理的组合得到了非零概率。
+\end{example}
+
+\section{评测：困惑度}
+
+怎么判断一个语言模型好不好？
+\begin{itemize}
+  \item \textbf{外部评测}（extrinsic）：把它放进翻译或语音识别系统，看最终效果。最可靠，但又慢又贵。
+  \item \textbf{内部评测}（intrinsic）：看它对没见过的文本预测得准不准。
+\end{itemize}
+
+内部评测的标准指标是\term{困惑度}{perplexity}。对一份共 $M$ 个词的测试文本：
+\[
+\ell=\frac{1}{M}\sum_{\text{句子 } s}\log_2 P(s),\qquad \text{PPL}=2^{-\ell}.
+\]
+$-\ell$ 就是第 1 章讲的“平均每个词的惊讶程度”（交叉熵），困惑度是把它换回“选项个数”。困惑度为 100，意思是模型平均每一步的犹豫程度，相当于在 100 个词里均匀地猜。\textbf{困惑度越低越好}。
+
+困惑度的局限：只要有一个测试词的概率是 0，困惑度就是无穷大；不同词表、不同领域的困惑度不能直接比较；困惑度低不一定代表下游任务做得好。
+
+\begin{example}
+一个模型在 4 个词的测试句上给出的概率依次是 $\tfrac14,\tfrac12,\tfrac18,\tfrac12$。
+\[
+\ell=\tfrac14(\log_2\tfrac14+\log_2\tfrac12+\log_2\tfrac18+\log_2\tfrac12)=\tfrac14(-2-1-3-1)=-1.75,
+\qquad \text{PPL}=2^{1.75}\approx3.4 .
+\]
+\end{example}
+
+\section{用语言模型做事}
+
+\begin{itemize}
+  \item \textbf{补全}：找让 $P(w\mid\text{前文})$ 最大的 $w$。“where is SFU”的下一个词最可能是什么？
+  \item \textbf{生成}：从 \texttt{<s>} 开始，按概率随机抽一个词，再以它为前文抽下一个，直到抽到 \texttt{</s>}。用三元模型生成的句子，局部通顺、整体不知所云。
+  \item \textbf{给候选打分}：语音识别听到的到底是“high school principal”还是“high school principle”？语言模型说前者概率更高。
+\end{itemize}
+
+今天的神经语言模型在几千亿甚至几万亿词的语料上训练（课程举例：GPT-3 用了约 3000 亿个词元），但“预测下一个词”的目标从未改变。
+
+\begin{mentors}
+\Manning n-gram 模型是我们这一代人的入门功课，它的价值在于把“语言的规律”变成了可以计算、可以评测的东西。困惑度至今仍是预训练时最重要的指标之一。不过要记住，n-gram 只看到局部：主语和远处动词的一致、代词指代，这些长距离结构它看不到。
+
+\Hinton 平滑方法本质上是在手工告诉模型“相似的上下文应该有相似的预测”。但 n-gram 不知道“猫”和“狗”是相似的，所以只能靠回退这种粗糙的手段。2003 年 Bengio 的神经语言模型用词向量解决了这个问题：见过“猫坐在垫子上”，自然会给“狗坐在垫子上”较高的概率。这就是分布式表示的威力。
+
+\LeCun 预测下一个词是一种自监督学习：标签就藏在数据里，不需要人标注。这是对的方向。但我要指出，自回归生成每一步都可能出错，错误会累积；而且文本是离散的，世界是连续的。在连续的、高维的感知数据上“预测下一帧”要难得多，这正是我认为需要新架构的原因。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 语言模型 = 给句子打分 = 预测下一个词，两者靠链式法则等价。
+  \item n-gram 模型用马尔可夫假设简化问题，参数靠数数得到。
+  \item Zipf 定律导致严重的稀疏问题，需要 \texttt{<UNK>}、平滑、插值、回退。
+  \item 困惑度是标准的内部评测指标，越低越好。
+\end{itemize}
+\end{summarybox}
+
+\source{L2 Language Modeling（1/7）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L2-language-models.pdf}
+\source{Michael Collins 讲义：Language Modeling}{https://angelxuanchang.github.io/nlp-class/assets/mcollins-notes/lm.pdf}

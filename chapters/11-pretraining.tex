@@ -1,0 +1,135 @@
+\chapter{预训练：先读万卷书}
+\label{ch:pretrain}
+
+\begin{intuition}
+学医的学生不会一进校就做手术，而是先花几年读大量的基础课，然后再到具体科室实习。\textbf{预训练}就是让模型先在海量的、没有标注的文本上学习“语言和世界的一般知识”；\textbf{微调}则是再用少量标注数据教它做具体的任务。预训练又慢又贵，微调又快又便宜。这个分工是过去十年 NLP 最重要的范式转变。
+\end{intuition}
+
+\section{预训练 + 微调}
+
+\begin{itemize}
+  \item \textbf{预训练}（pretraining）：在大规模无标注文本上做\textbf{自监督学习}，比如预测下一个词、填空。标签来自文本本身，不需要人工标注。
+  \item \textbf{微调}（fine-tuning）：从预训练好的参数出发，在小规模有标注数据上继续训练。
+\end{itemize}
+预训练带来三样东西：好的语言表示、好的参数初始值、一个可以采样生成的概率分布。下游的用法包括针对任务或领域微调，以及指令微调（第 15 章）。
+
+\section{前 Transformer 时代}
+
+\begin{itemize}
+  \item \textbf{SVD 词向量}与 \textbf{word2vec}（第 6 章）：只预训练了第一层（词向量），上面的网络仍要从头训练。
+  \item \textbf{ELMo}（2018）：预训练正向和反向两个 LSTM 语言模型。用的时候，把每个词在各层、两个方向的隐藏状态按任务学到的权重加权求和，得到上下文相关的词向量：
+  \[ \text{ELMo}_k=\gamma\sum_{j=0}^{L}s_j\,\bm h_{k,j}, \]
+  其中 $s_j$ 是经过 softmax 的层权重，$\gamma$ 是缩放系数。语言模型本身的参数冻结不动。
+\end{itemize}
+
+\section{BERT：做填空题}
+
+\subsection{训练目标}
+
+BERT（2018）是一个 Transformer 编码器，用两个任务预训练：
+
+\paragraph{掩码语言模型（MLM）} 随机选 15\% 的词元让模型预测。被选中的词元里：80\% 换成 \texttt{[MASK]}，10\% 换成随机词，10\% 保持不变。例如 “my dog is hairy” 可能变成 “my dog is [MASK]”、“my dog is apple” 或原样不变，模型都要预测出 “hairy”。为什么不全部换成 \texttt{[MASK]}？因为微调时输入里根本没有 \texttt{[MASK]}，要让模型习惯处理正常的词。
+
+\paragraph{下一句预测（NSP）} 给两句话，判断第二句是不是紧接着第一句。后来的研究（RoBERTa、SpanBERT）发现这个任务可有可无。
+
+\subsection{规模}
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+& 层数 & 隐藏维度 & 注意力头 & 参数量\\
+\midrule
+BERT-base & 12 & 768 & 12 & 1.1 亿\\
+BERT-large & 24 & 1024 & 16 & 3.4 亿\\
+\bottomrule
+\end{tabular}
+\end{center}
+用 WordPiece 分词，词表 3 万。训练数据是图书语料和英文维基百科，用 64 块 TPU 训练了约 4 天。普通人负担不起预训练，但可以在一块 GPU 上微调。
+
+\subsection{怎么用 BERT}
+
+在句首加一个特殊符号 \texttt{[CLS]}，它的最终向量代表整句话，接一个分类层就能做分类；每个词的向量接分类层就能做序列标注；两句话用 \texttt{[SEP]} 隔开就能做句对任务。
+
+\subsection{BERT 的改进}
+
+\begin{itemize}
+  \item \textbf{RoBERTa}：更多数据、训练更久、更大批量、5 万词表、每次动态重新掩码、去掉 NSP。说明 BERT 其实“没训练够”。
+  \item \textbf{SpanBERT}：掩码连续的一段词，而不是零散的单个词。
+  \item \textbf{ALBERT}：词向量矩阵分解成两个小矩阵、各层共享参数。参数少了，但不一定更快。
+  \item \textbf{ELECTRA}：一个小生成器把部分词替换掉，主模型判断\textbf{每个}词是不是被替换过。所有词元都参与计算损失，比只预测 15\% 的词更省算力。
+  \item \textbf{MAE-LM}：编码器只看没被掩码的词，用一个训练后丢弃的小解码器去预测被掩码的词。
+\end{itemize}
+
+\section{GPT：做续写题}
+
+\subsection{训练目标}
+
+GPT 系列是 Transformer 解码器，训练目标就是第 3 章的语言模型：
+\[
+\mathcal L=\sum_i\log P(u_i\mid u_{i-k},\dots,u_{i-1}).
+\]
+输入是词向量加位置向量，经过若干层 Transformer，最后乘以（转置的）词向量矩阵再 softmax，得到下一个词的分布。
+
+\subsection{一路放大}
+
+\begin{center}
+\begin{tabular}{llp{7.5cm}}
+\toprule
+模型 & 参数 & 要点\\
+\midrule
+GPT-1 (2018) & 1.17 亿 & 12 层；预训练后加一个线性层微调\\
+GPT-2 (2019) & 15 亿 & 网页文本；把所有任务都写成“续写”，展示了零样本能力\\
+GPT-3 (2020) & 1750 亿 & 在提示里给几个例子就能做新任务（少样本学习）\\
+InstructGPT (2022) & — & 指令微调 + 人类反馈强化学习，ChatGPT 的前身\\
+GPT-4 及之后 & — & 多模态；o1、o3 等“推理模型”\\
+\bottomrule
+\end{tabular}
+\end{center}
+PaLM、Chinchilla、LLaMA 等更大的模型展示了一些只在足够大规模时才“涌现”的能力。
+
+\subsection{解码器的新花样}
+
+\begin{itemize}
+  \item \textbf{多词元预测}：在共享的主干上同时预测后面好几个词。
+  \item \textbf{连续语言模型}：用自编码器把 $K$ 个词压缩成一个向量，模型预测下一个\textbf{向量}而不是下一个词。
+  \item \textbf{Transformer-XL}：在段与段之间加循环，用相对位置编码，处理更长的上下文。
+  \item \textbf{XLNet}：对词的预测顺序做随机排列，在不用 \texttt{[MASK]} 的情况下也能利用双向上下文。
+\end{itemize}
+
+\section{编码器--解码器模型}
+
+\begin{itemize}
+  \item \textbf{BART}：把文本“弄脏”（删词、打乱、遮盖），再让模型还原。适合摘要、生成。
+  \item \textbf{T5}：把\textbf{所有}任务都写成“文本进、文本出”，比如输入“translate English to German: That is good.”输出德语。它的大规模对比实验发现，遮盖连续片段再还原（span corruption）效果最好。最大版本有 110 亿参数。
+  \item \textbf{UniLM}：一个网络通过不同的注意力掩码，同时支持双向、单向和序列到序列三种目标。
+  \item \textbf{UL2}：混合三种去噪任务（普通、序列、极端），用特殊标记告诉模型当前是哪一种。
+\end{itemize}
+
+\section{开放与封闭}
+
+\begin{itemize}
+  \item \textbf{封闭}：GPT、Claude、Gemini，只能通过接口使用。
+  \item \textbf{开放权重}：LLaMA、DeepSeek、Mistral、Qwen、Gemma，可以下载模型，但训练数据和过程不一定公开。
+  \item \textbf{全开放}：OLMo、Pythia、BLOOM 等，连数据、代码、中间检查点都公开（第 24 章的 Olmo 3）。
+\end{itemize}
+描述一个预训练模型时，要说清楚它的架构、数据、训练目标、分词方式和训练细节。模型的表现取决于所有这些因素。
+
+\begin{mentors}
+\Manning 2018 年被很多人称为 NLP 的“ImageNet 时刻”：ELMo、GPT、BERT 接连出现，几乎所有任务的最好成绩在一年内被刷新。2021 年斯坦福的一篇长报告（我也是作者之一）把这类模型称为“基础模型”（foundation models）。我认为预训练成功的根本原因是：要把下一个词或被遮住的词预测好，模型不得不学会句法、语义乃至世界知识。
+
+\Hinton 预训练的想法其实可以追溯到 2006 年我们用受限玻尔兹曼机逐层预训练深度网络，那篇工作让很多人重新相信深度网络可以被训练。当然，今天的做法完全不同，但核心信念一样：先用无标注数据学到好的表示，再用少量标签去调整。
+
+\LeCun 我很早就说过，“如果智能是一块蛋糕，自监督学习是蛋糕本身，监督学习是糖霜，强化学习是顶上的樱桃”。BERT 的填空任务是自监督学习在语言上的完美示范。但我会指出，填空之所以在文本上有效，是因为词是离散的、有限的，可以用 softmax 列出所有可能；在图像和视频上直接“填像素”效果就差很多。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 预训练（自监督、海量无标注文本）+ 微调（少量标注）是现代 NLP 的基本范式。
+  \item BERT：编码器 + 掩码语言模型，适合理解；RoBERTa、ELECTRA 等是改进。
+  \item GPT：解码器 + 预测下一个词，适合生成；规模变大后出现零样本、少样本能力。
+  \item T5、BART：编码器--解码器，把任务统一为文本到文本。
+  \item 模型的能力取决于架构、目标、数据、分词与训练细节的共同作用。
+\end{itemize}
+\end{summarybox}
+
+\source{L14 Pretraining LLMs（2/9）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L14-pretraining.pdf}

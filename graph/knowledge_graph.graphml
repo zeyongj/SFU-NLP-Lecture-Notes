@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<graphml xmlns="http://graphml.graphdrawing.org/xmlns">
+  <key id="zh" for="node" attr.name="label_zh" attr.type="string"/>
+  <key id="en" for="node" attr.name="label_en" attr.type="string"/>
+  <key id="group" for="node" attr.name="group" attr.type="string"/>
+  <key id="rel" for="edge" attr.name="relation" attr.type="string"/>
+  <graph id="KG" edgedefault="directed">
+    <node id="prob"><data key="zh">概率与条件概率</data><data key="en">Probability</data><data key="group">math</data></node>
+    <node id="bayes"><data key="zh">贝叶斯公式</data><data key="en">Bayes' rule</data><data key="group">math</data></node>
+    <node id="vec"><data key="zh">向量与点积</data><data key="en">Vectors &amp; dot product</data><data key="group">math</data></node>
+    <node id="matrix"><data key="zh">矩阵乘法</data><data key="en">Matrix multiplication</data><data key="group">math</data></node>
+    <node id="deriv"><data key="zh">导数与链式法则</data><data key="en">Derivative &amp; chain rule</data><data key="group">math</data></node>
+    <node id="gd"><data key="zh">梯度下降</data><data key="en">Gradient descent / SGD</data><data key="group">math</data></node>
+    <node id="entropy"><data key="zh">熵与交叉熵</data><data key="en">Entropy &amp; cross-entropy</data><data key="group">math</data></node>
+    <node id="mle"><data key="zh">最大似然估计</data><data key="en">Maximum likelihood</data><data key="group">math</data></node>
+    <node id="token"><data key="zh">分词</data><data key="en">Tokenization</data><data key="group">classic</data></node>
+    <node id="lm"><data key="zh">语言模型</data><data key="en">Language model</data><data key="group">classic</data></node>
+    <node id="chain"><data key="zh">链式分解</data><data key="en">Chain rule factorization</data><data key="group">classic</data></node>
+    <node id="markov"><data key="zh">马尔可夫假设</data><data key="en">Markov assumption</data><data key="group">classic</data></node>
+    <node id="ngram"><data key="zh">n-gram 模型</data><data key="en">n-gram LM</data><data key="group">classic</data></node>
+    <node id="smooth"><data key="zh">平滑与回退</data><data key="en">Smoothing &amp; backoff</data><data key="group">classic</data></node>
+    <node id="ppl"><data key="zh">困惑度</data><data key="en">Perplexity</data><data key="group">classic</data></node>
+    <node id="nb"><data key="zh">朴素贝叶斯</data><data key="en">Naive Bayes</data><data key="group">classic</data></node>
+    <node id="prf"><data key="zh">精确率/召回率/F1</data><data key="en">Precision / Recall / F1</data><data key="group">classic</data></node>
+    <node id="logreg"><data key="zh">逻辑回归</data><data key="en">Logistic regression</data><data key="group">classic</data></node>
+    <node id="softmax"><data key="zh">Softmax</data><data key="en">Softmax</data><data key="group">classic</data></node>
+    <node id="reg"><data key="zh">正则化</data><data key="en">Regularization</data><data key="group">classic</data></node>
+    <node id="onehot"><data key="zh">独热向量</data><data key="en">One-hot vector</data><data key="group">repr</data></node>
+    <node id="distrib"><data key="zh">分布假说</data><data key="en">Distributional hypothesis</data><data key="group">repr</data></node>
+    <node id="ppmi"><data key="zh">PPMI 与 SVD</data><data key="en">PPMI &amp; SVD</data><data key="group">repr</data></node>
+    <node id="w2v"><data key="zh">word2vec</data><data key="en">word2vec (SGNS)</data><data key="group">repr</data></node>
+    <node id="glove"><data key="zh">GloVe / FastText</data><data key="en">GloVe / FastText</data><data key="group">repr</data></node>
+    <node id="embbias"><data key="zh">词向量偏见</data><data key="en">Embedding bias</data><data key="group">repr</data></node>
+    <node id="ffnn"><data key="zh">前馈神经网络</data><data key="en">Feed-forward NN</data><data key="group">repr</data></node>
+    <node id="backprop"><data key="zh">反向传播</data><data key="en">Backpropagation</data><data key="group">repr</data></node>
+    <node id="ctxemb"><data key="zh">上下文词向量</data><data key="en">Contextual embeddings</data><data key="group">repr</data></node>
+    <node id="tagging"><data key="zh">序列标注 (POS/NER)</data><data key="en">Sequence tagging</data><data key="group">seq</data></node>
+    <node id="hmm"><data key="zh">隐马尔可夫模型</data><data key="en">HMM</data><data key="group">seq</data></node>
+    <node id="viterbi"><data key="zh">维特比算法</data><data key="en">Viterbi / DP</data><data key="group">seq</data></node>
+    <node id="crf"><data key="zh">MEMM / CRF</data><data key="en">MEMM / CRF</data><data key="group">seq</data></node>
+    <node id="rnn"><data key="zh">循环神经网络</data><data key="en">RNN</data><data key="group">seq</data></node>
+    <node id="vanish"><data key="zh">梯度消失/爆炸</data><data key="en">Vanishing / exploding gradients</data><data key="group">seq</data></node>
+    <node id="lstm"><data key="zh">LSTM / GRU</data><data key="en">LSTM / GRU</data><data key="group">seq</data></node>
+    <node id="seq2seq"><data key="zh">编码器-解码器</data><data key="en">Seq2seq</data><data key="group">seq</data></node>
+    <node id="decode"><data key="zh">解码策略</data><data key="en">Decoding (beam, top-p)</data><data key="group">seq</data></node>
+    <node id="bleu"><data key="zh">BLEU</data><data key="en">BLEU</data><data key="group">seq</data></node>
+    <node id="attn"><data key="zh">注意力机制</data><data key="en">Attention</data><data key="group">seq</data></node>
+    <node id="selfattn"><data key="zh">自注意力</data><data key="en">Self-attention</data><data key="group">tfm</data></node>
+    <node id="mha"><data key="zh">多头注意力</data><data key="en">Multi-head attention</data><data key="group">tfm</data></node>
+    <node id="posenc"><data key="zh">位置编码</data><data key="en">Positional encoding</data><data key="group">tfm</data></node>
+    <node id="transformer"><data key="zh">Transformer</data><data key="en">Transformer</data><data key="group">tfm</data></node>
+    <node id="bpe"><data key="zh">子词 BPE</data><data key="en">Subword (BPE)</data><data key="group">tfm</data></node>
+    <node id="pretrain"><data key="zh">预训练</data><data key="en">Pretraining</data><data key="group">tfm</data></node>
+    <node id="bert"><data key="zh">BERT (掩码 LM)</data><data key="en">BERT / MLM</data><data key="group">tfm</data></node>
+    <node id="gpt"><data key="zh">GPT (自回归)</data><data key="en">GPT / autoregressive</data><data key="group">tfm</data></node>
+    <node id="t5"><data key="zh">T5 / BART</data><data key="en">Encoder-decoder (T5)</data><data key="group">tfm</data></node>
+    <node id="prompt"><data key="zh">提示与上下文学习</data><data key="en">Prompting / ICL</data><data key="group">use</data></node>
+    <node id="cot"><data key="zh">思维链</data><data key="en">Chain-of-thought</data><data key="group">use</data></node>
+    <node id="peft"><data key="zh">参数高效微调</data><data key="en">PEFT</data><data key="group">use</data></node>
+    <node id="lora"><data key="zh">LoRA</data><data key="en">LoRA</data><data key="group">use</data></node>
+    <node id="adapter"><data key="zh">Adapter / Prefix</data><data key="en">Adapters / prefix tuning</data><data key="group">use</data></node>
+    <node id="modern"><data key="zh">现代 LLM 架构</data><data key="en">Modern LLM arch.</data><data key="group">use</data></node>
+    <node id="rope"><data key="zh">RoPE</data><data key="en">Rotary position emb.</data><data key="group">use</data></node>
+    <node id="moe"><data key="zh">混合专家</data><data key="en">Mixture of Experts</data><data key="group">use</data></node>
+    <node id="gqa"><data key="zh">GQA / MLA</data><data key="en">GQA / MLA</data><data key="group">use</data></node>
+    <node id="sft"><data key="zh">指令微调</data><data key="en">Instruction tuning (SFT)</data><data key="group">post</data></node>
+    <node id="rm"><data key="zh">奖励模型</data><data key="en">Reward model</data><data key="group">post</data></node>
+    <node id="rlhf"><data key="zh">RLHF / PPO</data><data key="en">RLHF / PPO</data><data key="group">post</data></node>
+    <node id="dpo"><data key="zh">DPO 等</data><data key="en">DPO / SimPO / ORPO</data><data key="group">post</data></node>
+    <node id="rlvr"><data key="zh">可验证奖励 RL</data><data key="en">RLVR</data><data key="group">post</data></node>
+    <node id="grpo"><data key="zh">GRPO</data><data key="en">GRPO</data><data key="group">post</data></node>
+    <node id="reasoning"><data key="zh">推理模型</data><data key="en">Reasoning models</data><data key="group">post</data></node>
+    <node id="prm"><data key="zh">过程奖励模型</data><data key="en">Process reward model</data><data key="group">post</data></node>
+    <node id="scaling"><data key="zh">规模定律</data><data key="en">Scaling laws</data><data key="group">scale</data></node>
+    <node id="chinchilla"><data key="zh">Chinchilla 配比</data><data key="en">Compute-optimal</data><data key="group">scale</data></node>
+    <node id="data"><data key="zh">数据清洗与去重</data><data key="en">Data curation</data><data key="group">scale</data></node>
+    <node id="distill"><data key="zh">知识蒸馏</data><data key="en">Distillation</data><data key="group">scale</data></node>
+    <node id="quant"><data key="zh">量化与剪枝</data><data key="en">Quantization / pruning</data><data key="group">scale</data></node>
+    <node id="tts"><data key="zh">测试时计算</data><data key="en">Test-time compute</data><data key="group">scale</data></node>
+    <node id="cfg"><data key="zh">上下文无关文法</data><data key="en">CFG / PCFG</data><data key="group">struct</data></node>
+    <node id="cky"><data key="zh">CKY 算法</data><data key="en">CKY</data><data key="group">struct</data></node>
+    <node id="dep"><data key="zh">依存句法</data><data key="en">Dependency parsing</data><data key="group">struct</data></node>
+    <node id="shiftreduce"><data key="zh">移进-归约</data><data key="en">Transition-based</data><data key="group">struct</data></node>
+    <node id="bm25"><data key="zh">稀疏检索 BM25</data><data key="en">Sparse retrieval</data><data key="group">rag</data></node>
+    <node id="dense"><data key="zh">稠密检索</data><data key="en">Dense retrieval</data><data key="group">rag</data></node>
+    <node id="contrast"><data key="zh">对比学习</data><data key="en">Contrastive learning</data><data key="group">rag</data></node>
+    <node id="ann"><data key="zh">近似最近邻</data><data key="en">ANN (HNSW, FAISS)</data><data key="group">rag</data></node>
+    <node id="rag"><data key="zh">检索增强生成</data><data key="en">RAG</data><data key="group">rag</data></node>
+    <node id="agent"><data key="zh">LLM 智能体</data><data key="en">LLM agents</data><data key="group">rag</data></node>
+    <node id="grounding"><data key="zh">符号接地</data><data key="en">Grounding</data><data key="group">ground</data></node>
+    <node id="clip"><data key="zh">CLIP</data><data key="en">CLIP</data><data key="group">ground</data></node>
+    <node id="vlm"><data key="zh">视觉语言模型</data><data key="en">VLM (LLaVA)</data><data key="group">ground</data></node>
+    <node id="t2i"><data key="zh">文生图/3D</data><data key="en">Text-to-image / 3D</data><data key="group">ground</data></node>
+    <node id="vla"><data key="zh">视觉-语言-动作</data><data key="en">VLA models</data><data key="group">ground</data></node>
+    <node id="bench"><data key="zh">基准测试</data><data key="en">Benchmarks</data><data key="group">eval</data></node>
+    <node id="analysis"><data key="zh">误差分析与消融</data><data key="en">Error analysis</data><data key="group">eval</data></node>
+    <node id="jailbreak"><data key="zh">越狱与防御</data><data key="en">Jailbreaks &amp; defenses</data><data key="group">eval</data></node>
+    <node id="formal"><data key="zh">形式化数学</data><data key="en">Formal math (Lean)</data><data key="group">eval</data></node>
+    <node id="interp"><data key="zh">可解释性</data><data key="en">Interpretability</data><data key="group">eval</data></node>
+    <node id="ssm"><data key="zh">状态空间模型</data><data key="en">SSM (Mamba)</data><data key="group">adv</data></node>
+    <node id="hyena"><data key="zh">长卷积 Hyena</data><data key="en">Hyena</data><data key="group">adv</data></node>
+    <node id="linattn"><data key="zh">线性注意力</data><data key="en">Linear attention</data><data key="group">adv</data></node>
+    <node id="longctx"><data key="zh">长上下文记忆</data><data key="en">Long context (UniMem)</data><data key="group">adv</data></node>
+    <node id="tokenfree"><data key="zh">无分词模型</data><data key="en">Token-free models</data><data key="group">adv</data></node>
+    <node id="selfevolve"><data key="zh">自我进化智能体</data><data key="en">Self-evolving agents</data><data key="group">adv</data></node>
+    <node id="selfverify"><data key="zh">自我验证推理</data><data key="en">Self-verification</data><data key="group">adv</data></node>
+    <node id="openmodel"><data key="zh">全开放模型</data><data key="en">Fully open models</data><data key="group">adv</data></node>
+    <edge id="e0" source="prob" target="bayes"><data key="rel">基础</data></edge>
+    <edge id="e1" source="prob" target="lm"><data key="rel">基础</data></edge>
+    <edge id="e2" source="prob" target="mle"><data key="rel">基础</data></edge>
+    <edge id="e3" source="vec" target="matrix"><data key="rel">基础</data></edge>
+    <edge id="e4" source="vec" target="onehot"><data key="rel">基础</data></edge>
+    <edge id="e5" source="deriv" target="gd"><data key="rel">基础</data></edge>
+    <edge id="e6" source="deriv" target="backprop"><data key="rel">基础</data></edge>
+    <edge id="e7" source="entropy" target="ppl"><data key="rel">基础</data></edge>
+    <edge id="e8" source="mle" target="ngram"><data key="rel">估计</data></edge>
+    <edge id="e9" source="entropy" target="logreg"><data key="rel">损失</data></edge>
+    <edge id="e10" source="token" target="lm"><data key="rel">前置</data></edge>
+    <edge id="e11" source="lm" target="chain"><data key="rel">定义</data></edge>
+    <edge id="e12" source="chain" target="markov"><data key="rel">近似</data></edge>
+    <edge id="e13" source="markov" target="ngram"><data key="rel">得到</data></edge>
+    <edge id="e14" source="ngram" target="smooth"><data key="rel">需要</data></edge>
+    <edge id="e15" source="lm" target="ppl"><data key="rel">评测</data></edge>
+    <edge id="e16" source="bayes" target="nb"><data key="rel">基础</data></edge>
+    <edge id="e17" source="nb" target="prf"><data key="rel">评测</data></edge>
+    <edge id="e18" source="nb" target="logreg"><data key="rel">生成→判别</data></edge>
+    <edge id="e19" source="logreg" target="softmax"><data key="rel">多类</data></edge>
+    <edge id="e20" source="logreg" target="reg"><data key="rel">防过拟合</data></edge>
+    <edge id="e21" source="gd" target="logreg"><data key="rel">训练</data></edge>
+    <edge id="e22" source="logreg" target="ffnn"><data key="rel">堆叠成</data></edge>
+    <edge id="e23" source="backprop" target="ffnn"><data key="rel">训练</data></edge>
+    <edge id="e24" source="onehot" target="distrib"><data key="rel">缺陷→</data></edge>
+    <edge id="e25" source="distrib" target="ppmi"><data key="rel">计数法</data></edge>
+    <edge id="e26" source="distrib" target="w2v"><data key="rel">预测法</data></edge>
+    <edge id="e27" source="w2v" target="glove"><data key="rel">变体</data></edge>
+    <edge id="e28" source="w2v" target="embbias"><data key="rel">问题</data></edge>
+    <edge id="e29" source="ffnn" target="w2v"><data key="rel">浅层网络</data></edge>
+    <edge id="e30" source="ngram" target="ffnn"><data key="rel">神经 LM</data></edge>
+    <edge id="e31" source="markov" target="hmm"><data key="rel">用于</data></edge>
+    <edge id="e32" source="hmm" target="viterbi"><data key="rel">解码</data></edge>
+    <edge id="e33" source="tagging" target="hmm"><data key="rel">方法</data></edge>
+    <edge id="e34" source="hmm" target="crf"><data key="rel">判别式</data></edge>
+    <edge id="e35" source="ffnn" target="rnn"><data key="rel">加循环</data></edge>
+    <edge id="e36" source="rnn" target="vanish"><data key="rel">问题</data></edge>
+    <edge id="e37" source="vanish" target="lstm"><data key="rel">解决</data></edge>
+    <edge id="e38" source="rnn" target="tagging"><data key="rel">方法</data></edge>
+    <edge id="e39" source="lstm" target="seq2seq"><data key="rel">组成</data></edge>
+    <edge id="e40" source="seq2seq" target="decode"><data key="rel">生成</data></edge>
+    <edge id="e41" source="seq2seq" target="bleu"><data key="rel">评测</data></edge>
+    <edge id="e42" source="seq2seq" target="attn"><data key="rel">瓶颈→</data></edge>
+    <edge id="e43" source="lstm" target="ctxemb"><data key="rel">ELMo</data></edge>
+    <edge id="e44" source="attn" target="selfattn"><data key="rel">推广</data></edge>
+    <edge id="e45" source="selfattn" target="mha"><data key="rel">多头</data></edge>
+    <edge id="e46" source="mha" target="transformer"><data key="rel">组成</data></edge>
+    <edge id="e47" source="posenc" target="transformer"><data key="rel">组成</data></edge>
+    <edge id="e48" source="bpe" target="transformer"><data key="rel">输入</data></edge>
+    <edge id="e49" source="token" target="bpe"><data key="rel">改进</data></edge>
+    <edge id="e50" source="transformer" target="pretrain"><data key="rel">架构</data></edge>
+    <edge id="e51" source="pretrain" target="bert"><data key="rel">编码器</data></edge>
+    <edge id="e52" source="pretrain" target="gpt"><data key="rel">解码器</data></edge>
+    <edge id="e53" source="pretrain" target="t5"><data key="rel">编-解码</data></edge>
+    <edge id="e54" source="bert" target="ctxemb"><data key="rel">提供</data></edge>
+    <edge id="e55" source="viterbi" target="decode"><data key="rel">动态规划→搜索</data></edge>
+    <edge id="e56" source="gpt" target="prompt"><data key="rel">能力</data></edge>
+    <edge id="e57" source="prompt" target="cot"><data key="rel">技巧</data></edge>
+    <edge id="e58" source="pretrain" target="peft"><data key="rel">适配</data></edge>
+    <edge id="e59" source="peft" target="lora"><data key="rel">方法</data></edge>
+    <edge id="e60" source="peft" target="adapter"><data key="rel">方法</data></edge>
+    <edge id="e61" source="transformer" target="modern"><data key="rel">演化</data></edge>
+    <edge id="e62" source="posenc" target="rope"><data key="rel">演化</data></edge>
+    <edge id="e63" source="modern" target="rope"><data key="rel">组件</data></edge>
+    <edge id="e64" source="modern" target="moe"><data key="rel">组件</data></edge>
+    <edge id="e65" source="modern" target="gqa"><data key="rel">组件</data></edge>
+    <edge id="e66" source="gpt" target="sft"><data key="rel">后训练</data></edge>
+    <edge id="e67" source="sft" target="rlhf"><data key="rel">下一步</data></edge>
+    <edge id="e68" source="rm" target="rlhf"><data key="rel">提供奖励</data></edge>
+    <edge id="e69" source="rlhf" target="dpo"><data key="rel">简化</data></edge>
+    <edge id="e70" source="rlhf" target="grpo"><data key="rel">去掉评论家</data></edge>
+    <edge id="e71" source="rlvr" target="grpo"><data key="rel">算法</data></edge>
+    <edge id="e72" source="grpo" target="reasoning"><data key="rel">训练</data></edge>
+    <edge id="e73" source="cot" target="reasoning"><data key="rel">基础</data></edge>
+    <edge id="e74" source="prm" target="reasoning"><data key="rel">监督</data></edge>
+    <edge id="e75" source="prm" target="tts"><data key="rel">搜索</data></edge>
+    <edge id="e76" source="pretrain" target="scaling"><data key="rel">规律</data></edge>
+    <edge id="e77" source="scaling" target="chinchilla"><data key="rel">修正</data></edge>
+    <edge id="e78" source="data" target="pretrain"><data key="rel">燃料</data></edge>
+    <edge id="e79" source="reasoning" target="distill"><data key="rel">教小模型</data></edge>
+    <edge id="e80" source="distill" target="quant"><data key="rel">同为压缩</data></edge>
+    <edge id="e81" source="reasoning" target="tts"><data key="rel">用到</data></edge>
+    <edge id="e82" source="cfg" target="cky"><data key="rel">解析</data></edge>
+    <edge id="e83" source="viterbi" target="cky"><data key="rel">同为 DP</data></edge>
+    <edge id="e84" source="dep" target="shiftreduce"><data key="rel">方法</data></edge>
+    <edge id="e85" source="ffnn" target="shiftreduce"><data key="rel">分类器</data></edge>
+    <edge id="e86" source="tagging" target="dep"><data key="rel">前置</data></edge>
+    <edge id="e87" source="bm25" target="rag"><data key="rel">检索器</data></edge>
+    <edge id="e88" source="dense" target="rag"><data key="rel">检索器</data></edge>
+    <edge id="e89" source="contrast" target="dense"><data key="rel">训练</data></edge>
+    <edge id="e90" source="dense" target="ann"><data key="rel">加速</data></edge>
+    <edge id="e91" source="ctxemb" target="dense"><data key="rel">编码器</data></edge>
+    <edge id="e92" source="prompt" target="rag"><data key="rel">扩展</data></edge>
+    <edge id="e93" source="rag" target="agent"><data key="rel">推广</data></edge>
+    <edge id="e94" source="prompt" target="agent"><data key="rel">ReAct</data></edge>
+    <edge id="e95" source="grounding" target="clip"><data key="rel">实现</data></edge>
+    <edge id="e96" source="contrast" target="clip"><data key="rel">训练</data></edge>
+    <edge id="e97" source="clip" target="vlm"><data key="rel">视觉编码</data></edge>
+    <edge id="e98" source="gpt" target="vlm"><data key="rel">语言骨干</data></edge>
+    <edge id="e99" source="clip" target="t2i"><data key="rel">引导</data></edge>
+    <edge id="e100" source="vlm" target="vla"><data key="rel">加动作</data></edge>
+    <edge id="e101" source="agent" target="vla"><data key="rel">具身</data></edge>
+    <edge id="e102" source="prf" target="bench"><data key="rel">指标</data></edge>
+    <edge id="e103" source="bench" target="analysis"><data key="rel">配合</data></edge>
+    <edge id="e104" source="rlhf" target="jailbreak"><data key="rel">对齐被绕过</data></edge>
+    <edge id="e105" source="rlvr" target="formal"><data key="rel">可验证</data></edge>
+    <edge id="e106" source="analysis" target="interp"><data key="rel">深入</data></edge>
+    <edge id="e107" source="transformer" target="linattn"><data key="rel">降复杂度</data></edge>
+    <edge id="e108" source="rnn" target="ssm"><data key="rel">思想相近</data></edge>
+    <edge id="e109" source="ssm" target="hyena"><data key="rel">同类</data></edge>
+    <edge id="e110" source="linattn" target="longctx"><data key="rel">服务</data></edge>
+    <edge id="e111" source="bpe" target="tokenfree"><data key="rel">替代</data></edge>
+    <edge id="e112" source="agent" target="selfevolve"><data key="rel">进阶</data></edge>
+    <edge id="e113" source="formal" target="selfverify"><data key="rel">思路</data></edge>
+    <edge id="e114" source="reasoning" target="selfverify"><data key="rel">进阶</data></edge>
+    <edge id="e115" source="modern" target="openmodel"><data key="rel">实例</data></edge>
+    <edge id="e116" source="lora" target="linattn"><data key="rel">LoLCATs</data></edge>
+    <edge id="e117" source="data" target="openmodel"><data key="rel">公开</data></edge>
+  </graph>
+</graphml>

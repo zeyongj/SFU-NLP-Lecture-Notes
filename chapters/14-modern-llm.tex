@@ -1,0 +1,111 @@
+\chapter{现代大模型的内部构造}
+\label{ch:modern}
+
+\begin{intuition}
+2017 年的 Transformer 像一辆经典车型。之后几年，工程师没有换掉发动机的基本原理，却换掉了几乎每一个零件：更稳的“减震”（归一化）、更聪明的“里程表”（位置编码）、更省油的“燃油系统”（注意力的变体）、按需启动的“多个发动机”（混合专家）。这一章逐个看看这些零件。
+\end{intuition}
+
+\section{原版与现代版对比}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+零件 & 原始 Transformer (2017) & LLaMA 一类现代模型\\
+\midrule
+归一化位置 & 后置（post-norm） & 前置（pre-norm）\\
+归一化方法 & LayerNorm & RMSNorm\\
+激活函数 & ReLU & SwiGLU\\
+位置编码 & 正弦（加在输入上） & RoPE（旋转）\\
+注意力 & 标准多头 & 分组查询注意力（GQA）\\
+\bottomrule
+\end{tabular}
+\end{center}
+谷歌的 PaLM 还把注意力和前馈网络\textbf{并行}放置（$\bm y=\bm x+\text{MLP}(\text{LN}(\bm x))+\text{Attn}(\text{LN}(\bm x))$），据报道训练快了约 15\%；并去掉了所有偏置项，输入输出共享词向量矩阵。
+
+\section{位置编码的进化}
+
+\subsection{绝对位置与相对位置}
+
+\textbf{绝对位置编码}告诉模型“我是第 37 个词”；\textbf{相对位置编码}告诉模型“你在我前面 3 个位置”。对语言来说，相对距离通常更重要。
+
+\begin{itemize}
+  \item \textbf{可学习的绝对位置向量}：灵活，但超过训练长度就没法用。
+  \item \textbf{相对位置偏置}（Shaw 等）：在注意力分数上加一个按距离学习的偏置。
+  \item \textbf{ALiBi}：干脆不加位置向量，而是在注意力分数上减去一个和距离成正比的惩罚。越远的词越不被关注，外推到更长文本时表现很好。
+\end{itemize}
+
+\subsection{RoPE：旋转位置编码}
+
+RoPE 的想法很巧妙：把查询和键向量的每两个维度看成平面上的一个点，然后根据位置 $m$ 把它\textbf{旋转}一个角度 $m\omega_i$：
+\[
+\begin{pmatrix}x'_1\\x'_2\end{pmatrix}=\begin{pmatrix}\cos m\omega&-\sin m\omega\\ \sin m\omega&\cos m\omega\end{pmatrix}\begin{pmatrix}x_1\\x_2\end{pmatrix}.
+\]
+两个向量都旋转后再做点积，结果只取决于它们的\textbf{角度差}，也就是位置差 $m-n$。这样就用绝对位置的操作实现了相对位置的效果。而且距离越远，点积整体上越小，符合“远处的词通常关系弱”的直觉。
+
+\begin{mathbox}
+为什么旋转后点积只和位置差有关？把二维向量看成复数 $z=x_1+ix_2$，旋转 $\theta$ 就是乘以 $e^{i\theta}$。$q$ 在位置 $m$、$k$ 在位置 $n$ 时，它们的“复数点积”是 $\text{Re}\big(qe^{im\omega}\,\overline{ke^{in\omega}}\big)=\text{Re}\big(q\bar k\,e^{i(m-n)\omega}\big)$，只含 $m-n$。
+\end{mathbox}
+
+RoPE 计算简单（只是逐元素乘加），和推理时的 \term{KV 缓存}{KV cache}（把已经算过的键和值存起来，生成新词时不用重算）配合得很好。为了处理更长的上下文，近年的模型把 RoPE 的基数从 1 万调到 50 万，或者用\textbf{位置插值}把长序列的位置压缩到训练时见过的范围内。
+
+还有研究发现，只用解码器的模型即使\textbf{完全没有}位置编码（NoPE），也能从因果掩码中推断出位置；把 NoPE 层和 RoPE 层交替使用效果也不错。
+
+\section{归一化}
+
+\textbf{LayerNorm} 先减均值再除以标准差，再乘一个增益、加一个偏置。\textbf{RMSNorm} 更简单，不减均值、没有偏置：
+\[
+\text{RMSNorm}(\bm x)=\frac{\bm x}{\sqrt{\frac1n\sum_i x_i^2}}\odot\bm g .
+\]
+效果相近，但更快。
+
+归一化放在哪里也有讲究：
+\begin{itemize}
+  \item 后置：$\bm z_{\ell+1}=\text{LN}(f(\bm z_\ell)+\bm z_\ell)$，原版用法，需要学习率预热。
+  \item 前置：$\bm z_{\ell+1}=f(\text{LN}(\bm z_\ell))+\bm z_\ell$，残差通路保持“干净”，训练更快更稳，现在最常用。
+\end{itemize}
+
+\section{激活函数：门控}
+
+\textbf{GLU}（门控线性单元）让一部分计算去“开关”另一部分：$\sigma(\bm xW)\odot\bm xV$。把 sigmoid 换成 Swish 函数就是 \textbf{SwiGLU}，被 PaLM 和 LLaMA 采用。另一个简单的选择是平方 ReLU，效果和 SwiGLU 相当，而且算出来的值很多是 0（稀疏）。
+
+\section{注意力的变体}
+
+\begin{itemize}
+  \item \textbf{QK 归一化}：把查询和键先归一化到单位长度，防止注意力分数爆炸、注意力退化成只看一个词。
+  \item \textbf{滑动窗口注意力}：大部分层只看附近一段，隔几层才做一次全局注意力（Longformer、Gemma 3）。
+  \item \term{分组查询注意力}{grouped-query attention, GQA}：很多个查询头共享少数几组键和值。生成时 KV 缓存小了好几倍，效果几乎不变。极端情况是所有头共享一组（多查询注意力，MQA）。
+  \item \term{多头潜在注意力}{multi-head latent attention, MLA}（DeepSeek）：把键和值先压缩成一个低维的“潜在向量”存进缓存，用的时候再展开，进一步省内存。
+\end{itemize}
+
+\section{其他设计方向}
+
+\subsection{混合专家}
+
+\term{混合专家}{Mixture of Experts, MoE}把前馈网络换成很多个“专家”网络，再加一个\textbf{路由器}，每个词只送给其中少数几个专家。好处是模型总参数可以非常多（知识容量大），但每个词实际用到的参数很少（计算便宜）。例如 LLaMA 4 的一个版本总共有 4000 亿参数，每个词只激活约 170 亿，有 128 个可选专家加一个共享专家。
+
+\subsection{多词元预测}
+
+主干网络共享，额外接几个小模块分别预测后面第 2、3…… 个词（DeepSeek-V3 使用）。
+
+\subsection{优化器}
+
+SGD → Adam（加动量和自适应步长）→ AdamW（把权重衰减与梯度更新分开）。Transformer 原论文的学习率先线性升高（预热）、再按步数的平方根倒数下降。较新的 \textbf{Muon} 优化器对权重矩阵的更新做正交化，在一些大模型训练中表现很好，通常只用于权重矩阵，词向量仍用 AdamW。
+
+\begin{mentors}
+\Manning 这些改动大多是工程上的“小修小补”，每一个单独看提升都不大，但叠在一起很可观。有意思的是，经过七八年的探索，大家的设计又收敛到了非常相似的配方上。这也说明，在规模足够大时，架构细节远没有数据和训练方法重要。
+
+\Hinton RoPE 是一个漂亮的数学想法：用旋转来编码位置，让相对关系自然地出现在点积里。神经网络里有很多这样的例子，好的归纳偏置不是硬加的规则，而是让正确的结构变得“容易学”。
+
+\LeCun MoE 说明了一点：智能系统不需要在每一步都调用全部知识。我也会提醒，这些优化都在让 Transformer 更便宜、能处理更长的文本，但并没有改变它“一次只生成一个词”的本质。效率的提升很重要，但不能替代架构上的突破。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 现代配方：前置 RMSNorm + SwiGLU + RoPE + GQA（LLaMA 风格）。
+  \item RoPE 用旋转把相对位置编码进点积；ALiBi、NoPE 是其他选择。
+  \item GQA、MLA、滑动窗口、QK 归一化让注意力更省、更稳。
+  \item MoE 让模型参数多而计算少；AdamW、Muon 是常用优化器。
+\end{itemize}
+\end{summarybox}
+
+\source{L17 Modern LLM architecture（2/25）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L17-modern-llms.pdf}

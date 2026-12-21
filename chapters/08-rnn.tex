@@ -1,0 +1,139 @@
+\chapter{循环神经网络、LSTM 与 GRU}
+\label{ch:rnn}
+
+\begin{intuition}
+读这句话：“监考老师开始计时后，学生们打开了他们的\underline{\quad\quad}。”要猜出“试卷”，你需要记得很前面的“监考”。n-gram 模型只看前两三个词，看不到“监考”。我们需要一个模型，能\textbf{一边读一边记}，而且句子多长都能处理。这就是循环神经网络（RNN）。
+\end{intuition}
+
+\section{从固定窗口到循环}
+
+\subsection{固定窗口的神经语言模型}
+
+Bengio 等人（2003）的做法：把前 $n$ 个词的向量拼起来，过一个隐藏层，再用 softmax 预测下一个词：
+\[
+\bm e=[\bm e_{w_{t-n}};\dots;\bm e_{w_{t-1}}],\quad \bm h=\tanh(W\bm e+\bm b_1),\quad P(w_t)=\softmax(U\bm h+\bm b_2).
+\]
+它解决了 n-gram 的稀疏问题（相似的词有相似的向量），也不用存储所有 n-gram。但窗口仍然固定、仍然短；窗口每加大一点，参数就多一大块；而且窗口里不同位置用不同的权重，同一个词出现在第 1 位和第 3 位被当成两回事。
+
+\subsection{RNN 的核心思想}
+
+\term{循环神经网络}{recurrent neural network, RNN}只用\textbf{一组权重}，在每个位置重复使用。它维护一个\term{隐藏状态}{hidden state} $\bm h_t$，像一个不断更新的“读书笔记”：
+\[
+\bm h_t=g(W_h\bm h_{t-1}+W_x\bm x_t+\bm b),\qquad \hat{\bm y}_t=\softmax(W_o\bm h_t).
+\]
+每读一个词 $\bm x_t$，就把旧笔记 $\bm h_{t-1}$ 和新词混合，写出新笔记 $\bm h_t$。$g$ 通常是 tanh。
+
+\begin{center}
+\begin{tikzpicture}[node distance=1.6cm,box/.style={draw,rounded corners,minimum width=1cm,minimum height=0.7cm,fill=blue!8}]
+\node[box] (h1) {$\bm h_1$}; \node[box,right=of h1] (h2) {$\bm h_2$}; \node[box,right=of h2] (h3) {$\bm h_3$}; \node[box,right=of h3] (h4) {$\bm h_4$};
+\node[below=0.6cm of h1] (x1) {the}; \node[below=0.6cm of h2] (x2) {students}; \node[below=0.6cm of h3] (x3) {opened}; \node[below=0.6cm of h4] (x4) {their};
+\node[above=0.6cm of h1] (y1) {$\hat y_1$}; \node[above=0.6cm of h2] (y2) {$\hat y_2$}; \node[above=0.6cm of h3] (y3) {$\hat y_3$}; \node[above=0.6cm of h4] (y4) {预测：exams?};
+\foreach \i in {1,2,3,4} {\draw[-Stealth] (x\i)--(h\i); \draw[-Stealth] (h\i)--(y\i);}
+\draw[-Stealth] (h1)--node[above]{\small $W_h$}(h2); \draw[-Stealth] (h2)--node[above]{\small $W_h$}(h3); \draw[-Stealth] (h3)--node[above]{\small $W_h$}(h4);
+\end{tikzpicture}
+\end{center}
+
+\subsection{优点和缺点}
+
+优点：能处理任意长度的输入；模型大小不随输入长度增长；理论上第 $t$ 步可以用到很早以前的信息；每个位置用同样的权重，处理方式对称。
+
+缺点：必须一步一步顺序计算，很难并行，训练慢；实际上很难记住很久以前的信息（下面解释原因）。
+
+\section{训练 RNN 语言模型}
+
+在每个位置，模型预测下一个词，损失是交叉熵：
+\[
+J^{(t)}=-\log\hat y^{(t)}_{x_{t+1}},\qquad J=\frac1T\sum_{t=1}^{T}J^{(t)}.
+\]
+例如句子 “students opened their exams”：在 “students” 处预测 “opened”，在 “opened” 处预测 “their”…… 每个位置的损失取平均。
+
+实际训练时一次处理一个或一批句子（不是整个语料），用随机梯度下降。
+
+\subsection{随时间反向传播}
+
+因为同一个 $W_h$ 在每一步都被使用，它的梯度是每一步贡献的\textbf{总和}。把 RNN 按时间“展开”成一个很深的网络，然后像普通神经网络一样反向传播，这叫\term{随时间反向传播}{backpropagation through time, BPTT}。序列太长时，只往回传固定的步数，叫\textbf{截断 BPTT}。
+
+\section{梯度消失与梯度爆炸}
+
+\subsection{原因}
+
+第 $t$ 步的损失对很早的第 $k$ 步隐藏状态的梯度，要经过一长串连乘：
+\[
+\frac{\partial J^{(t)}}{\partial\bm h_k}=\frac{\partial J^{(t)}}{\partial\bm h_t}\prod_{j=k+1}^{t}\frac{\partial\bm h_j}{\partial\bm h_{j-1}} .
+\]
+每个因子都包含同一个矩阵 $W_h$ 和 tanh 的导数（不超过 1）。就像把 $0.9$ 连乘 50 次得到 $0.005$，把 $1.1$ 连乘 50 次得到 $117$：如果 $W_h$ 的“放大倍数”（最大特征值）小于 1，梯度指数级缩小，叫\term{梯度消失}{vanishing gradient}；大于 1，梯度指数级增大，叫\term{梯度爆炸}{exploding gradient}。
+
+\subsection{后果与对策}
+
+\begin{itemize}
+  \item \textbf{梯度爆炸}：参数一下子被推到很远的地方，训练崩溃。对策很简单：\term{梯度裁剪}{gradient clipping}，梯度的长度超过阈值就把它按比例缩小。
+  \item \textbf{梯度消失}：远处的信号传不回来，模型只学会利用最近的几个词。裁剪救不了它，因为信号已经几乎为 0。要\textbf{换结构}。
+\end{itemize}
+
+\section{LSTM：带“传送带”的记忆}
+
+\term{长短期记忆网络}{Long Short-Term Memory, LSTM}由 Hochreiter 和 Schmidhuber 在 1997 年提出，大约在 2013--2015 年才真正大放异彩。
+
+它的关键是一条单独的\term{细胞状态}{cell state} $\bm c_t$。可以把它想成一条传送带，信息在上面以\textbf{加法}的方式流动，而不是每一步都被矩阵乘一遍。三个\term{门}{gate}控制传送带：
+\begin{align*}
+\bm f_t&=\sigma(W_f\bm h_{t-1}+U_f\bm x_t+\bm b_f) &&\text{遗忘门：旧记忆保留多少}\\
+\bm i_t&=\sigma(W_i\bm h_{t-1}+U_i\bm x_t+\bm b_i) &&\text{输入门：新信息写入多少}\\
+\bm o_t&=\sigma(W_o\bm h_{t-1}+U_o\bm x_t+\bm b_o) &&\text{输出门：对外展示多少}\\
+\tilde{\bm c}_t&=\tanh(W_c\bm h_{t-1}+U_c\bm x_t+\bm b_c) &&\text{候选的新记忆}\\
+\bm c_t&=\bm f_t\odot\bm c_{t-1}+\bm i_t\odot\tilde{\bm c}_t &&\text{更新传送带}\\
+\bm h_t&=\bm o_t\odot\tanh(\bm c_t) &&\text{输出}
+\end{align*}
+
+门的值在 0 到 1 之间（因为用了 sigmoid），0 表示“全关”，1 表示“全开”，像水龙头一样。当遗忘门接近 1、输入门接近 0 时，$\bm c_t\approx\bm c_{t-1}$，信息可以原封不动地传很多步，梯度也能顺着这条加法通路传回去。
+
+LSTM 不保证没有梯度消失，但让学习长距离依赖容易得多。
+
+\begin{example}
+LSTM 有多少参数？四组“$W$ 和 $U$ 和 $\bm b$”，隐藏维度 $d$、输入维度 $m$ 时，每组有 $d\times d+d\times m+d$ 个参数，共 $4(d^2+dm+d)$。$d=100$，$m=50$ 时为 $4\times(10000+5000+100)=60400$。
+\end{example}
+
+\section{GRU：精简版}
+
+\term{门控循环单元}{Gated Recurrent Unit, GRU}只有两个门，没有单独的细胞状态：
+\begin{align*}
+\bm r_t&=\sigma(W_r\bm h_{t-1}+U_r\bm x_t+\bm b_r) &&\text{重置门}\\
+\bm z_t&=\sigma(W_z\bm h_{t-1}+U_z\bm x_t+\bm b_z) &&\text{更新门}\\
+\tilde{\bm h}_t&=\tanh(W(\bm r_t\odot\bm h_{t-1})+U\bm x_t+\bm b)\\
+\bm h_t&=(1-\bm z_t)\odot\bm h_{t-1}+\bm z_t\odot\tilde{\bm h}_t
+\end{align*}
+重置门接近 0 时，模型可以“忘掉”不再相关的过去；更新门接近 0 时，旧状态几乎原样保留，起到和 LSTM 传送带一样的作用。GRU 参数更少、算得更快，效果常常和 LSTM 相当。也有研究发现，把门里对上一步状态的依赖去掉的“极简”版本，可以像 Transformer 一样并行训练。
+
+\section{RNN 能做的事}
+
+\begin{itemize}
+  \item \textbf{文本生成}：每步从输出分布里抽一个词，再把它作为下一步的输入。Karpathy 用字符级 RNN 生成过像模像样的莎士比亚体文字和代码。
+  \item \textbf{序列标注}：在每个位置的 $\bm h_t$ 上做 softmax，预测标签（第 7 章任务的神经版）。
+  \item \textbf{文本分类}：用最后一个隐藏状态 $\bm h_n$（或所有状态的平均、最大值）代表整句话。
+  \item \textbf{条件生成}：根据输入（如另一种语言的句子）来生成，第 9 章详细讲。
+\end{itemize}
+
+\section{两种常见的改进结构}
+
+\paragraph{多层 RNN} 把第 $i$ 层的隐藏状态序列当作第 $i+1$ 层的输入，常用 2 到 4 层。（Transformer 借助残差连接可以叠到几十层。）
+
+\paragraph{双向 RNN} 一个 RNN 从左往右读，另一个从右往左读，把两个方向的状态拼起来：$\bm h_t=[\overrightarrow{\bm h}_t;\overleftarrow{\bm h}_t]$。一个词的含义往往取决于左右两边的上下文，所以它很适合标注和分类。但\textbf{不能用来生成文本}：生成时右边的词还没写出来。
+
+\begin{mentors}
+\Manning 2014 到 2017 年间，双向 LSTM 几乎是所有 NLP 任务的标准配置，被戏称为“BiLSTM 霸权”。我们组的神经依存句法、机器翻译、阅读理解都建立在它上面。它让 NLP 第一次有了一个可以通用的、能读懂整句话的编码器。
+
+\Hinton 梯度消失问题在 1990 年代初就被 Hochreiter 和 Bengio 等人系统研究过，这是当时深度网络训练困难的重要原因之一。LSTM 的门控、后来的残差连接，本质上都是给梯度修了一条“高速公路”。值得一提的是，我的学生 Ilya Sutskever 用 LSTM 做序列到序列学习，直接开启了神经机器翻译时代。
+
+\LeCun RNN 的顺序计算是一个工程上的硬伤，硬件喜欢并行。不过我要说，“维护一个随时间更新的状态”这个想法本身非常重要，任何在真实世界中行动的智能体都需要它。后来的状态空间模型（第 24 章的 Mamba）重新捡起了这个思路，并且解决了并行训练的问题。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item RNN 用一组共享权重逐词更新隐藏状态，能处理任意长度的序列。
+  \item 训练用 BPTT；长序列导致梯度消失或爆炸。
+  \item 爆炸用梯度裁剪；消失要靠 LSTM / GRU 的门控与加法式记忆。
+  \item RNN 可做生成、标注、分类；双向和多层是常见增强，但双向不能用于生成。
+\end{itemize}
+\end{summarybox}
+
+\source{L9 RNN（1/26）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L9-RNN.pdf}
+\source{L10 LSTM / GRU（1/28）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L10-LSTM-GRU.pdf}

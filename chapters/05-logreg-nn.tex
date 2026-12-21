@@ -1,0 +1,164 @@
+\chapter{逻辑回归与神经网络入门}
+\label{ch:logreg}
+
+\begin{intuition}
+朴素贝叶斯问的是：“如果这是好评，写出这些词的可能性有多大？”逻辑回归换了个问法，直接问：“看到这些词，这是好评的可能性有多大？”它给每个特征一个\textbf{权重}，把证据加起来，再变成一个概率。更重要的是，逻辑回归是神经网络的“单个神经元”。学会它，就学会了深度学习的基本零件。
+\end{intuition}
+
+\section{从打分到概率}
+
+把一篇文档表示成特征向量 $\bm x=(x_1,\dots,x_d)$。例如 $x_1$ 是正面词的个数，$x_2$ 是负面词的个数，$x_3$ 表示有没有“不”字……
+
+模型为每个特征学一个权重 $w_i$，再加一个偏置 $b$，算出一个分数：
+\[
+z=\bm w\cdot\bm x+b=\sum_i w_ix_i+b .
+\]
+分数可正可负，用 sigmoid 把它变成概率：
+\[
+P(y=1\mid\bm x)=\sigma(z)=\frac{1}{1+e^{-z}},\qquad P(y=0\mid\bm x)=1-\sigma(z).
+\]
+概率大于 0.5（也就是 $z>0$）就判为正类。$z=0$ 的地方是一条直线（高维时是一个平面），叫\term{决策边界}{decision boundary}。所以逻辑回归是一个\textbf{线性分类器}。
+
+\begin{mathbox}
+为什么用 sigmoid？把概率 $p$ 换成\term{对数几率}{log-odds, logit} $\log\frac{p}{1-p}$，它的取值范围正好是整个实数轴。逻辑回归假设对数几率是特征的线性函数：$\log\frac{p}{1-p}=z$。反解出来就是 $p=\sigma(z)$。
+\end{mathbox}
+
+\begin{example}
+情感分类，特征 $\bm x=(\text{正面词数},\ \text{负面词数},\ \text{有没有“不”})=(3,1,1)$，权重 $\bm w=(1.5,-2,-0.8)$，$b=0.2$。
+\[
+z=1.5\times3-2\times1-0.8\times1+0.2=1.9,\qquad \sigma(1.9)\approx0.87 .
+\]
+模型有 87\% 的把握认为这是好评。权重的符号直接告诉我们每个特征是“支持”还是“反对”正类。
+\end{example}
+
+\section{多个类别：softmax 回归}
+
+类别多于两个时，给每个类别 $c$ 一组权重 $\bm w_c$，算出每类的分数，再用 softmax：
+\[
+P(y=c\mid\bm x)=\frac{\exp(\bm w_c\cdot\bm x+b_c)}{\sum_{j}\exp(\bm w_j\cdot\bm x+b_j)} .
+\]
+例如分数 $(0,1,2,3,4)$ 经过 softmax 约为 $(0.01,0.03,0.09,0.23,0.64)$。
+
+\section{怎么学权重：交叉熵与梯度下降}
+
+\subsection{损失函数}
+
+训练目标是让模型给正确答案的概率尽量大，等价于让“负对数概率”尽量小。对二分类，一个样本的损失是
+\[
+L_{\text{CE}}=-\big[y\log\hat y+(1-y)\log(1-\hat y)\big],\qquad \hat y=\sigma(z).
+\]
+这就是第 1 章的交叉熵。如果正确答案是 $y=1$，模型给出 $\hat y=0.69$，损失为 $-\log0.69\approx0.37$；如果正确答案其实是 $y=0$，损失为 $-\log0.31\approx1.17$，大得多。\textbf{模型越自信地犯错，惩罚越重。}
+
+\subsection{梯度}
+
+逻辑回归的梯度有一个非常漂亮的形式：
+\[
+\frac{\partial L}{\partial w_j}=(\hat y-y)\,x_j,\qquad \frac{\partial L}{\partial b}=\hat y-y .
+\]
+读起来就是：\textbf{误差 × 输入}。预测偏高（$\hat y>y$）就把权重往下调，偏低就往上调，调的幅度和这个特征的大小成正比。然后用梯度下降更新：$\bm w\leftarrow\bm w-\eta\nabla L$。
+
+逻辑回归的损失是\textbf{凸函数}，只有一个最低点，梯度下降一定能找到它，但没有直接写出答案的公式。
+
+\subsection{正则化：防止死记硬背}
+
+如果只追求训练集上损失最小，模型可能给某些偶然出现的词极大的权重，在新数据上表现很差，这叫\term{过拟合}{overfitting}。办法是在损失里加一项惩罚大权重：
+\begin{itemize}
+  \item \textbf{L2 正则}：加上 $\alpha\sum_j w_j^2$，让权重普遍变小、变平滑。
+  \item \textbf{L1 正则}：加上 $\alpha\sum_j|w_j|$，让很多权重变成恰好 0，相当于自动挑选特征。
+\end{itemize}
+
+\section{逻辑回归 vs.\ 朴素贝叶斯}
+
+\begin{center}
+\begin{tabular}{p{3cm}p{5cm}p{5cm}}
+\toprule
+& 朴素贝叶斯 & 逻辑回归\\
+\midrule
+类型 & 生成式，建模 $P(x\mid y)P(y)$ & 判别式，直接建模 $P(y\mid x)$\\
+假设 & 特征条件独立 & 不需要独立假设\\
+相关特征 & 会重复计票，过度自信 & 能自动分配权重\\
+数据量 & 小数据上常常更好 & 大数据上通常更好\\
+训练 & 数数，一步完成 & 梯度下降，迭代\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{从逻辑回归到神经网络}
+
+\subsection{一个神经元就是一个逻辑回归}
+
+神经元做三件事：把输入加权求和，加偏置，过一个非线性函数。用 sigmoid 当非线性函数时，它正好就是逻辑回归。
+
+常见的非线性函数（也叫\term{激活函数}{activation function}）：
+\begin{itemize}
+  \item sigmoid：$\sigma(z)$，输出在 $(0,1)$；导数 $\sigma(z)(1-\sigma(z))$。
+  \item tanh：输出在 $(-1,1)$，以 0 为中心。
+  \item ReLU：$\max(0,z)$，负数变 0，正数不变。简单、计算快，是今天最常用的选择之一。
+\end{itemize}
+
+\subsection{一层、多层}
+
+把很多个神经元并排，就得到一\textbf{层}：
+\[
+\bm h=g(W\bm x+\bm b),\qquad W\in\R^{m\times d}.
+\]
+$\bm h$ 是一个新的向量，叫\term{隐藏表示}{hidden representation}。再在 $\bm h$ 上面接一个 softmax 输出层，就是一个\term{前馈神经网络}{feed-forward neural network}。层可以一直往上叠。
+
+关键区别：逻辑回归用的是\textbf{人设计的特征} $\bm x$；神经网络在中间\textbf{自己学出新特征} $\bm h$。
+
+\subsection{为什么非线性不可少：XOR 的例子}
+
+Collins 讲义里用了一个经典例子。四个点：
+\begin{center}
+$(0,0)\to-$,\quad $(0,1)\to+$,\quad $(1,0)\to+$,\quad $(1,1)\to-$ .
+\end{center}
+在平面上画一画就会发现：\textbf{不存在一条直线}把正负两类分开。所以任何线性分类器（包括逻辑回归）都做不到。
+
+但加一个只有 2 个 ReLU 神经元的隐藏层就可以：
+\[
+\bm h=\text{ReLU}\left(\begin{pmatrix}1&1\\1&1\end{pmatrix}\bm x+\begin{pmatrix}0\\-1\end{pmatrix}\right).
+\]
+\begin{example}
+逐点计算 $\bm h$：
+\begin{center}
+\begin{tabular}{cccc}
+\toprule
+$\bm x$ & $W\bm x+\bm b$ & $\bm h$ & 类别\\
+\midrule
+$(0,0)$ & $(0,-1)$ & $(0,0)$ & $-$\\
+$(0,1)$ & $(1,0)$ & $(1,0)$ & $+$\\
+$(1,0)$ & $(1,0)$ & $(1,0)$ & $+$\\
+$(1,1)$ & $(2,1)$ & $(2,1)$ & $-$\\
+\bottomrule
+\end{tabular}
+\end{center}
+在新的 $\bm h$ 空间里，用 $h_1-2h_2-0.5$ 的正负号就能分开：$(0,0)\to-0.5$，$(1,0)\to0.5$，$(2,1)\to-0.5$。隐藏层把原本“缠在一起”的数据\textbf{变换}成了线性可分的样子。
+\end{example}
+
+如果激活函数是线性的，多层叠起来仍然等价于一层线性变换，XOR 照样解决不了。所以\textbf{非线性是深度学习的关键}。
+
+\subsection{训练神经网络}
+
+和逻辑回归一样：定义交叉熵损失，用随机梯度下降。不同的是参数分布在很多层里，需要用\textbf{反向传播}（第 1 章链式法则的系统化应用）一层层计算梯度。现代深度学习框架会自动完成这一步，叫\term{自动微分}{automatic differentiation}。
+
+神经网络带来的三个好处：自动学特征、能表示非线性的决策边界、训练流程统一（换模型结构，不用换训练方法）。
+
+\begin{mentors}
+\Manning 在神经网络流行之前，NLP 研究者花大量时间设计特征模板：前一个词、后一个词、词性、前缀后缀……一个系统动辄有几百万个稀疏特征。逻辑回归（当时也叫最大熵模型）是那个时代的主力。神经网络让我们从“设计特征”转向“设计结构”，这是研究方式的根本改变。
+
+\Hinton XOR 的例子在历史上很重要。1969 年 Minsky 和 Papert 指出单层感知机解决不了 XOR，这几乎让神经网络研究停滞了十几年。我们在 1986 年用反向传播证明，多层网络可以自己学会隐藏层的表示。今天你看到的一切大模型，训练方法本质上还是那一套：交叉熵加反向传播。
+
+\LeCun 我在 1980 年代末用反向传播训练卷积网络识别手写邮政编码，那是神经网络最早的大规模实际应用之一。我想强调梯度下降的地位：现代 AI 的一切都建立在“可微分”之上。你能把问题写成一个可微的损失函数，就能用梯度去优化它。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 逻辑回归 = 线性打分 + sigmoid；多类时用 softmax。
+  \item 训练：最小化交叉熵，梯度是“误差 × 输入”，用梯度下降；加正则化防过拟合。
+  \item 一个神经元 = 一个逻辑回归；多层 + 非线性 = 神经网络，能自己学特征。
+  \item XOR 说明线性模型有极限，隐藏层能把数据变换到可分的空间。
+\end{itemize}
+\end{summarybox}
+
+\source{L4 Text classification -- Logistic Regression（1/14）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L4-classification-logistic.pdf}
+\source{Michael Collins 讲义：Feedforward Neural Networks}{https://angelxuanchang.github.io/nlp-class/assets/mcollins-notes/ff.pdf}

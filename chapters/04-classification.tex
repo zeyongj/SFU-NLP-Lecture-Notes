@@ -1,0 +1,193 @@
+\chapter{文本分类：朴素贝叶斯与如何评测}
+\label{ch:nb}
+
+\begin{intuition}
+邮箱怎么知道一封信是不是垃圾邮件？电商怎么知道一条评论是好评还是差评？这些都是\textbf{文本分类}：输入一段文字，输出一个类别标签。分类是 NLP 最基础的任务之一，而且很多看似复杂的任务都能改写成分类：语言模型是在整个词表里“分类”出下一个词，对话系统要先判断用户的“意图”是改地址还是报理赔。
+\end{intuition}
+
+\section{机器学习的几个基本词}
+
+\begin{itemize}
+  \item \textbf{有监督学习}（supervised）：训练数据带有正确答案（标签）。\textbf{无监督学习}没有标签。
+  \item \textbf{分类}（classification）输出离散类别，\textbf{回归}（regression）输出连续数值。
+  \item \textbf{生成式模型}（generative）学习“数据是怎样产生的”，即 $P(x\mid y)P(y)$；\textbf{判别式模型}（discriminative）直接学习 $P(y\mid x)$。本章的朴素贝叶斯是生成式，下一章的逻辑回归是判别式。
+\end{itemize}
+
+文本分类的正式定义：给定文档 $d$ 和类别集合 $C=\{c_1,\dots,c_m\}$，输出 $d$ 的类别。有监督学习就是从标好的样本 $\{(d_i,c_i)\}$ 中学出一个函数 $F: d\mapsto c$。
+
+\section{最朴素的办法：手写规则}
+
+“如果包含‘中奖’‘免费’，就是垃圾邮件。”规则简单，有时也很准，但写规则费时，换个领域就失效，而且很多规律人根本想不到。所以我们让机器从数据里学。
+
+\section{朴素贝叶斯}
+
+\subsection{思路}
+
+我们要找最可能的类别：
+\[
+\hat c=\argmax_{c} P(c\mid d).
+\]
+用贝叶斯公式翻转一下，分母 $P(d)$ 对所有类别都一样，可以去掉：
+\[
+\hat c=\argmax_c \frac{P(d\mid c)P(c)}{P(d)}=\argmax_c P(d\mid c)\,P(c).
+\]
+$P(c)$ 叫\term{先验}{prior}：不看内容时，这一类有多常见。$P(d\mid c)$ 叫\term{似然}{likelihood}：如果是这一类，写出这样一篇文档的可能性有多大。
+
+\subsection{“朴素”在哪里}
+
+文档 $d$ 由很多词组成，$P(d\mid c)$ 很难直接估计。朴素贝叶斯做了两个大胆假设：
+\begin{enumerate}
+  \item \textbf{词袋假设}（bag of words）：词的位置不重要，只看每个词出现了几次。
+  \item \textbf{条件独立假设}：在已知类别的前提下，各个词的出现互相独立。
+\end{enumerate}
+于是
+\[
+\hat c=\argmax_c P(c)\prod_{i} P(w_i\mid c).
+\]
+这些假设显然不对（“纽约”和“时报”经常一起出现），但分类效果往往出奇地好。
+
+\subsection{训练就是数数}
+
+\[
+\hat P(c)=\frac{\text{属于 } c \text{ 的文档数}}{\text{文档总数}},\qquad
+\hat P(w\mid c)=\frac{\text{count}(w,c)+\alpha}{\sum_{w'\in V}\text{count}(w',c)+\alpha|V|}.
+\]
+分子里的 $\alpha$（常取 1）就是第 3 章讲过的加一平滑，防止某个词在某类里没出现过就让整个乘积变成 0。
+
+\begin{example}
+训练集有 4 条影评，词表 $V=\{\text{好看},\text{精彩},\text{无聊},\text{难看}\}$，$|V|=4$：
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+编号 & 内容 & 标签\\
+\midrule
+1 & 好看 精彩 好看 & 正面\\
+2 & 精彩 好看 & 正面\\
+3 & 无聊 难看 & 负面\\
+4 & 无聊 好看 & 正面\\
+\bottomrule
+\end{tabular}
+\end{center}
+先验：$P(\text{正})=3/4$，$P(\text{负})=1/4$。
+
+正面类共有 $3+2+2=7$ 个词：好看 4 次，精彩 2 次，无聊 1 次，难看 0 次。加一平滑后分母为 $7+4=11$：
+$P(\text{好看}\mid\text{正})=5/11$，$P(\text{精彩}\mid\text{正})=3/11$，$P(\text{无聊}\mid\text{正})=2/11$，$P(\text{难看}\mid\text{正})=1/11$。
+
+负面类共 2 个词（无聊 1，难看 1），分母 $2+4=6$：
+$P(\text{无聊}\mid\text{负})=2/6$，$P(\text{难看}\mid\text{负})=2/6$，好看、精彩都是 $1/6$。
+
+新评论“无聊 难看 好看”：
+\[
+\text{正}:\ \tfrac34\cdot\tfrac{2}{11}\cdot\tfrac{1}{11}\cdot\tfrac{5}{11}\approx0.0056,\qquad
+\text{负}:\ \tfrac14\cdot\tfrac26\cdot\tfrac26\cdot\tfrac16\approx0.0046 .
+\]
+预测为正面，但很接近。正面类的先验比较大，帮了忙。如果没有平滑，$P(\text{难看}\mid\text{正})=0$，正面的分数会直接归零。
+\end{example}
+
+\subsection{几个实用细节}
+
+\begin{itemize}
+  \item 计算时用对数相加代替概率相乘，避免下溢。
+  \item \textbf{二值化}朴素贝叶斯：每篇文档里一个词只计一次，情感分类时常常更好。
+  \item 处理否定：把“不 好看”变成一个新词“NOT\_好看”。
+  \item 测试时遇到没见过的词，直接忽略。
+  \item 去掉“的、了、the”等停用词通常帮助不大。
+  \item 特征可以是任何东西：网址、大写字母比例、表情符号。TF-IDF 加权可以压低常见而无用的词。
+\end{itemize}
+
+\subsection{优点与缺点}
+
+优点：简单、训练快、小数据上表现好，是很好的\textbf{基线}（baseline）。缺点：独立假设不成立时会过度自信；偏向常见类别；特征要人设计。现代 NLP 用大型神经网络自动学特征，但朴素贝叶斯仍是做实验时值得先跑一遍的对照。
+
+\section{怎样评测一个分类器}
+
+\subsection{混淆矩阵}
+
+以二分类为例，把预测和真实答案对照，得到四种情况：
+
+\begin{center}
+\begin{tabular}{l|cc}
+ & 真实为正 & 真实为负\\
+\hline
+预测为正 & 真正例 TP & 假正例 FP\\
+预测为负 & 假负例 FN & 真负例 TN\\
+\end{tabular}
+\end{center}
+
+\subsection{准确率不够用}
+
+\term{准确率}{accuracy} $=\dfrac{TP+TN}{\text{总数}}$。它很直观，但会骗人：如果 99\% 的邮件都是正常邮件，一个“永远说正常”的分类器准确率高达 99\%，却一封垃圾邮件也抓不到。
+
+\subsection{精确率、召回率与 F1}
+
+\[
+\text{精确率 } P=\frac{TP}{TP+FP},\qquad \text{召回率 } R=\frac{TP}{TP+FN}.
+\]
+\begin{itemize}
+  \item \term{精确率}{precision}：我说是正的，有多少真是正的？（“报警”准不准）
+  \item \term{召回率}{recall}：真正的正例，我找到了多少？（“漏网”多不多）
+\end{itemize}
+两者此消彼长：把所有样本都判为正，召回率是 1，精确率很低；只在百分之百确定时才判正，精确率高，召回率低。
+
+\term{F1 分数}{F1 score}是两者的调和平均：
+\[
+F_1=\frac{2PR}{P+R},\qquad F_\beta=\frac{(1+\beta^2)PR}{\beta^2P+R}.
+\]
+$\beta>1$ 时更看重召回率（比如疾病筛查宁可多报），$\beta<1$ 时更看重精确率。
+
+\begin{example}
+两个模型在同样 250 个样本上的准确率都是 80\%：
+\begin{center}
+\begin{tabular}{lcccc|ccc}
+\toprule
+& TP & FP & FN & TN & $P$ & $R$ & $F_1$\\
+\midrule
+模型 A & 100 & 5 & 45 & 100 & 0.95 & 0.69 & 0.80\\
+模型 B & 50 & 25 & 25 & 150 & 0.67 & 0.67 & 0.67\\
+\bottomrule
+\end{tabular}
+\end{center}
+准确率一样，但 A 报的几乎都对、漏得多；B 两种错误各半。准确率看不出这种差别。
+\end{example}
+
+\subsection{多分类：宏平均与微平均}
+
+有多个类别时，先对每一类算 P、R、F1，再合并：
+\begin{itemize}
+  \item \textbf{宏平均}（macro-average）：各类的指标直接取平均，每一类同等重要。
+  \item \textbf{微平均}（micro-average）：把所有类的 TP、FP、FN 加起来再算，常见类主导结果。
+\end{itemize}
+类别不均衡时，宏平均更能暴露模型在少数类上的问题。
+
+\subsection{阈值与 PR 曲线}
+
+很多分类器输出的是概率。当 $P(\text{正}\mid d)/P(\text{负}\mid d)>T$ 时才判为正。调高 $T$，精确率升、召回率降。把所有 $T$ 对应的 $(R,P)$ 画出来就是\textbf{精确率--召回率曲线}，可以选 F1 最大的那个点。
+
+\subsection{训练集、验证集、测试集}
+
+\begin{itemize}
+  \item \textbf{训练集}：学参数。
+  \item \textbf{验证集}（开发集）：调超参数，比如平滑系数 $\alpha$、阈值 $T$。
+  \item \textbf{测试集}：最后只用一次，报告结果。
+\end{itemize}
+如果在测试集上反复调参，测试分数就不再代表模型对新数据的真实表现。这是做实验时最容易犯、也最严重的错误。
+
+\begin{mentors}
+\Manning 朴素贝叶斯在 2000 年代初的情感分析和文本分类里是非常强的基线，常常比复杂模型差不了多少。我在《信息检索导论》里也用它做例子。今天你做任何分类任务，第一件事仍然应该是跑一个简单基线：如果大模型只比朴素贝叶斯好一点点，那说明任务本身或数据可能有问题。
+
+\Hinton 朴素贝叶斯的问题在于它把每个词当成独立的证据，然后把它们简单相乘，就像一群互不交流的专家投票。神经网络能学到特征之间的组合，比如“不”和“好看”同时出现意味着什么。这正是隐藏层的作用。
+
+\LeCun 评测这一节非常重要。机器学习里最常见的自欺欺人，就是在测试集上调参，或者只报准确率。今天的大模型评测也有同样的问题：如果测试题已经混进了训练数据，分数再高也说明不了什么。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 文本分类：学习 $F: d\mapsto c$；很多 NLP 任务都可以看成分类。
+  \item 朴素贝叶斯 = 贝叶斯公式 + 词袋 + 条件独立 + 平滑后的计数。
+  \item 准确率会误导，要看精确率、召回率、F1；多分类区分宏平均和微平均。
+  \item 训练、验证、测试严格分开，测试集只在最后用一次。
+\end{itemize}
+\end{summarybox}
+
+\source{L3 Text classification -- Naive Bayes（1/12）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L3-classification-naivebayes.pdf}
+\source{L3 Classification evaluation（1/12）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L3-classification-evaluation.pdf}

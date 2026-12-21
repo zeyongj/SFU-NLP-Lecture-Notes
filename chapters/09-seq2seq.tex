@@ -1,0 +1,127 @@
+\chapter{序列到序列：翻译、解码与注意力}
+\label{ch:seq2seq}
+
+\begin{intuition}
+同声传译员听完一句中文，脑子里形成一个“意思”，然后用英文说出来。\textbf{编码器--解码器}模型就是这样工作的：一个网络读输入（编码），另一个网络写输出（解码）。但只靠脑中一个“意思”记住一整段长话很难，好的译员会一边说一边回头看讲稿的相关部分。这就是\textbf{注意力机制}，它最终催生了 Transformer。
+\end{intuition}
+
+\section{生成 = 理解 + 表达}
+
+很多任务的输入和输出都是序列：机器翻译、文本摘要、对话、问答，甚至句法分析（把句法树写成一串括号）。跨模态的版本也很多：语音识别（声音 → 文字）、图像描述（图片 → 文字）、视觉语言导航（文字指令 → 动作序列）。
+
+\section{编码器--解码器}
+
+\begin{itemize}
+  \item \textbf{编码器}：一个 RNN 读完源句子，把最后的隐藏状态 $\bm h_{\text{enc}}$ 当作整句话的“意思”。
+  \item \textbf{解码器}：另一个 RNN 以 $\bm h_{\text{enc}}$ 为起点，一个词一个词地生成目标句子。
+\end{itemize}
+训练时最小化目标句子的交叉熵：
+\[
+\mathcal L=-\sum_{t=1}^{T}\log P(y_t\mid y_1,\dots,y_{t-1},\ x_1,\dots,x_n).
+\]
+训练时解码器每一步的输入用的是\textbf{正确答案}的上一个词，叫\term{教师强制}{teacher forcing}。梯度同时传回解码器和编码器，整个系统\textbf{端到端}训练。这种模型需要非常多的数据（课程提到的例子用了 3600 万对句子）。
+
+\paragraph{批处理的小技巧} 一批句子长短不一，要用填充符补齐到同一长度，并用\textbf{掩码}（mask）告诉模型忽略填充位置。按长度排序再分批更高效，但会降低随机性。
+
+\section{解码：怎么从模型里“说出”一句话}
+
+模型每一步给出下一个词的概率分布。怎样从中选出一整句话？
+
+\paragraph{贪心解码} 每步取概率最大的词。快，但可能因为第一步的选择走进死胡同。
+
+\paragraph{穷举} 找让整句概率最大的序列，要试 $|V|^T$ 种，不可能。
+
+\paragraph{束搜索} 每步保留得分最高的 $k$ 个部分句子（$k$ 叫束宽，常取 4 到 10）。遇到句尾符号的句子先放一边，最后从所有完成的候选里挑最好的。因为每多一个词就多乘一个小于 1 的概率，长句子天然吃亏，所以要做\textbf{长度归一化}：
+\[
+\text{score}(y)=\frac1T\sum_{t=1}^{T}\log P(y_t\mid y_{<t},x).
+\]
+束搜索的毛病：输出常常重复、几个束长得差不多。可以惩罚重复出现的 n-gram。
+
+\paragraph{采样} 按概率随机抽词，输出更多样，但更容易胡言乱语。几种控制方法：
+\begin{itemize}
+  \item \term{温度}{temperature} $\tau$：把打分除以 $\tau$ 后再 softmax。$\tau<1$ 让分布更尖锐（保守），$\tau>1$ 让分布更平坦（大胆）。
+  \[ P(w)=\frac{\exp(z_w/\tau)}{\sum_{w'}\exp(z_{w'}/\tau)} . \]
+  \item \textbf{Top-$k$ 采样}：只在概率最高的 $k$ 个词里抽。
+  \item \textbf{Top-$p$（核）采样}：只在累计概率达到 $p$ 的最少词集合里抽。集合大小随分布自动调整：模型很确定时只剩一两个词，不确定时候选多一些。
+  \item \textbf{采样再重排}：抽 $N$ 个候选，再用别的标准选最好的。
+\end{itemize}
+
+\begin{example}
+打分 $(2,1,0)$。$\tau=1$ 时概率约为 $(0.67,0.24,0.09)$。$\tau=0.5$ 时相当于打分 $(4,2,0)$，概率约为 $(0.87,0.12,0.02)$，更集中在第一个词上。$\tau=2$ 时相当于 $(1,0.5,0)$，概率约为 $(0.51,0.31,0.19)$，更平均。
+\end{example}
+
+\section{怎样评测翻译：BLEU}
+
+好的翻译要\textbf{忠实}（adequacy，意思没错）和\textbf{流畅}（fluency，读起来自然）。人工评测最准，但又贵又慢。最常用的自动指标是 \textbf{BLEU}：比较机器译文和参考译文共有多少个 n-gram。
+
+\begin{itemize}
+  \item 对 $n=1,\dots,N$ 计算“修正的 n-gram 精确率” $p_n$：机器译文里的 n-gram 有多少出现在参考译文中（同一个 n-gram 被匹配的次数不超过它在参考译文里出现的次数，防止“the the the the”刷分）。
+  \item 只看精确率会鼓励译得很短，所以乘一个\textbf{简短惩罚}：机器译文长度 $h$ 短于参考译文长度 $r$ 时，$\text{BP}=e^{1-r/h}$。
+\end{itemize}
+\[
+\text{BLEU}=\text{BP}\cdot\exp\Big(\frac1N\sum_{n=1}^{N}\log p_n\Big).
+\]
+
+\begin{example}
+参考：“我 喜欢 用 Python 编程”（5 个词）。机器：“我 喜欢 Python”（3 个词）。
+一元精确率 $p_1=3/3$；二元有“我 喜欢”“喜欢 Python”，只有第一个在参考里，$p_2=1/2$。
+不算惩罚时 $\text{BLEU-2}=\sqrt{1\times0.5}\approx0.71$。简短惩罚 $\text{BP}=e^{1-5/3}\approx0.51$，最终约 $0.36$。
+\end{example}
+
+BLEU 的局限：不认同义词和词形变化；漏掉关键词不一定扣很多分。但它和人类判断大体相关、计算又快，所以沿用至今。其他指标还有 METEOR、TER 等。
+
+\section{注意力机制}
+
+\subsection{瓶颈问题}
+
+编码器把整句话压进一个固定长度的向量 $\bm h_{\text{enc}}$。句子一长，信息就装不下。
+
+\subsection{思路}
+
+解码器在第 $t$ 步时，回头看编码器的\textbf{所有}隐藏状态 $\bm h_1,\dots,\bm h_n$，决定这一步应该“关注”哪些位置：
+\begin{enumerate}
+  \item \textbf{打分}：算解码器当前状态 $\bm s_t$ 和每个 $\bm h_i$ 的相关程度 $e_{t,i}=g(\bm h_i,\bm s_t)$。
+  \item \textbf{归一化}：$\bm\alpha_t=\softmax(\bm e_t)$，得到一组加起来为 1 的注意力权重。
+  \item \textbf{加权求和}：上下文向量 $\bm a_t=\sum_i\alpha_{t,i}\bm h_i$。
+  \item \textbf{使用}：把 $[\bm a_t;\bm s_t]$ 拼起来，再预测下一个词。
+\end{enumerate}
+
+打分函数可以是点积 $\bm s_t^\top\bm h_i$（没有参数）、双线性 $\bm s_t^\top W\bm h_i$，或者一个小神经网络 $\bm v^\top\tanh(W_1\bm h_i+W_2\bm s_t)$（加性注意力，更灵活但慢）。
+
+把注意力权重画成热力图，常常能看到它自动学出了两种语言之间的\textbf{词对齐}，比如法语形容词在名词后面，注意力就会交叉。这在过去需要专门的对齐模型。
+
+注意力的变体：软注意力 / 硬注意力、全局 / 局部。它也能用在图像上（生成描述时看图片的不同区域）。最重要的推广是\textbf{自注意力}：让一个序列里的词互相关注。2017 年的 Transformer 完全去掉了循环，只用自注意力，下一章细讲。
+
+\section{训练中的问题与技巧}
+
+\begin{itemize}
+  \item \term{曝光偏差}{exposure bias}：训练时解码器总看到正确的上一个词，测试时却要用自己生成的词，一旦出错就从没练过怎么挽回。\textbf{计划采样}（scheduled sampling）在训练中逐渐增加用模型自己预测的词的比例。
+  \item \textbf{正则化}：
+  \begin{itemize}
+    \item \textbf{权重衰减}：让权重变小。在 SGD 下等价于 L2 正则，但在 Adam 这类自适应优化器下不等价，所以有了把两者分开的 AdamW。
+    \item \term{标签平滑}{label smoothing}：不让模型对正确答案给出 100\% 的概率，把一小部分概率均匀分给其他词，防止过度自信。
+    \item \textbf{Dropout}：训练时以概率 $p$ 随机把一些神经元置 0，并把剩下的放大 $1/(1-p)$ 倍，迫使网络不依赖个别神经元。
+    \item \textbf{集成}：训练几个模型，平均它们的预测。
+  \end{itemize}
+  \item \textbf{未登录词}：用子词（BPE，第 10 章）或字符级模型；或者加\textbf{复制机制}，让模型可以直接把输入里的人名、数字抄到输出里。
+\end{itemize}
+
+\begin{mentors}
+\Manning 2015 年我们组（Luong、Pham 和我）提出了几种全局和局部注意力的变体，后来成了神经机器翻译的常用配置。神经机器翻译在短短两三年里超过了经营了二十多年的统计机器翻译系统，这在 NLP 历史上很少见。注意力让翻译学会了对齐，这说明好的结构偏置可以让模型学到语言学上有意义的东西。
+
+\Hinton 我的学生 Sutskever 和 Vinyals、Le 在 2014 年用两个 LSTM 做翻译，证明了纯神经网络、端到端训练可以做好翻译。注意力则是 Bahdanau、Cho 和 Bengio 同年提出的。我很喜欢注意力的一个解读：它是一种“软的、可微的查找表”，让网络可以根据内容去检索记忆。
+
+\LeCun 曝光偏差揭示了自回归生成的一个根本问题：每一步都有犯错的概率 $\varepsilon$，生成 $T$ 个词全部正确的概率大约是 $(1-\varepsilon)^T$，随长度指数下降。我在多次演讲里用这个论证说明，单纯的自回归 LLM 在长推理上会有结构性的困难。当然，这个论证假设错误互相独立，学界对此有争论。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 编码器--解码器 = 读输入的 RNN + 写输出的 RNN，端到端训练，训练时用教师强制。
+  \item 解码：贪心、束搜索（需长度归一化）、温度 / top-$k$ / top-$p$ 采样。
+  \item BLEU = 修正 n-gram 精确率的几何平均 × 简短惩罚。
+  \item 注意力：每一步根据相关性对输入的所有位置加权求和，解决了单一向量的瓶颈。
+  \item 曝光偏差、标签平滑、dropout、复制机制是常见的训练问题与技巧。
+\end{itemize}
+\end{summarybox}
+
+\source{L11 Sequence generation, attention（2/2）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L11-sequence-generation.pdf}

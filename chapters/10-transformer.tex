@@ -1,0 +1,158 @@
+\chapter{Transformer：注意力就是一切}
+\label{ch:transformer}
+
+\begin{intuition}
+开一场讨论会：RNN 的方式是“传话游戏”，第一个人告诉第二个人，第二个人再告诉第三个人……传到最后信息早已走样，而且只能一个一个传。Transformer 的方式是“大家坐在圆桌边”：每个人都可以直接听到其他所有人的发言，并且自己决定该多听谁的。所有人可以同时发言、同时倾听，这就是\textbf{自注意力}，也是它能在 GPU 上飞快训练的原因。
+\end{intuition}
+
+\section{注意力的通用形式：查询、键、值}
+
+把上一章的注意力抽象一下，可以借用图书馆查资料来理解：
+\begin{itemize}
+  \item \term{查询}{query, $\bm q$}：你想找什么。
+  \item \term{键}{key, $\bm k_i$}：每本书书脊上的标签，用来和查询比对。
+  \item \term{值}{value, $\bm v_i$}：书的内容，真正被取走的东西。
+\end{itemize}
+\[
+e_i=g(\bm k_i,\bm q),\qquad \bm\alpha=\softmax(\bm e),\qquad \text{输出}=\sum_i\alpha_i\bm v_i .
+\]
+和真正的图书馆不同，这里不是只借一本书，而是\textbf{按相关程度从每本书里各取一部分}。
+
+\section{自注意力}
+
+在\term{自注意力}{self-attention}里，查询、键、值都来自同一个句子。每个词都要问：“为了理解我自己，我应该参考句子里的哪些词？”
+
+把句子的词向量排成矩阵 $X$（每行一个词），用三个可学习的矩阵把它投影成查询、键、值：
+\[
+Q=XW_Q,\qquad K=XW_K,\qquad V=XW_V .
+\]
+然后
+\[
+\text{Attention}(Q,K,V)=\softmax\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V .
+\]
+逐个词来看：第 $i$ 个词对第 $j$ 个词的注意力权重是 $\alpha_{ij}=\softmax_j\big(\bm q_i\cdot\bm k_j/\sqrt{d_k}\big)$，输出 $\bm y_i=\sum_j\alpha_{ij}\bm v_j$。
+
+\paragraph{为什么除以 $\sqrt{d_k}$？} $d_k$ 是向量维度。维度越高，随机向量的点积数值越大（方差约和 $d_k$ 成正比）。数值太大时 softmax 会变得几乎只有一个 1、其余是 0，梯度变得极小，难以训练。除以 $\sqrt{d_k}$ 让点积回到合适的范围。
+
+\begin{example}
+句子“猫 吃 鱼”，假设算出的“吃”的查询与三个词的键的点积（已缩放）是 $(2,0,1)$。softmax 后权重约为 $(0.67,0.09,0.24)$。“吃”的新表示 $=0.67\,\bm v_{\text{猫}}+0.09\,\bm v_{\text{吃}}+0.24\,\bm v_{\text{鱼}}$：它主要参考了谁在吃（主语），其次是吃什么（宾语）。
+\end{example}
+
+\section{多头注意力}
+
+一个词和其他词的关系不止一种：语法上的主谓关系、指代关系、相邻关系…… 一组注意力不够用。\term{多头注意力}{multi-head attention}同时跑 $h$ 组独立的注意力（每组有自己的 $W_Q^i,W_K^i,W_V^i$），再把结果拼起来乘一个矩阵：
+\[
+\text{MultiHead}(X)=\text{Concat}(\text{head}_1,\dots,\text{head}_h)\,W_O .
+\]
+通常 $h=8$，每个头的维度是 $d/h$，所以总计算量和一个全尺寸的头差不多。研究发现，不同的头确实学到了不同的语言关系（Manning 等人 2019 年分析了 BERT 的注意力头），但也有很多头在测试时去掉后影响不大。
+
+\section{Transformer 编码器的一层}
+
+一层编码器由两个子层组成，每个子层外面都套着“残差连接 + 层归一化”：
+
+\begin{center}
+\begin{tikzpicture}[node distance=0.5cm,box/.style={draw,rounded corners,minimum width=4.2cm,minimum height=0.65cm,align=center}]
+\node[box,fill=gray!10] (in) {输入词向量 + 位置编码};
+\node[box,fill=purple!10,above=of in] (mha) {多头自注意力};
+\node[box,fill=yellow!15,above=of mha] (an1) {加法（残差）\& 层归一化};
+\node[box,fill=blue!10,above=of an1] (ffn) {前馈网络（两层，ReLU）};
+\node[box,fill=yellow!15,above=of ffn] (an2) {加法（残差）\& 层归一化};
+\node[above=of an2] (out) {输出（送入下一层）};
+\foreach \a/\b in {in/mha,mha/an1,an1/ffn,ffn/an2,an2/out} \draw[-Stealth] (\a)--(\b);
+\draw[-Stealth,dashed] (in.east) -- ++(0.7,0) |- (an1.east);
+\draw[-Stealth,dashed] (an1.west) -- ++(-0.7,0) |- (an2.west);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+  \item \textbf{前馈网络}：对每个位置单独做 $\text{FFN}(\bm x)=\max(0,\bm xW_1+\bm b_1)W_2+\bm b_2$。没有它，整层除了 softmax 之外几乎是线性的。
+  \item \term{残差连接}{residual connection}：$\bm z_{\ell+1}=f(\bm z_\ell)+\bm z_\ell$，把输入直接加到输出上。这条“直通车道”让梯度可以无损地传回很深的层（和 LSTM 的传送带同一个道理）。
+  \item \term{层归一化}{layer normalization}：把一个向量的各个分量调整到均值 0、方差 1，再乘加两个可学参数，让训练更稳定。放在子层之前（pre-norm）通常比放在之后（post-norm）训练得更快更稳。
+\end{itemize}
+
+\section{位置编码}
+
+自注意力本身不在乎词的顺序：“狗咬人”和“人咬狗”里，每个词看到的邻居集合一样。所以要给每个位置加上一个\term{位置编码}{positional encoding}。原始 Transformer 用正弦和余弦函数：
+\[
+\text{PE}(t,2k)=\sin(\omega_k t),\qquad \text{PE}(t,2k+1)=\cos(\omega_k t),\qquad \omega_k=\frac{1}{10000^{2k/d}} .
+\]
+可以把它想成一组转速不同的时钟：快的时钟分辨相邻位置，慢的时钟分辨远处的位置。两个位置离得越近，编码的点积越大。它不需要学习，也能推广到更长的句子。（第 14 章会讲更现代的 RoPE。）
+
+\section{解码器}
+
+解码器的层比编码器多一个子层：
+\begin{enumerate}
+  \item \textbf{带掩码的自注意力}：生成第 $t$ 个词时只能看前面的词，所以把“未来”位置的注意力分数设为 $-\infty$。
+  \item \textbf{编码器--解码器注意力}：查询来自解码器，键和值来自编码器的输出，相当于上一章翻译里的注意力。
+  \item 前馈网络。
+\end{enumerate}
+原始 Transformer 的编码器和解码器各有 6 层。
+
+\section{子词分词}
+
+\subsection{为什么需要子词}
+
+按词切分有三个问题：词表无限大，总有没见过的词；“run、runs、running”被当成三个毫不相干的词；网络文本里的拼写错误和变体太多。按字符切分又让序列变得太长。折中方案是\term{子词}{subword}。
+
+\subsection{字节对编码（BPE）}
+
+\begin{enumerate}
+  \item 一开始，词表只包含所有单个字符。
+  \item 统计语料里相邻两个符号组合出现的次数（按词频加权）。
+  \item 把出现最多的一对合并成一个新符号，加入词表。
+  \item 重复，直到词表达到预定大小（比如 3 万或 5 万）。
+\end{enumerate}
+
+\begin{example}
+语料（词和出现次数）：\texttt{l o w}（5），\texttt{l o w e r}（2），\texttt{n e w e s t}（6），\texttt{w i d e s t}（3）。
+\begin{itemize}
+  \item \texttt{e s} 一共出现 $6+3=9$ 次，最多，合并成 \texttt{es}。
+  \item 接下来 \texttt{es t} 也出现 9 次，合并成 \texttt{est}。
+  \item 然后 \texttt{l o} 出现 $5+2=7$ 次，合并成 \texttt{lo}。
+\end{itemize}
+几轮之后，常见的词变成一个整体符号，罕见词被拆成几个常见片段。即使测试时出现没见过的 “lowest”，也能拆成 \texttt{lo w est}。
+\end{example}
+
+\subsection{其他方案}
+
+\begin{itemize}
+  \item \textbf{WordPiece}（谷歌翻译、BERT 使用）：每次合并能让语言模型似然提升最多的组合。BERT 用 \texttt{\#\#} 标记词内部的片段，如 “playing” → \texttt{play \#\#ing}。
+  \item \textbf{SentencePiece}：直接在原始文本上操作，把空格也当成一个特殊符号，对中文、日文这种没有空格的语言很方便。
+  \item \textbf{Unigram 语言模型}：从一个很大的候选词表出发，用 EM 估计每个片段的概率，反复删掉对似然影响最小的片段（每轮约 20\%），并总是保留单个字符。
+\end{itemize}
+
+\section{优缺点与三种家族}
+
+优点：任意两个词之间都能直接交互（路径长度为 1）；所有位置并行计算，非常适合 GPU。
+
+缺点：自注意力的计算量和内存与序列长度的\textbf{平方}成正比，长文本很昂贵（第 24 章会讲解决办法）。
+
+基于 Transformer 的预训练模型分三类（下一章细讲）：
+\begin{itemize}
+  \item \textbf{只用编码器}（BERT、RoBERTa）：能看到左右两边，适合理解类任务。
+  \item \textbf{只用解码器}（GPT、LLaMA）：只看左边，适合生成。今天的大语言模型几乎都是这一类。
+  \item \textbf{编码器--解码器}（原始 Transformer、T5、BART）：两者结合，适合翻译、摘要。
+\end{itemize}
+
+训练 Transformer 的小技巧：学习率先“预热”（从很小逐渐升高）再衰减；标签平滑。
+
+\begin{mentors}
+\Manning Transformer 的成功一开始让我们有点意外：它没有任何关于“句子有层次结构”的内建假设。但我们 2019 年分析 BERT 时发现，某些注意力头会专门盯着动词的宾语、名词的限定词、代词的先行词，模型\textbf{自己}学出了相当多的句法。这说明结构可以从数据中涌现，但前提是数据和模型都足够大。
+
+\Hinton 自注意力里每个词的表示由其他词“投票”决定，这让我想起胶囊网络里“部分对整体的路由”。Transformer 真正的优势可能在于它把计算组织成了 GPU 擅长的大矩阵乘法。硬件和算法一起决定了哪个想法能胜出，这在 AI 历史上反复发生。
+
+\LeCun 注意力是一种非常强大的、对集合进行操作的机制，这一点我完全认同。不过平方复杂度是真实的限制，而且 Transformer 本身只是一个架构，真正决定系统能力的是训练目标。把 Transformer 用在“预测像素”或“预测下一个词”上，和用在“在抽象表示空间里做预测”上，会得到很不一样的东西。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 注意力 = 用查询和键打分，softmax 后对值加权求和。
+  \item 自注意力让句子里每个词直接参考所有词；除以 $\sqrt{d_k}$ 防止 softmax 饱和。
+  \item 多头注意力捕捉多种关系；每层 = 多头注意力 + 前馈网络，各配残差和层归一化。
+  \item 位置编码弥补自注意力对顺序的“盲视”；解码器用掩码只看过去。
+  \item BPE 等子词方法平衡了词表大小和未登录词问题。
+  \item 平方复杂度是主要代价。
+\end{itemize}
+\end{summarybox}
+
+\source{L12 Transformers（2/2，2/4）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L12-transformers.pdf}

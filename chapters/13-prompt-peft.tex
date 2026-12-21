@@ -1,0 +1,139 @@
+\chapter{使用大模型：提示与参数高效微调}
+\label{ch:peft}
+
+\begin{intuition}
+你请到了一位博学的顾问。让他帮你做事，有三种办法：一是\textbf{说清楚你要什么}，最好给几个例子（提示）；二是\textbf{给他一本参考资料}再提问（检索增强）；三是\textbf{送他去进修}（微调）。进修最有效，但最贵。如果只让他学一本小册子而不是重读整个大学（参数高效微调），就便宜多了。
+\end{intuition}
+
+\section{从“续写机器”到“任务助手”}
+
+预训练好的模型只会预测下一个词，但我们需要它分类、问答、抽取信息、翻译、摘要。课程总结了三条路：
+\begin{enumerate}
+  \item \textbf{直接用}：零样本或少样本提示，不训练。
+  \item \textbf{专门化}：围绕语言模型搭一个任务系统，微调部分参数。
+  \item \textbf{变小}：蒸馏、剪枝，让模型能在更多设备上运行。
+\end{enumerate}
+课程推荐的顺序：先试提示；再加检索；再微调（通过接口，或者对开源模型做参数高效微调）；除非资源充足，不要自己预训练。
+
+模型训练的三个阶段，后面几章会一一展开：
+\[
+\underbrace{P(w_t\mid w_{<t})}_{\text{预训练}}\ \longrightarrow\ \underbrace{P(w_t\mid w_{<t};\ \text{提示})}_{\text{指令微调}}\ \longrightarrow\ \text{偏好优化}.
+\]
+
+\section{提示与上下文学习}
+
+\subsection{少样本学习}
+
+GPT-3 论文发现，在提示里放几个“输入 → 输出”的例子，模型不用更新任何参数就能做新任务。这叫\term{上下文学习}{in-context learning, ICL}。分零样本（只有说明）、单样本、少样本。对超大模型，微调太贵，ICL 就成了最实用的方式。
+
+\subsection{提示的写法}
+
+\begin{itemize}
+  \item \textbf{基本提示}：给一个开头让模型续写。同一个开头，小模型和大模型的续写质量差别很大。
+  \item \textbf{角色与模板}：对话格式分“系统”（规定行为）、“用户”（输入）、“助手”（输出）三种消息。企业应用常用带占位符的模板。
+  \item \term{思维链}{chain-of-thought, CoT}：在示例里写出中间推理步骤，模型也会一步步推理，数学题正确率明显提升。
+  \item \term{自洽性}{self-consistency}：同一个问题让模型用思维链推理很多次，对最终答案投票：
+  \[ \hat y=\argmax_y\sum_{i=1}^{N}\mathbb 1[y_i=y]. \]
+  \item \textbf{思维树}（Tree of Thoughts）：把推理展开成一棵树，模型既提出下一步，也给每个中间状态打分，再做搜索。例子是用四个数凑出 24 点。
+  \item \textbf{ReAct}：推理、行动（比如调用搜索）、观察结果交替进行。
+  \item \textbf{检索增强生成}（RAG）：把检索到的文档放进提示（第 20 章）。
+\end{itemize}
+
+直接生成有几个硬伤：知识有截止日期；不知道你的私有数据；记忆不可靠；答案难以核实。RAG 和工具调用就是为此而生。
+
+\begin{example}
+少样本情感分类提示：
+\begin{quote}\small\ttfamily
+评论：电影太精彩了！ 情感：正面\\
+评论：浪费了两个小时。 情感：负面\\
+评论：演员很用心，剧情却拖沓。 情感：
+\end{quote}
+模型续写出的下一个词就是它的分类结果。
+\end{example}
+
+\subsection{上下文学习为什么有效？}
+
+Min 等人（2022）做了一个有趣的实验：把示例里的标签\textbf{随机打乱}，效果居然没掉多少。他们分析了四个因素：输入和标签的对应关系、输入文本的分布、标签的取值范围、示例的格式，发现后三者更重要。但后来的研究得出了相反的结论：模型确实能从示例中学到新任务，只是预训练形成的标签含义很难被覆盖。课程把它作为一个尚无定论的问题介绍。
+
+\section{全量微调与参数高效微调}
+
+\textbf{全量微调}更新所有参数：效果好，但每个任务都要存一份完整的模型，显存占用大，小数据时还容易过拟合。
+
+\term{参数高效微调}{parameter-efficient fine-tuning, PEFT}冻结预训练模型，只训练很少量的新参数。好处：省显存、省存储（每个任务只存一个小补丁）、不容易过拟合。
+
+\subsection{提示类方法}
+
+\begin{itemize}
+  \item \textbf{PET}：把任务改写成完形填空（比如“这部电影很 \underline{\quad}”），针对每种改写微调一个模型，用它们给无标注数据打软标签，再训练最终分类器。iPET 把这个过程迭代多轮。
+  \item \textbf{Prefix tuning}（前缀微调）：手写的提示词是离散的，很难优化。不如在每一层前面加一段\textbf{可学习的连续向量}，模型把它当成“虚拟的词”来关注。直接优化这些向量不稳定，所以先用一个小矩阵经过 MLP 生成它们，训练完把 MLP 丢掉。小数据上效果好，参数极少。
+  \item \textbf{Prompt tuning}：只在输入层加可学习的向量。大模型上效果好，小模型和难任务上差一些。
+\end{itemize}
+
+\subsection{Adapter（适配器）}
+
+在每个 Transformer 块里插入一个小小的“瓶颈”模块：先降维，过非线性，再升维，加回原来的输出：
+\[
+\bm h\leftarrow\bm h+f(\bm hW_{\text{down}})W_{\text{up}},\qquad W_{\text{down}}\in\R^{d\times k},\ k\ll d .
+\]
+只训练 $W_{\text{down}}$ 和 $W_{\text{up}}$。\textbf{AdaMix}（适配器混合）在每层放 $M$ 对适配器，训练时随机选用，加一个让不同选择的预测保持一致的损失，推理时把它们的权重取平均。
+
+\subsection{LoRA：低秩更新}
+
+\term{LoRA}{Low-Rank Adaptation}是今天最流行的 PEFT 方法。它的假设是：微调时权重的\textbf{变化量}虽然是一个大矩阵，但其实“信息量”很低，可以用两个瘦长矩阵的乘积来表示：
+\[
+W\leftarrow W+\frac{\alpha}{r}BA,\qquad B\in\R^{d\times r},\ A\in\R^{r\times k},\ r\ll\min(d,k).
+\]
+$W$ 冻结，只训练 $A$ 和 $B$。$B$ 初始化为 0，所以训练开始时模型和原来完全一样。
+
+\begin{example}
+一个 $4096\times4096$ 的注意力矩阵有约 1678 万个参数。取 $r=8$，LoRA 只需训练 $4096\times8+8\times4096=65536$ 个参数，不到原来的 0.4\%。推理时还可以把 $BA$ 直接加进 $W$，不增加任何计算。
+\end{example}
+
+LoRA 的变体：\textbf{DyLoRA} 训练时动态选择秩；\textbf{AdaLoRA} 把更新写成 $P\Lambda Q$ 的形式，通过剪掉小的奇异值自动分配秩；\textbf{DoRA} 把权重拆成“长度”和“方向”，只对方向做 LoRA，长度单独调，效果更接近全量微调。
+
+\subsection{稀疏微调}
+
+只挑一部分已有的参数来更新，其余不动。例如 \textbf{BitFit} 只调偏置项；\textbf{移动剪枝}（movement pruning）挑出在微调中变化最大的权重。不同任务、不同语言的改动可以存成“差量”，像积木一样叠加：$\theta_{\text{任务},\text{语言}}=\theta+\delta_{\text{任务}}+\delta_{\text{语言}}$。不规则的稀疏模式灵活但硬件不友好，结构化的稀疏模式（整行整列）更快。
+
+\subsection{分类总结}
+
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+改哪里 & 方法 & 例子\\
+\midrule
+改输入 & 加可学习的提示向量 & Prompt / Prefix tuning\\
+改结构 & 插入小模块 & Adapter\\
+改参数 & 只调一部分 / 加一个低秩差量 & BitFit / LoRA\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\section{让模型变小}
+
+\begin{itemize}
+  \item \textbf{知识蒸馏}：大模型当老师，小模型当学生，学生模仿老师的输出分布（DistilBERT、TinyBERT）。
+  \item \textbf{量化}：用 8 位甚至 4 位整数代替 32 位浮点数存权重（Q8BERT）。
+  \item \textbf{剪枝}：去掉不重要的权重，同时尽量保持迁移效果。
+\end{itemize}
+第 17 章和第 24 章会继续讨论这些技术。
+
+\begin{mentors}
+\Manning 上下文学习是 GPT-3 带来的最大惊喜之一，它改变了 NLP 研究者的日常工作：很多以前需要收集数据、训练模型的任务，现在写一个好的提示就能做到七八成。但提示也很脆弱，换一个说法结果就变了。PEFT 让大学实验室也能定制大模型，这对学术研究非常重要。
+
+\Hinton LoRA 有效这件事本身很有意思：它说明预训练模型已经学到了一个非常好的表示空间，适应新任务只需要在这个空间里做一个低维的调整。这和人类学习新技能很像，我们不会为了学开车而重新学一遍走路。
+
+\LeCun 思维链和自洽性本质上是在推理时花更多计算、做更多搜索。我认为这是对的方向，但用“生成更多的词”来做推理是一种低效的方式。理想的系统应该在一个抽象的表示空间里规划，而不是在词的空间里一个个试。
+\end{mentors}
+
+\begin{summarybox}
+\begin{itemize}
+  \item 使用 LLM 的顺序：提示 → 检索增强 → 参数高效微调 → 全量微调 → 预训练。
+  \item 上下文学习：在提示里给例子；思维链、自洽性、思维树、ReAct 提升推理。
+  \item PEFT：Prefix / Prompt tuning（改输入）、Adapter（插模块）、LoRA（低秩差量）、稀疏微调。
+  \item 蒸馏、量化、剪枝让模型变小。
+\end{itemize}
+\end{summarybox}
+
+\source{L15 Prompting / few-shot（2/23）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L15-fewshot.pdf}
+\source{L16 Parameter-efficient fine-tuning（2/23）}{https://angelxuanchang.github.io/nlp-class/assets/lecture-slides/L16-peft.pdf}
