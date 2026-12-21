@@ -207,7 +207,7 @@ This gives $c(1),c(2),\dots=1,1,2,5,14,42,132,\dots$. These are the \textbf{Cata
 \[
 c(n)=C_{n-1}:\quad \text{a sentence of } n \text{ words has } C_{n-1} \text{ binary trees}.
 \]
-Note the index shift: $n$ leaves correspond to $C_{n-1}$. When Chapter 19 of the main book says ``the number of ways to combine $n$ elements into a binary tree is the Catalan number'' and lists $1,1,2,5,14,\dots$, it means this sequence; take the precise index from here.
+Note the index shift: $n$ leaves correspond to $C_{n-1}$. Chapter 19 of the main book uses the same convention.
 
 \begin{example}[title={Work it out: 4 words}]
 The 5 binary trees of the sentence $a\,b\,c\,d$: $((ab)c)d$, $(a(bc))d$, $(ab)(cd)$, $a((bc)d)$, $a(b(cd))$. With the recurrence \eqref{eq:mp-00-catalan-rec}: $c(4)=c(1)c(3)+c(2)c(2)+c(3)c(1)=2+1+2=5=C_3$. Ten words have $C_9=4862$ trees, and twenty words have $C_{19}=1767263190$, about 1.8 billion.

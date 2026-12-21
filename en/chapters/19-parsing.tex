@@ -30,10 +30,11 @@ Starting from S and repeatedly using rules to expand the leftmost nonterminal un
 
 \subsection{How bad is ambiguity}
 
-A sentence often has many legal trees. The number of ways to combine $n$ elements pairwise into a binary tree is the \textbf{Catalan number}:
+A sentence often has many legal trees. The number of ways to combine $n$ words pairwise into a binary tree is the \textbf{Catalan number} $C_{n-1}$, where
 \[
-C_n=\frac{1}{n+1}\binom{2n}{n}:\quad 1,\ 1,\ 2,\ 5,\ 14,\ 42,\ 132,\ \dots
+C_m=\frac{1}{m+1}\binom{2m}{m}.
 \]
+For $n=1,2,3,4,5,6,7$ words there are $1,\ 1,\ 2,\ 5,\ 14,\ 42,\ 132$ binary trees (for example, 3 words $a\,b\,c$ give $((ab)c)$ and $(a(bc))$).
 It grows extremely fast. A grammar can only answer ``is this tree legal'', and the broader a grammar's coverage, the more legal trees there are. So we need to \textbf{score} trees.
 
 \subsection{Probabilistic context-free grammars}
