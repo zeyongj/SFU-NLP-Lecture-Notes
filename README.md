@@ -8,8 +8,12 @@ Beginner-friendly notes for two SFU courses taught by Angel Xuan Chang in Spring
 - **CMPT 839 Advanced NLP and Understanding**: [course page](https://angelxuanchang.github.io/cmpt839/sp2026) (no slides were published; the notes follow the syllabus readings)
 
 📄 **English PDF: [`nlp-lecture-notes-en.pdf`](nlp-lecture-notes-en.pdf)** (331 pages, source in [`en/`](en/))
+
 📄 **Chinese PDF: [`nlp-lecture-notes.pdf`](nlp-lecture-notes.pdf)** (335 pages)
-📘 **Math Booklet: [`math-primer-en.pdf`](math-primer-en.pdf)** (165 pages) · **Chinese [`math-primer-zh.pdf`](math-primer-zh.pdf)** (167 pages)
+
+📘 **Math Booklet: [`math-primer-en.pdf`](math-primer-en.pdf)** (165 pages) 
+
+📘 **Chinese [`math-primer-zh.pdf`](math-primer-zh.pdf)** (167 pages)
 
 ## Contents
 
